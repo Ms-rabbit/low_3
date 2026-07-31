@@ -1,0 +1,44 @@
+# Keil MDK-ARM intermediate and generated files
+*.o
+*.d
+*.crf
+*.obj
+*.lst
+*.map
+*.hex
+*.bin
+*.axf
+*.elf
+*.htm
+*.lnp
+*.sct
+*.dep
+*.build_log.htm
+*.iex
+*.plg
+*.bak
+
+# Keil user-specific settings 
+# (These usually store window layouts and debug settings unique to your PC)
+*.uvoptx
+*.uvguix.*
+*.uvgui.*
+*.scvd
+DebugConfig/
+RTE/
+
+# MDK-ARM Build Output Directories for this project
+low_finger_bend/MDK-ARM/low_finger_bend/
+low_finger_wave/MDK-ARM/low_finger_wave/
+low_master/MDK-ARM/low_master/
+
+# STM32CubeMX generated caches
+.mxproject
+*/.mxproject
+
+# Visual Studio Code / IDE folders
+.vscode/
+
+# OS specific files
+.DS_Store
+Thumbs.db
