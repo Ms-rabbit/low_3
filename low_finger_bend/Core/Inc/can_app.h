@@ -14,8 +14,8 @@
 #define CAN_ID_QUERY_SHIFT     5
 #define CAN_ID_DEV_ID_SHIFT    0
 
-#define CAN_DIR_HOST_TO_BOARD  0
-#define CAN_DIR_BOARD_TO_HOST  1
+#define CAN_DIR_HOST_TO_BOARD  1
+#define CAN_DIR_BOARD_TO_HOST  0
 
 /* 报文类型 */
 #define MSG_TYPE_MOTOR_CTRL    1  // 控制电机转速
@@ -31,6 +31,6 @@
 
 /* API 接口 */
 void CAN_App_Init(void);
-void CAN_Send_Sensor_Feedback(void);
+
 
 #endif /* _CAN_APP_H_ */

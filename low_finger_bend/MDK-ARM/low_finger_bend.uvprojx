@@ -10,7 +10,7 @@
       <TargetName>low_finger_bend</TargetName>
       <ToolsetNumber>0x4</ToolsetNumber>
       <ToolsetName>ARM-ADS</ToolsetName>
-      <pCCUsed>5060960::V5.06 update 7 (build 960)::.\ARMCC</pCCUsed>
+      <pCCUsed>5060528::V5.06 update 5 (build 528)::ARMCC</pCCUsed>
       <uAC6>0</uAC6>
       <TargetOption>
         <TargetCommonOption>
@@ -137,7 +137,7 @@
             <DriverSelection>4101</DriverSelection>
           </Flash1>
           <bUseTDR>1</bUseTDR>
-          <Flash2>BIN\UL2V8M.DLL</Flash2>
+          <Flash2>BIN\UL2CM3.DLL</Flash2>
           <Flash3></Flash3>
           <Flash4></Flash4>
           <pFcarmOut></pFcarmOut>
@@ -184,8 +184,6 @@
             <hadXRAM>0</hadXRAM>
             <uocXRam>0</uocXRam>
             <RvdsVP>2</RvdsVP>
-            <RvdsMve>0</RvdsMve>
-            <RvdsCdeCp>0</RvdsCdeCp>
             <hadIRAM2>0</hadIRAM2>
             <hadIROM2>0</hadIROM2>
             <StupSel>8</StupSel>
@@ -206,7 +204,7 @@
             <Ro2Chk>0</Ro2Chk>
             <Ro3Chk>0</Ro3Chk>
             <Ir1Chk>1</Ir1Chk>
-            <Ir2Chk>1</Ir2Chk>
+            <Ir2Chk>0</Ir2Chk>
             <Ra1Chk>0</Ra1Chk>
             <Ra2Chk>0</Ra2Chk>
             <Ra3Chk>0</Ra3Chk>
@@ -326,7 +324,6 @@
             <uThumb>0</uThumb>
             <uSurpInc>0</uSurpInc>
             <uC99>1</uC99>
-            <uGnu>0</uGnu>
             <useXO>0</useXO>
             <v6Lang>5</v6Lang>
             <v6LangP>3</v6LangP>
@@ -352,7 +349,7 @@
             <NoWarn>0</NoWarn>
             <uSurpInc>0</uSurpInc>
             <useXO>0</useXO>
-            <ClangAsOpt>1</ClangAsOpt>
+            <uClangAs>0</uClangAs>
             <VariousControls>
               <MiscControls></MiscControls>
               <Define></Define>
@@ -393,6 +390,66 @@
         <Group>
           <GroupName>Application/User/Core</GroupName>
           <Files>
+            <File>
+              <FileName>can_app.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Core\Src\can_app.c</FilePath>
+            </File>
+            <File>
+              <FileName>kth7823.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Core\Src\kth7823.c</FilePath>
+            </File>
+            <File>
+              <FileName>strains.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Core\Src\strains.c</FilePath>
+            </File>
+            <File>
+              <FileName>temperature.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Core\Src\temperature.c</FilePath>
+            </File>
+            <File>
+              <FileName>TMC6460.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Core\Src\TMC6460.c</FilePath>
+            </File>
+            <File>
+              <FileName>tmc_contrl.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Core\Src\tmc_contrl.c</FilePath>
+            </File>
+            <File>
+              <FileName>c-close.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Core\Src\c-close.c</FilePath>
+            </File>
+            <File>
+              <FileName>TMC6460_HW_Abstraction.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\Core\Inc\TMC6460_HW_Abstraction.h</FilePath>
+            </File>
+            <File>
+              <FileName>TMC6460.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\Core\Inc\TMC6460.h</FilePath>
+            </File>
+            <File>
+              <FileName>tmc_contrl.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\Core\Inc\tmc_contrl.h</FilePath>
+            </File>
+            <File>
+              <FileName>convert.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Core\Src\convert.c</FilePath>
+            </File>
+            <File>
+              <FileName>convert.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\Core\Inc\convert.h</FilePath>
+            </File>
             <File>
               <FileName>main.c</FileName>
               <FileType>1</FileType>
@@ -447,26 +504,6 @@
               <FileName>stm32g4xx_hal_msp.c</FileName>
               <FileType>1</FileType>
               <FilePath>../Core/Src/stm32g4xx_hal_msp.c</FilePath>
-            </File>
-            <File>
-              <FileName>can_app.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\Core\Src\can_app.c</FilePath>
-            </File>
-            <File>
-              <FileName>kth7823.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\Core\Src\kth7823.c</FilePath>
-            </File>
-            <File>
-              <FileName>strains.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\Core\Src\strains.c</FilePath>
-            </File>
-            <File>
-              <FileName>temperature.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\Core\Src\temperature.c</FilePath>
             </File>
           </Files>
         </Group>

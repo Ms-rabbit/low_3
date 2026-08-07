@@ -164,14 +164,38 @@ void MX_FREERTOS_Init(void) {
 /* USER CODE END Header_StartDefaultTask */
 void StartDefaultTask(void *argument)
 {
-  /* init code for USB_Device */
-  MX_USB_Device_Init();
-  /* USER CODE BEGIN StartDefaultTask */
-  Protocol_Init();
+  /* 暂时注释掉 USB 协议相关的初始化，专注于纯粹的 CAN-FD 报文测试 */
+  // MX_USB_Device_Init();
+  // Protocol_Init();
+   CAN_App_Host_Init(); 
+  // --- 纯粹的 CAN-FD 发送测试 ---
+  uint8_t test_bend_id = 1;      // 测试 ID 为 1 的弯曲电机
+  float test_target_pos = 10.0f; // 测试的目标位置 (度/圈)
+
+
   /* Infinite loop */
   for(;;)
   {
-    osDelay(1);
+    // ========================================================
+    // 您可以在这里任意调用刚才对齐好的控制函数
+    // ========================================================
+//    if (toggle == 0) {
+////        CAN_Send_BendMotor_Position(test_bend_id, test_target_pos);
+//        
+//        // 也可以测试电流模式（记得注释掉上面的 Position）:
+        CAN_Send_BendMotor_Current(test_bend_id, 1.0f); 
+        
+//        toggle = 1;
+//    } else {
+////        CAN_Send_BendMotor_Position(test_bend_id, 0.0f);
+//        
+//          CAN_Send_BendMotor_Current(test_bend_id, 0.0f); 
+
+//        toggle = 0;
+//    }
+//    HAL_Delay(10); 
+    // 延时 2 秒
+    osDelay(2000); 
   }
   /* USER CODE END StartDefaultTask */
 }
@@ -233,55 +257,55 @@ void StartMotionPlanTask(void *argument)
 {
   /* USER CODE BEGIN StartMotionPlanTask */
   extern FDCAN_HandleTypeDef hfdcan2; 
-  
-  // 1. 为5根手指分别初始化PID控制器
-  PIDController pids[5];
-  for (int i = 0; i < 5; i++) {
-      Motor_Control_Init(&pids[i]);
-  }
-  
-  float target_angles[5] = {0}; 
-  Cmd_Snapshot_t cmd;
+//  
+//  // 1. 为5根手指分别初始化PID控制器
+//  PIDController pids[5];
+//  for (int i = 0; i < 5; i++) {
+//      Motor_Control_Init(&pids[i]);
+//  }
+//  
+//  float target_angles[5] = {0}; 
+//  Cmd_Snapshot_t cmd;
 
   /* Infinite loop */
   for(;;)
   {
-      // 2. 原子性地获取上位机最新的下发指令
-      Protocol_GetCmd(&cmd);
-      
-      // 3. 状态机逻辑处理
-      if (g_sys_feedback.sys_state == 0xFF) { 
-          // 故障状态：紧急失能所有电机
-          for (int i = 0; i < 5; i++) {
-              CAN_Send_Motor_Ctrl(i, 0, 0, 0); // Disable = 0, PWM = 0
-          }
-          
-          if (cmd.sys_ctrl == SYS_CTRL_CLEAR_FAULT) {
-              g_sys_feedback.sys_state = 0x00; // 收到清除故障指令，重置为停机状态
-          }
-      } 
-      else if (cmd.sys_ctrl == SYS_CTRL_ENABLE) {
-          g_sys_feedback.sys_state = 0x01; // 切换至运行状态
-          
-          for (int i = 0; i < 5; i++) {
-              // 将上位机指令 (0.01度) 转换为 PID 期待的物理单位 (例如 1度)
-              target_angles[i] = cmd.target_p[i] / 100.0f;
-              
-              // 获取当前指尖的角度反馈 (注意这里的缩放需要和你下位机上报的格式匹配)
-              // 这里假设下位机按度数 1:1 传递，或你根据需要 *0.01 等
-              float current_angle = (float)g_WaveNodes[i].Angle; 
-              
-              // 核心逻辑：执行 PID 并将得到的 PWM 发送给节点 i
-              Motor_Control_Update(&pids[i], i, target_angles[i], current_angle);
-          }
-      } 
-      else { 
-          // Disable 状态：待机/失能
-          g_sys_feedback.sys_state = 0x00;
-          for (int i = 0; i < 5; i++) {
-              CAN_Send_Motor_Ctrl(i, 0, 0, 0); // 停止发力
-          }
-      }
+//      // 2. 原子性地获取上位机最新的下发指令
+//      Protocol_GetCmd(&cmd);
+//      
+//      // 3. 状态机逻辑处理
+//      if (g_sys_feedback.sys_state == 0xFF) { 
+//          // 故障状态：紧急失能所有电机
+//          for (int i = 0; i < 5; i++) {
+//              CAN_Send_Motor_Ctrl(i, 0, 0, 0); // Disable = 0, PWM = 0
+//          }
+//          
+//          if (cmd.sys_ctrl == SYS_CTRL_CLEAR_FAULT) {
+//              g_sys_feedback.sys_state = 0x00; // 收到清除故障指令，重置为停机状态
+//          }
+//      } 
+//      else if (cmd.sys_ctrl == SYS_CTRL_ENABLE) {
+//          g_sys_feedback.sys_state = 0x01; // 切换至运行状态
+//          
+//          for (int i = 0; i < 5; i++) {
+//              // 将上位机指令 (0.01度) 转换为 PID 期待的物理单位 (例如 1度)
+//              target_angles[i] = cmd.target_p[i] / 100.0f;
+//              
+//              // 获取当前指尖的角度反馈 (注意这里的缩放需要和你下位机上报的格式匹配)
+//              // 这里假设下位机按度数 1:1 传递，或你根据需要 *0.01 等
+//              float current_angle = (float)g_WaveNodes[i].Angle; 
+//              
+//              // 核心逻辑：执行 PID 并将得到的 PWM 发送给节点 i
+//              Motor_Control_Update(&pids[i], i, target_angles[i], current_angle);
+//          }
+//      } 
+//      else { 
+//          // Disable 状态：待机/失能
+//          g_sys_feedback.sys_state = 0x00;
+//          for (int i = 0; i < 5; i++) {
+//              CAN_Send_Motor_Ctrl(i, 0, 0, 0); // 停止发力
+//          }
+//      }
       
       // 控制下发的频率 1ms (1000Hz)
       osDelay(1); 

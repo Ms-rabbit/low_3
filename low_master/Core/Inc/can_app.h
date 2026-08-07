@@ -22,8 +22,8 @@ extern "C" {
 #define CAN_ID_QUERY_SHIFT     5
 #define CAN_ID_DEV_ID_SHIFT    0
 
-#define CAN_DIR_HOST_TO_BOARD  0
-#define CAN_DIR_BOARD_TO_HOST  1
+#define CAN_DIR_HOST_TO_BOARD  1
+#define CAN_DIR_BOARD_TO_HOST  0
 
 /* 消息类型定义 (可以根据下位机实际宏定义修改) */
 #define MSG_TYPE_MOTOR_CTRL    1
@@ -43,11 +43,10 @@ extern "C" {
 #define GET_DEV_ID(id)    (((id) >> CAN_ID_DEV_ID_SHIFT) & 0x1F)
 
 /* --- 区分 wave 和 bend 节点的映射 ---
- * 请根据你的实际设备 ID 分配情况修改这两个宏！
- * 这里暂时假设：0~4 是 Wave 节点，5~9 是 Bend 节点 
+ * 物理节点定义: 侧摆(Wave)为 4, 5; 弯曲(Bend)为 1, 2, 3
  */
-#define IS_WAVE_NODE(id)  ((id) >= 0 && (id) <= 4)
-#define IS_BEND_NODE(id)  ((id) >= 5 && (id) <= 9)
+#define IS_WAVE_NODE(id)  ((id) == 4 || (id) == 5)
+#define IS_BEND_NODE(id)  ((id) >= 1 && (id) <= 3)
 
 // ============================================
 // Wave 节点反馈数据 (对应先前的解析逻辑)
@@ -68,6 +67,13 @@ typedef struct {
     uint16_t Angle;          // 角度 (小端传递)
     uint16_t Temperature;    // 温度 (小端传递)
     uint32_t LastUpdateTick; // 超时看门狗
+    
+    // --- 新增: TMC6460 底层电机反馈状态 ---
+    int32_t  MotorPos;       // 实际位置 (real_pos)
+    int32_t  MotorVel;       // 实际速度 (real_vel)
+    int32_t  MotorTqe;       // 实际电流/力矩 (real_tqe)
+    uint8_t  MotorFault;     // 电机侧故障码
+    uint32_t LastMotorUpdateTick; // 状态包看门狗
 } BendNode_t;
 
 // 节点数组
@@ -81,7 +87,12 @@ extern FDCAN_HandleTypeDef hfdcan2; // 假设使用 hfdcan2 与下位机通信
 void CAN_App_Host_Init(void);
 void CAN_Send_Motor_Ctrl(uint8_t node_id, uint8_t enable, uint8_t direction, uint8_t pwm_val);
 void CAN_Send_Zeroing(uint8_t node_id);
-
+// can_app.h
+void CAN_Send_BendMotor_Stop(uint8_t node_id);
+void CAN_Send_BendMotor_Current(uint8_t node_id, float current_A);
+void CAN_Send_BendMotor_Torque(uint8_t node_id, float torque_Nm);
+void CAN_Send_BendMotor_Velocity(uint8_t node_id, float velocity);
+void CAN_Send_BendMotor_Position(uint8_t node_id, float position);
 #ifdef __cplusplus
 }
 #endif

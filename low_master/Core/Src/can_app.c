@@ -54,7 +54,8 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
     if ((RxFifo0ITs & FDCAN_IT_RX_FIFO0_NEW_MESSAGE) != RESET)
     {
         FDCAN_RxHeaderTypeDef RxHeader;
-        uint8_t RxData[8];
+        // 【更改点 1】：必须扩大接收数组，以支持 24 字节的数据包，防止内存溢出！
+        uint8_t RxData[64] = {0}; 
 
         if (HAL_FDCAN_GetRxMessage(hfdcan, FDCAN_RX_FIFO0, &RxHeader, RxData) == HAL_OK)
         {
@@ -67,46 +68,67 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
                 uint8_t msg_type = GET_MSG_TYPE(id);
                 uint8_t node_id = GET_DEV_ID(id);
                 
-                // 我们只处理来自下位机的传感器反馈报文
+                // =================================================================
+                // 分支 1：处理来自下位机的传感器反馈报文 (应变片、温度等)
+                // =================================================================
                 if (dir == CAN_DIR_BOARD_TO_HOST && msg_type == MSG_TYPE_SENSOR_FB)
                 {
-                    // ==========================================
-                    // 1. 判断是否为 Wave 节点 (大端模式, 有 RPM)
-                    // ==========================================
-                    if (IS_WAVE_NODE(node_id) && node_id < MAX_WAVE_NODES)
+                    // 判断是否为 Wave 节点 (大端模式, 有 RPM)
+                    if (IS_WAVE_NODE(node_id))
                     {
-                        // 解析角度 (2 字节, 大端)
-                        g_WaveNodes[node_id].Angle = (RxData[0] << 8) | RxData[1];
-                        
-                        // 解析温度 (2 字节, 大端)
-                        g_WaveNodes[node_id].Temperature = (RxData[2] << 8) | RxData[3];
-                        
-                        // 解析转速 (4 字节 float)
-                        float current_rpm = 0.0f;
-                        memcpy(&current_rpm, &RxData[4], sizeof(float));
-                        g_WaveNodes[node_id].RPM = current_rpm;
-                        
-                        g_WaveNodes[node_id].LastUpdateTick = HAL_GetTick();
+                        uint8_t idx = (node_id == 4) ? 0 : 1; // 物理 ID 4 存入 0，ID 5 存入 1
+                        if (idx < MAX_WAVE_NODES)
+                        {
+                            g_WaveNodes[idx].Angle = (RxData[0] << 8) | RxData[1];
+                            g_WaveNodes[idx].Temperature = (RxData[2] << 8) | RxData[3];
+                            
+                            float current_rpm = 0.0f;
+                            memcpy(&current_rpm, &RxData[4], sizeof(float));
+                            g_WaveNodes[idx].RPM = current_rpm;
+                            
+                            g_WaveNodes[idx].LastUpdateTick = HAL_GetTick();
+                        }
                     }
-                    // ==========================================
-                    // 2. 判断是否为 Bend 节点 (小端模式, 有应变片)
-                    // ==========================================
+                    // 判断是否为 Bend 节点 (小端模式, 有应变片)
                     else if (IS_BEND_NODE(node_id))
                     {
-                        uint8_t idx = node_id - 5; // 根据你分配的 ID 段计算数组索引，这里假设 5~9 为 Bend
+                        uint8_t idx = node_id - 1; // 物理 ID 1~3 映射到数组索引 0~2
                         if (idx < MAX_BEND_NODES)
                         {
                             uint8_t offset = 0;
-                            // 应变片 1 (2字节, 内存拷贝小端)
                             memcpy(&g_BendNodes[idx].Strain1, &RxData[offset], 2); offset += 2;
-                            // 应变片 2
                             memcpy(&g_BendNodes[idx].Strain2, &RxData[offset], 2); offset += 2;
-                            // 角度
                             memcpy(&g_BendNodes[idx].Angle, &RxData[offset], 2); offset += 2;
-                            // 温度
                             memcpy(&g_BendNodes[idx].Temperature, &RxData[offset], 2);
                             
                             g_BendNodes[idx].LastUpdateTick = HAL_GetTick();
+                        }
+                    }
+                }
+                // =================================================================
+                // 【更改点 2】：分支 2：处理 TMC6460 电机状态反馈包 (24字节)
+                // =================================================================
+                else if (dir == CAN_DIR_BOARD_TO_HOST && msg_type == MSG_TYPE_MOTOR_CTRL)
+                {
+                    if (IS_BEND_NODE(node_id))
+                    {
+                        uint8_t idx = node_id - 1; // 物理 ID 1~3 映射到数组索引 0~2
+                        if (idx < MAX_BEND_NODES)
+                        {
+                            // 校验特征头，确认是大 MCU 需要的 TINT32 (0x28) 格式
+                            if (RxData[0] == 0x28)
+                            {
+                                // 从指定偏移量直接搬运 32 位原始数据
+                                memcpy(&g_BendNodes[idx].MotorPos, &RxData[7],  4);
+                                memcpy(&g_BendNodes[idx].MotorVel, &RxData[11], 4);
+                                memcpy(&g_BendNodes[idx].MotorTqe, &RxData[15], 4);
+                                
+                                // 提取故障码
+                                g_BendNodes[idx].MotorFault = RxData[21];
+                                
+                                // 更新电机状态包的看门狗滴答
+                                g_BendNodes[idx].LastMotorUpdateTick = HAL_GetTick();
+                            }
                         }
                     }
                 }
@@ -159,6 +181,160 @@ void CAN_Send_Zeroing(uint8_t node_id)
     TxHeader.FDFormat = FDCAN_FD_CAN;
     TxHeader.TxEventFifoControl = FDCAN_NO_TX_EVENTS;
     TxHeader.MessageMarker = 0;
+
+    HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan2, &TxHeader, TxData);
+}
+// ============================================================================
+// 弯曲电机 (Bend Motor) 专用 FDCAN 控制报文下发函数
+// 对应小 MCU 的解析协议：Float 数据，特定偏移量
+// ============================================================================
+
+/**
+ * @brief 弯曲电机 - 停止控制
+ * @param node_id: 节点/设备 ID
+ */
+void CAN_Send_BendMotor_Stop(uint8_t node_id)
+{
+    FDCAN_TxHeaderTypeDef TxHeader;
+    uint8_t TxData[8] = {0}; // 停止指令只需少量字节
+
+    TxHeader.Identifier = MAKE_CAN_ID(CAN_DIR_HOST_TO_BOARD, MSG_TYPE_MOTOR_CTRL, 0, 0, node_id);
+    TxHeader.IdType = FDCAN_STANDARD_ID;
+    TxHeader.TxFrameType = FDCAN_DATA_FRAME;
+    TxHeader.DataLength = FDCAN_DLC_BYTES_8; // CAN-FD 长度
+    TxHeader.ErrorStateIndicator = FDCAN_ESI_ACTIVE;
+    TxHeader.BitRateSwitch = FDCAN_BRS_ON;
+    TxHeader.FDFormat = FDCAN_FD_CAN;
+    TxHeader.TxEventFifoControl = FDCAN_NO_TX_EVENTS;
+    TxHeader.MessageMarker = 0;
+
+    TxData[0] = 0x01; // Livelybot 包头
+    TxData[1] = 0x00;
+    TxData[2] = 0x00; // 0x00 代表停止
+
+    HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan2, &TxHeader, TxData);
+}
+
+/**
+ * @brief 弯曲电机 - 电流控制
+ * @param node_id: 节点/设备 ID
+ * @param current_A: 目标电流，单位：安培(A)
+ */
+void CAN_Send_BendMotor_Current(uint8_t node_id, float current_A)
+{
+    FDCAN_TxHeaderTypeDef TxHeader;
+    uint8_t TxData[12] = {0}; // 数据在偏移 5，长度 9 字节，凑 FDCAN 档位 12
+
+    TxHeader.Identifier = MAKE_CAN_ID(CAN_DIR_HOST_TO_BOARD, MSG_TYPE_MOTOR_CTRL, 0, 0, node_id);
+    TxHeader.IdType = FDCAN_STANDARD_ID;
+    TxHeader.TxFrameType = FDCAN_DATA_FRAME;
+    TxHeader.DataLength = FDCAN_DLC_BYTES_12; 
+    TxHeader.ErrorStateIndicator = FDCAN_ESI_ACTIVE;
+    TxHeader.BitRateSwitch = FDCAN_BRS_ON;
+    TxHeader.FDFormat = FDCAN_FD_CAN;
+    TxHeader.TxEventFifoControl = FDCAN_NO_TX_EVENTS;
+    TxHeader.MessageMarker = 0;
+
+    TxData[0] = 0x01; // 包头
+    TxData[1] = 0x00;
+    TxData[2] = 0x09; // 电流控制特征 0x09
+    TxData[3] = 0x0E; // 电流控制特征 0x0E
+
+    // 将 float 数据拷入偏移量 5 的位置
+    memcpy(&TxData[5], &current_A, sizeof(float));
+
+    HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan2, &TxHeader, TxData);
+}
+
+/**
+ * @brief 弯曲电机 - 力矩控制
+ * @param node_id: 节点/设备 ID
+ * @param torque_Nm: 目标力矩，单位：牛米(Nm)
+ */
+void CAN_Send_BendMotor_Torque(uint8_t node_id, float torque_Nm)
+{
+    FDCAN_TxHeaderTypeDef TxHeader;
+    uint8_t TxData[20] = {0}; // 数据在偏移 14，长度 18 字节，凑 FDCAN 档位 20
+
+    TxHeader.Identifier = MAKE_CAN_ID(CAN_DIR_HOST_TO_BOARD, MSG_TYPE_MOTOR_CTRL, 0, 0, node_id);
+    TxHeader.IdType = FDCAN_STANDARD_ID;
+    TxHeader.TxFrameType = FDCAN_DATA_FRAME;
+    TxHeader.DataLength = FDCAN_DLC_BYTES_20; 
+    TxHeader.ErrorStateIndicator = FDCAN_ESI_ACTIVE;
+    TxHeader.BitRateSwitch = FDCAN_BRS_ON;
+    TxHeader.FDFormat = FDCAN_FD_CAN;
+    TxHeader.TxEventFifoControl = FDCAN_NO_TX_EVENTS;
+    TxHeader.MessageMarker = 0;
+
+    TxData[0] = 0x01; // 包头
+    TxData[1] = 0x00;
+    TxData[2] = 0x0A; // 力矩控制特征 0x0A
+    TxData[3] = 0x0C; // 力矩控制特征 0x0C
+
+    // 将 float 数据拷入偏移量 14 的位置
+    memcpy(&TxData[14], &torque_Nm, sizeof(float));
+
+    HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan2, &TxHeader, TxData);
+}
+
+/**
+ * @brief 弯曲电机 - 速度控制
+ * @param node_id: 节点/设备 ID
+ * @param velocity: 目标速度 (单位根据你的系统定，比如 r/s)
+ */
+void CAN_Send_BendMotor_Velocity(uint8_t node_id, float velocity)
+{
+    FDCAN_TxHeaderTypeDef TxHeader;
+    uint8_t TxData[16] = {0}; // 数据在偏移 9，长度 13 字节，凑 FDCAN 档位 16
+
+    TxHeader.Identifier = MAKE_CAN_ID(CAN_DIR_HOST_TO_BOARD, MSG_TYPE_MOTOR_CTRL, 0, 0, node_id);
+    TxHeader.IdType = FDCAN_STANDARD_ID;
+    TxHeader.TxFrameType = FDCAN_DATA_FRAME;
+    TxHeader.DataLength = FDCAN_DLC_BYTES_16; 
+    TxHeader.ErrorStateIndicator = FDCAN_ESI_ACTIVE;
+    TxHeader.BitRateSwitch = FDCAN_BRS_ON;
+    TxHeader.FDFormat = FDCAN_FD_CAN;
+    TxHeader.TxEventFifoControl = FDCAN_NO_TX_EVENTS;
+    TxHeader.MessageMarker = 0;
+
+    TxData[0] = 0x01; // 包头
+    TxData[1] = 0x00;
+    TxData[2] = 0x0A; // 速度控制特征 0x0A
+    TxData[3] = 0x0E; // 速度控制特征 0x0E
+
+    // 将 float 数据拷入偏移量 9 的位置
+    memcpy(&TxData[9], &velocity, sizeof(float));
+
+    HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan2, &TxHeader, TxData);
+}
+
+/**
+ * @brief 弯曲电机 - 位置控制
+ * @param node_id: 节点/设备 ID
+ * @param position: 目标位置 (单位根据你的系统定，比如 转数)
+ */
+void CAN_Send_BendMotor_Position(uint8_t node_id, float position)
+{
+    FDCAN_TxHeaderTypeDef TxHeader;
+    uint8_t TxData[12] = {0}; // 数据在偏移 5，凑 FDCAN 档位 12
+
+    TxHeader.Identifier = MAKE_CAN_ID(CAN_DIR_HOST_TO_BOARD, MSG_TYPE_MOTOR_CTRL, 0, 0, node_id);
+    TxHeader.IdType = FDCAN_STANDARD_ID;
+    TxHeader.TxFrameType = FDCAN_DATA_FRAME;
+    TxHeader.DataLength = FDCAN_DLC_BYTES_12; 
+    TxHeader.ErrorStateIndicator = FDCAN_ESI_ACTIVE;
+    TxHeader.BitRateSwitch = FDCAN_BRS_ON;
+    TxHeader.FDFormat = FDCAN_FD_CAN;
+    TxHeader.TxEventFifoControl = FDCAN_NO_TX_EVENTS;
+    TxHeader.MessageMarker = 0;
+
+    TxData[0] = 0x01; // 包头
+    TxData[1] = 0x00;
+    TxData[2] = 0x0A; // 位置控制特征 0x0A
+    TxData[3] = 0x0D; // 位置控制特征 0x0D
+
+    // 将 float 数据拷入偏移量 5 的位置
+    memcpy(&TxData[5], &position, sizeof(float));
 
     HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan2, &TxHeader, TxData);
 }

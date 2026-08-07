@@ -57,8 +57,16 @@ void Error_Handler(void);
 /* USER CODE END EFP */
 
 /* Private defines -----------------------------------------------------------*/
+#define TMC_CS_Pin GPIO_PIN_15
+#define TMC_CS_GPIO_Port GPIOC
+#define TMC_CS2_Pin GPIO_PIN_10
+#define TMC_CS2_GPIO_Port GPIOB
+#define DRV_EN_Pin GPIO_PIN_12
+#define DRV_EN_GPIO_Port GPIOB
 #define SPI1_CS_Pin GPIO_PIN_11
 #define SPI1_CS_GPIO_Port GPIOC
+#define TMC_CS3_Pin GPIO_PIN_7
+#define TMC_CS3_GPIO_Port GPIOB
 
 /* USER CODE BEGIN Private defines */
 

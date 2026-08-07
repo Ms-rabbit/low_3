@@ -5,7 +5,7 @@
 #include "fdcan.h"
 
 // --- 本机设备 ID ---
-#define CAN_DEVICE_ID 0x01
+#define CAN_DEVICE_ID 0x04  // 改为0x04，匹配主控的物理ID4
 
 // --- CAN ID 掩码与偏移量 ---
 #define CAN_DIR_HOST_TO_BOARD (1 << 10)  // 主控发给板子
@@ -22,8 +22,8 @@
 // 主控发来的置零报文
 #define CAN_ID_RX_ZEROING     (CAN_DIR_HOST_TO_BOARD | CAN_MSG_TYPE_ZEROING | CAN_DEVICE_ID)
 
-// 发给主控的状态反馈 (合并了电机和传感器)
-#define CAN_ID_TX_FEEDBACK    (CAN_DIR_BOARD_TO_HOST | CAN_MSG_TYPE_MOTOR_CTRL | CAN_DEVICE_ID)
+// 发给主控的状态反馈
+#define CAN_ID_TX_FEEDBACK    (CAN_DIR_BOARD_TO_HOST | CAN_MSG_TYPE_SENSOR_STATE | CAN_DEVICE_ID) // 改为SENSOR_STATE
 
 // 函数声明
 void CAN_App_Init(void);
