@@ -50,11 +50,11 @@ typedef struct {
 
 typedef struct {
     uint8_t  ctrl_mode;
-    int16_t  target_p0;
-    int16_t  target_p1;
-    int16_t  target_p2;
-    int16_t  target_p3;
-    int16_t  target_p4;
+    int16_t  target_val0;
+    int16_t  target_val1;
+    int16_t  target_val2;
+    int16_t  target_val3;
+    int16_t  target_val4;
 } Cmd_TargetCtrl_Payload_t;
 
 typedef struct {
@@ -108,7 +108,7 @@ typedef enum {
 typedef struct {
     uint8_t  sys_ctrl;      /* SYS_CTRL_DISABLE / SYS_CTRL_ENABLE / SYS_CTRL_CLEAR_FAULT */
     uint8_t  ctrl_mode;     /* CTRL_MODE_POSITION / CTRL_MODE_COMPLIANT */
-    int16_t  target_p[5];  /* 目标角度，单位 0.01° */
+    int16_t  target_val[5]; /* 目标值（可能是角度0.01°或力矩mA，具体由控制模式/应用决定） */
 } Cmd_Snapshot_t;
 
 /**

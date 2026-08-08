@@ -13,6 +13,56 @@ enum TMC6460BusType tmc6460_getBusType(uint16_t icID) {
     return TMC6460_BUS_SPI; 
 }
 
+/*** 从 c-close.c 搬过来的 Parameters **************************************/
+#define MOTOR_TYPE   3  // BLDC
+#define N_POLE_PAIRS 1
+#define MAX_COUNT    1200
+
+// ADC and CSA settings
+#define USE_INTERNAL_R_REF 1
+#define LS_RES_ON          0  // RES_200_MOHM
+#define CSA_GAIN           0  // X1
+
+// Limits
+#define PID_UQ_UD_LIMITS   13107
+#define PID_FLUX_LIMIT     500.1f // mA RMS
+#define PID_TORQUE_LIMIT   500.1f // mA RMS
+
+// Current PI settings
+#define CURRENT_NORM_P 1  // CUR_P_SHIFT_BY_8
+#define CURRENT_NORM_I 1  // CUR_I_SHIFT_BY_8
+#define FLUX_P         747
+#define FLUX_I         61
+#define TORQUE_P       747
+#define TORQUE_I       61
+
+// Primary feedback: SPI
+#define SPIENC_INVERT_DIRECTION 1
+#define SPIENC_CPR              63353
+#define PHI_E_OFFSET            6500
+#define SPIENC_DATA_MASK        0x001FFFFF
+#define SPIENC_SEND_DATA        0x30030000
+#define SPIENC_FREQUENCY_CONFIG 29  // 1 MHz
+#define SPIENC_BITS             32
+#define SPIENC_SWAP_CSN_MOSI    0
+#define SPIENC_IDLE_TIME        255
+#define SPIENC_BUS_MODE         3  // CPOL=1, CPHA=1
+
+// Motion settings
+#define PID_TORQUE_TARGET 50.39277609747657  // mA RMS
+#define VELOCITY_SRC 0  // LOOKUP_A
+#define POSITION_SRC 1  // LOOKUP_B
+
+static int32_t current_RMS_mA_to_internal(double rms_mA) {
+    static const double mA_SCALING_FACTOR = 27.5944109731;
+    return (int32_t)(rms_mA * mA_SCALING_FACTOR);
+}
+
+static int32_t velocity_RPM_to_internal(double rpm) {
+    static const double RPM_SCALING_FACTOR = 10078.8517819733;
+    return (int32_t)(rpm * RPM_SCALING_FACTOR);
+}
+
 // ============================================================================
 // 2. SPI 收发底层实现 (核心)
 // ============================================================================
@@ -47,28 +97,205 @@ void TMC_Control_Init(void) {
     
     // 3. 延时一小会儿，等待 TMC6460 芯片自身上电初始化稳定
     HAL_Delay(20); 
+
+    // +++ 从 c-close.c 迁移过来的初始化配置 +++
+    uint16_t icID = MOTOR_IC_ID;
+    uint32_t value = 0;
+
+    // Ensure system is off before applying settings
+    tmc6460_writeField(icID, TMC6460_MCC_CONFIG_MOTOR_MOTION_MOTION_MODE_FIELD, 1); // PWM_ON
+
+    // Motor setup
+    tmc6460_readRegister(icID, TMC6460_MCC_CONFIG_MOTOR_MOTION, &value);
+    value = tmc6460_updateField(value, TMC6460_MCC_CONFIG_MOTOR_MOTION_MOTOR_TYPE_FIELD, MOTOR_TYPE); // BLDC
+    value = tmc6460_updateField(value, TMC6460_MCC_CONFIG_MOTOR_MOTION_N_POLE_PAIRS_FIELD, N_POLE_PAIRS);
+    tmc6460_writeRegister(icID, TMC6460_MCC_CONFIG_MOTOR_MOTION, value);
+
+    // PWM setup
+    tmc6460_writeField(icID, TMC6460_MCC_CONFIG_PWM_PERIOD_MAX_COUNT_FIELD, MAX_COUNT);
+    tmc6460_writeField(icID, TMC6460_MCC_CONFIG_PWM_SV_MODE_FIELD, 1); // HARMONIC
+
+    // ADC and CSA setup
+    tmc6460_readRegister(icID, TMC6460_MCC_CONFIG_GDRV, &value);
+    value = tmc6460_updateField(value, TMC6460_MCC_CONFIG_GDRV_USE_INTERNAL_R_REF_FIELD, USE_INTERNAL_R_REF);
+    value = tmc6460_updateField(value, TMC6460_MCC_CONFIG_GDRV_LS_RES_ON_FIELD, LS_RES_ON); // RES_200_MOHM
+    value = tmc6460_updateField(value, TMC6460_MCC_CONFIG_GDRV_SLEW_RATE_FIELD, 1); // SR_200_V_PER_US
+    tmc6460_writeRegister(icID, TMC6460_MCC_CONFIG_GDRV, value);
+    tmc6460_writeField(icID, TMC6460_MCC_ADC_CSA_GAIN_CSA_GAIN_FIELD, CSA_GAIN);
+    tmc6460_writeField(icID, TMC6460_MCC_CONFIG_PWM_PERIOD_AUTO_KIRCHOFF_LIM_FIELD, 53084);
+
+    // Limits
+    tmc6460_writeField(icID, TMC6460_FOC_PID_UQ_UD_LIMITS_FIELD, PID_UQ_UD_LIMITS);
+    tmc6460_writeField(icID, TMC6460_FOC_PID_VELOCITY_LIMIT_FIELD, 2147483647);
+    value = tmc6460_updateField(0, TMC6460_FOC_PID_TORQUE_FLUX_LIMITS_FLUX_FIELD, current_RMS_mA_to_internal(PID_FLUX_LIMIT));
+    value = tmc6460_updateField(value, TMC6460_FOC_PID_TORQUE_FLUX_LIMITS_TORQUE_FIELD, current_RMS_mA_to_internal(PID_TORQUE_LIMIT));
+    tmc6460_writeRegister(icID, TMC6460_FOC_PID_TORQUE_FLUX_LIMITS, value);
+
+    // Torque and flux PI
+    tmc6460_readRegister(icID, TMC6460_FOC_PID_CONFIG, &value);
+    value = tmc6460_updateField(value, TMC6460_FOC_PID_CONFIG_CURRENT_NORM_P_FIELD, CURRENT_NORM_P); // CUR_P_SHIFT_BY_8
+    value = tmc6460_updateField(value, TMC6460_FOC_PID_CONFIG_CURRENT_NORM_I_FIELD, CURRENT_NORM_I); // CUR_I_SHIFT_BY_8
+    tmc6460_writeRegister(icID, TMC6460_FOC_PID_CONFIG, value);
+
+    value = tmc6460_updateField(0, TMC6460_FOC_PID_FLUX_COEFF_FLUX_P_FIELD, FLUX_P);
+    value = tmc6460_updateField(value, TMC6460_FOC_PID_FLUX_COEFF_FLUX_I_FIELD, FLUX_I);
+    tmc6460_writeRegister(icID, TMC6460_FOC_PID_FLUX_COEFF, value);
+
+    value = tmc6460_updateField(0, TMC6460_FOC_PID_TORQUE_COEFF_TORQUE_P_FIELD, TORQUE_P);
+    value = tmc6460_updateField(value, TMC6460_FOC_PID_TORQUE_COEFF_TORQUE_I_FIELD, TORQUE_I);
+    tmc6460_writeRegister(icID, TMC6460_FOC_PID_TORQUE_COEFF, value);
+
+    // IO controller configuration
+    // Feedback engine - SPI angle feedback via channel A
+    tmc6460_writeField(icID, TMC6460_FEEDBACK_CONF_CH_A_SRC_SEL_A_FIELD, 7); // PHI_EXT_A
+    uint32_t cpr_inv = ((1 << 24) / SPIENC_CPR);
+    if (SPIENC_INVERT_DIRECTION)
+        cpr_inv = (1 << 24) - cpr_inv;
+    tmc6460_writeField(icID, TMC6460_FEEDBACK_CONF_CH_A_CPR_INV_A_FIELD, cpr_inv);
+    tmc6460_writeField(icID, TMC6460_FEEDBACK_PHI_E_OFFSET_FIELD, PHI_E_OFFSET);
+    tmc6460_writeField(icID, TMC6460_FEEDBACK_LUT_LOOKUP_A_EN_FIELD, 0);
+    tmc6460_readRegister(icID, TMC6460_FEEDBACK_OUTPUT_CONF, &value);
+    value = tmc6460_updateField(value, TMC6460_FEEDBACK_OUTPUT_CONF_PHI_E_SRC_FIELD, 0); // LOOKUP_A
+    value = tmc6460_updateField(value, TMC6460_FEEDBACK_OUTPUT_CONF_PHI_E_MUL_FACTOR_FIELD, N_POLE_PAIRS);
+    tmc6460_writeRegister(icID, TMC6460_FEEDBACK_OUTPUT_CONF, value);
+
+    // Ensure the ramper does not override the feedback engine's PHI_E
+    tmc6460_writeField(icID, TMC6460_MCC_CONFIG_MOTOR_MOTION_RAMP_USE_PHI_E_FIELD, 0);
+
+    // Feedback engine - SPI velocity feedback via channel B
+    value = tmc6460_updateField(0, TMC6460_FEEDBACK_CONF_CH_B_SRC_SEL_B_FIELD, 7); // PHI_EXT_A
+    value = tmc6460_updateField(value, TMC6460_FEEDBACK_CONF_CH_B_CPR_INV_B_FIELD, 256);
+    tmc6460_writeRegister(icID, TMC6460_FEEDBACK_CONF_CH_B, value);
+    tmc6460_writeField(icID, TMC6460_FEEDBACK_LUT_LOOKUP_B_EN_FIELD, 0);
+
+    // Ensure the IO controller is off before using it
+    tmc6460_writeField(icID, TMC6460_IO_CONTROLLER_COMMAND_FIELD, 0);
+    tmc6460_writeField(icID, TMC6460_IO_CONTROLLER_RESPONSE_0_FIELD, 0);
+    HAL_Delay(100);
+
+    // IOMatrix setup
+    tmc6460_readRegister(icID, TMC6460_CHIP_IO_MATRIX, &value);
+    value = tmc6460_updateField(value, TMC6460_CHIP_IO_MATRIX_PIN_ENC_B_FIELD, 3); // DIRECT_IN0
+    value = tmc6460_updateField(value, TMC6460_CHIP_IO_MATRIX_PIN_ENC_N_FIELD, 3); // DIRECT_IN1_OUT1
+    value = tmc6460_updateField(value, TMC6460_CHIP_IO_MATRIX_PIN_ENC_A_FIELD, 3); // DIRECT_OUT0
+    value = tmc6460_updateField(value, TMC6460_CHIP_IO_MATRIX_PIN_HALL_W_FIELD, 3); // DIRECT_OUT2
+    tmc6460_writeRegister(icID, TMC6460_CHIP_IO_MATRIX, value);
+
+    // IO controller SPI encoder mode
+    tmc6460_writeField(icID, TMC6460_IO_CONTROLLER_RESPONSE_2_FIELD, SPIENC_DATA_MASK);
+    tmc6460_writeField(icID, TMC6460_IO_CONTROLLER_RESPONSE_1_FIELD, SPIENC_SEND_DATA);
+
+    // IO controller setup for SPI operation
+    int32_t operation = 2; // Poll repeatedly and store in FEEDBACK.PHI_EXT_A
+    int32_t command  = 0xF0000000;                                // IO controller command: SPI encoder
+    command |= (SPIENC_FREQUENCY_CONFIG)           & 0x000000FF; // SPI frequency
+    command |= ((SPIENC_BITS-1) << 8)              & 0x00001F00; // SPI bits to send
+    command |= ((int)(SPIENC_SWAP_CSN_MOSI) << 15) & 0x00008000; // Whether to swap CSN and MOSI pinout
+    command |= ((SPIENC_IDLE_TIME) << 16)          & 0x00FF0000; // Idle time between datagram pairs
+    command |= ((operation) << 24)                 & 0x03000000; // Configue SPI operation
+    command |= ((SPIENC_BUS_MODE) << 26)           & 0x0C000000; // SPI bus mode to use
+    
+    // Starting IOController
+    tmc6460_writeField(icID, TMC6460_IO_CONTROLLER_COMMAND_FIELD, command);
+
+    // Configure fast velocity meter
+    value = tmc6460_updateField(0, TMC6460_FEEDBACK_VELOCITY_FRQ_CONF_VELOCITY_SYNC_SRC_FIELD, 0); // PWM_Z
+    value = tmc6460_updateField(value, TMC6460_FEEDBACK_VELOCITY_FRQ_CONF_VELOCITY_SAMPLING_FIELD, 0);
+    value = tmc6460_updateField(value, TMC6460_FEEDBACK_VELOCITY_FRQ_CONF_VELOCITY_SCALING_FIELD, 6991);
+    tmc6460_writeRegister(icID, TMC6460_FEEDBACK_VELOCITY_FRQ_CONF, value);
+
+    // Configure slow velocity meter
+    value = tmc6460_updateField(0, TMC6460_FEEDBACK_VELOCITY_PER_CONF_POS_DEV_MIN_FIELD, 1);
+    value = tmc6460_updateField(value, TMC6460_FEEDBACK_VELOCITY_PER_CONF_POS_DEV_TIMER_FIELD, 65520);
+    tmc6460_writeRegister(icID, TMC6460_FEEDBACK_VELOCITY_PER_CONF, value);
+    tmc6460_writeField(icID, TMC6460_FEEDBACK_VELOCITY_PER_FILTER_FILTER_WIDTH_FIELD, 3);
+
+    // Select velocity & position source
+    tmc6460_readRegister(icID, TMC6460_FEEDBACK_OUTPUT_CONF, &value);
+    value = tmc6460_updateField(value, TMC6460_FEEDBACK_OUTPUT_CONF_VELOCITY_SRC_FIELD, VELOCITY_SRC); // LOOKUP_A
+    value = tmc6460_updateField(value, TMC6460_FEEDBACK_OUTPUT_CONF_POSITION_SRC_FIELD, POSITION_SRC); // LOOKUP_B
+    value = tmc6460_updateField(value, TMC6460_FEEDBACK_OUTPUT_CONF_VELOCITY_SELECTION_FIELD, 1); // VELOCITY_PER
+    tmc6460_writeRegister(icID, TMC6460_FEEDBACK_OUTPUT_CONF, value);
+
+    // +++ 初始化配置完毕，准备接收控制指令 +++
 }
-//uint32_t TMC_Read_Encoder_Angle(void) {
-//    uint32_t phi_ext_a = 0;    // 存放解析后的角度值
-//    uint32_t spi_raw_resp = 0; // 存放最原始的 SPI 接收报文
-//    int32_t err = 0;
 
-//    // 1. 读取由 IO Controller 自动轮询并存放的编码器角度值 (PHI_EXT_A)
-//    // 根据 c-close.c 的配置，operation = 2 会自动把 MASK 过滤后的值塞到这里
-//    err = tmc6460_readField(MOTOR_IC_ID, TMC6460_FEEDBACK_PHI_EXT_A_FIELD, &phi_ext_a);
-//    
-//    // 2. 为了底层排查，读取 IO Controller 接收到的最原始 SPI 帧报文
-//    // 如果编码器带有错误标志位，通常会体现在这个原始报文的特定 bit 上
-//    tmc6460_readRegister(MOTOR_IC_ID, TMC6460_IO_CONTROLLER_RESPONSE_0, &spi_raw_resp);
+/* ==================================================================== */
+/* TMC6460 电机控制逻辑执行                                             */
+/* ==================================================================== */
 
-//    if (err == 0) {
-//        
-//        return phi_ext_a;
-//    } else {
-//        // SPI 通信失败（STM32 和 TMC6460 之间的通信出了问题）
-//        return 0xFFFFFFFF; 
-//    }
-//}
+// ====================================================================
+// 使用无锁环形队列 (Lock-Free Ring Buffer) 来传递指令，避免关闭中断
+// ====================================================================
+#define CMD_QUEUE_SIZE 4
+
+typedef struct {
+    MotorControlMode_t mode;
+    float target_val;
+} MotorCmd_t;
+
+volatile MotorCmd_t cmd_queue[CMD_QUEUE_SIZE];
+volatile uint8_t cmd_head = 0; // ISR 写入位置
+volatile uint8_t cmd_tail = 0; // Main 读取位置
+
+void TMC_Set_Motor_Cmd(MotorControlMode_t mode, float target_val) {
+    // 计算下一个写入位置
+    uint8_t next_head = (cmd_head + 1) % CMD_QUEUE_SIZE;
+    
+    // 如果队列满了，我们选择直接覆盖旧指令，因为电机控制通常只关心最新状态
+    // 所以这里不判断满，直接写
+    cmd_queue[cmd_head].mode = mode;
+    cmd_queue[cmd_head].target_val = target_val;
+    
+    // 最后更新 head 指针 (单字节写入是原子的)
+    cmd_head = next_head;
+}
+
+void TMC_Motor_Execute_1ms(void) {
+    // 如果头尾相等，说明没有新指令
+    if (cmd_head == cmd_tail) {
+        return; 
+    }
+    
+    MotorControlMode_t mode_copy;
+    float target_copy;
+    
+    // 队列可能在 1ms 内积压了多个指令，我们把它们全读出来，只执行最新的那个
+    while (cmd_head != cmd_tail) {
+        mode_copy = cmd_queue[cmd_tail].mode;
+        target_copy = cmd_queue[cmd_tail].target_val;
+        
+        // 更新 tail 指针 (单字节写入是原子的)
+        cmd_tail = (cmd_tail + 1) % CMD_QUEUE_SIZE;
+    }
+    
+    // 后续逻辑全部使用局部的 mode_copy 和 target_copy
+    switch(mode_copy) {
+        case MOTOR_MODE_STOP:
+            // 目标力矩直接清零
+            tmc6460_writeRegister(MOTOR_IC_ID, TMC6460_FOC_PID_TORQUE_FLUX_TARGET, 0);
+            // 切回 PWM_ON (1) 待机状态，挂起 FOC 控制
+            tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_MOTION_MODE_FIELD, 1);
+            break;
+            
+        case MOTOR_MODE_TORQUE: {
+            // 直接将 target_copy 视为目标电流 (单位: mA RMS)，与官方 example 保持一致
+            int32_t torque_internal = current_RMS_mA_to_internal(target_copy);
+            
+            tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_GDRV_DRV_EN_BIT_FIELD, 1);
+            tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_PWM_CHOP_FIELD, 7); 
+            tmc6460_writeRegister(MOTOR_IC_ID, TMC6460_FOC_PID_TORQUE_FLUX_TARGET, 0);
+            tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_MOTION_MODE_FIELD, 2); // Torque 模式
+            
+            tmc6460_writeField(MOTOR_IC_ID, TMC6460_FOC_PID_TORQUE_FLUX_TARGET_TORQUE_FIELD, torque_internal);
+            break;
+        }
+        
+        default:
+            break;
+    }
+}
+
 /* ==================================================================== */
 /* TMC6460 SPI 通讯单项测试函数                                         */
 /* ==================================================================== */
@@ -76,27 +303,3 @@ void TMC_Control_Init(void) {
 
 
 
-//void TMC6460_SPI_Test(void)
-//{
-//    // 恢复为正常读取 TMC6460 寄存器测试
-//    // 读取 TMC6460 的 CHIP_ID 寄存器 (地址 0x00)
-//    test_tmc6460_status = tmc6460_readRegister(MOTOR_IC_ID, TMC6460_CHIP_ID, (uint32_t *)&test_tmc6460_chip_id);
-//    
-//    // 依然抓取一次底层 SPI 寄存器的状态
-//    Check_SPI_Hardware_Status();
-//}
-
-//// ============================================================================
-//// 调试专用：直接读取 STM32 底层 SPI 寄存器状态
-//// ============================================================================
-//volatile uint16_t spi_debug_SR = 0;
-//volatile uint16_t spi_debug_CR1 = 0;
-
-//void Check_SPI_Hardware_Status(void)
-//{
-//    // 读取 SPI1 的状态寄存器 (Status Register)
-//    spi_debug_SR = SPI1->SR;
-//    
-//    // 读取 SPI1 的控制寄存器1 (Control Register 1)
-//    spi_debug_CR1 = SPI1->CR1;
-//}

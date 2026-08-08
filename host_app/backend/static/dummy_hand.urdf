@@ -1,0 +1,95 @@
+<?xml version="1.0"?>
+<robot name="dummy_hand">
+  <material name="dark">
+    <color rgba="0.2 0.2 0.2 1"/>
+  </material>
+  <material name="light">
+    <color rgba="0.8 0.8 0.8 1"/>
+  </material>
+
+  <link name="base_link">
+    <visual>
+      <geometry><box size="0.1 0.1 0.02"/></geometry>
+      <material name="dark"/>
+    </visual>
+  </link>
+
+  <!-- Finger 1 (Wave + Bend) -->
+  <link name="f1_link1">
+    <visual>
+      <origin xyz="0 0 0.02" rpy="0 0 0"/>
+      <geometry><cylinder radius="0.01" length="0.04"/></geometry>
+      <material name="light"/>
+    </visual>
+  </link>
+  <joint name="f1_wave" type="revolute">
+    <parent link="base_link"/>
+    <child link="f1_link1"/>
+    <origin xyz="-0.04 0 0.01" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="-1.57" upper="1.57" effort="10" velocity="10"/>
+  </joint>
+
+  <link name="f1_link2">
+    <visual>
+      <origin xyz="0 0 0.04" rpy="0 0 0"/>
+      <geometry><cylinder radius="0.008" length="0.08"/></geometry>
+      <material name="dark"/>
+    </visual>
+  </link>
+  <joint name="f1_bend" type="revolute">
+    <parent link="f1_link1"/>
+    <child link="f1_link2"/>
+    <origin xyz="0 0 0.04" rpy="0 0 0"/>
+    <axis xyz="1 0 0"/>
+    <limit lower="-1.57" upper="1.57" effort="10" velocity="10"/>
+  </joint>
+
+  <!-- Finger 2 (Wave + Bend) -->
+  <link name="f2_link1">
+    <visual>
+      <origin xyz="0 0 0.02" rpy="0 0 0"/>
+      <geometry><cylinder radius="0.01" length="0.04"/></geometry>
+      <material name="light"/>
+    </visual>
+  </link>
+  <joint name="f2_wave" type="revolute">
+    <parent link="base_link"/>
+    <child link="f2_link1"/>
+    <origin xyz="0.04 0 0.01" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="-1.57" upper="1.57" effort="10" velocity="10"/>
+  </joint>
+
+  <link name="f2_link2">
+    <visual>
+      <origin xyz="0 0 0.04" rpy="0 0 0"/>
+      <geometry><cylinder radius="0.008" length="0.08"/></geometry>
+      <material name="dark"/>
+    </visual>
+  </link>
+  <joint name="f2_bend" type="revolute">
+    <parent link="f2_link1"/>
+    <child link="f2_link2"/>
+    <origin xyz="0 0 0.04" rpy="0 0 0"/>
+    <axis xyz="1 0 0"/>
+    <limit lower="-1.57" upper="1.57" effort="10" velocity="10"/>
+  </joint>
+
+  <!-- Finger 3 (Bend Only) -->
+  <link name="f3_link2">
+    <visual>
+      <origin xyz="0 0 0.04" rpy="0 0 0"/>
+      <geometry><cylinder radius="0.008" length="0.08"/></geometry>
+      <material name="dark"/>
+    </visual>
+  </link>
+  <joint name="f3_bend" type="revolute">
+    <parent link="base_link"/>
+    <child link="f3_link2"/>
+    <origin xyz="0 0 0.01" rpy="0 0 0"/>
+    <axis xyz="1 0 0"/>
+    <limit lower="-1.57" upper="1.57" effort="10" velocity="10"/>
+  </joint>
+
+</robot>

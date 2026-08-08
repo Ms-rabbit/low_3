@@ -3,7 +3,7 @@
 
 /* ============================================================
  * 方向 A 双缓冲：USB中断写，主循环读
- * 保护内容：target_p[5]、ctrl_mode、sys_ctrl（非原子的多字节写）
+ * 保护内容：target_val[5]、ctrl_mode、sys_ctrl（非原子的多字节写）
  * ============================================================
  *
  * 安全性：
@@ -73,7 +73,7 @@ void Protocol_Init(void)
         g_cmd_buf[b].sys_ctrl  = SYS_CTRL_DISABLE;
         g_cmd_buf[b].ctrl_mode = CTRL_MODE_POSITION;
         for (int i = 0; i < 5; i++) {
-            g_cmd_buf[b].target_p[i] = 0;
+            g_cmd_buf[b].target_val[i] = 0;
         }
     }
     g_cmd_read_idx = 0;
@@ -208,11 +208,11 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
                 uint8_t write_idx = 1u - g_cmd_read_idx;
                 g_cmd_buf[write_idx] = g_cmd_buf[g_cmd_read_idx];  /* 保持其他字段 */
                 g_cmd_buf[write_idx].ctrl_mode   = p->ctrl_mode;
-                g_cmd_buf[write_idx].target_p[0] = p->target_p0;
-                g_cmd_buf[write_idx].target_p[1] = p->target_p1;
-                g_cmd_buf[write_idx].target_p[2] = p->target_p2;
-                g_cmd_buf[write_idx].target_p[3] = p->target_p3;
-                g_cmd_buf[write_idx].target_p[4] = p->target_p4;
+                g_cmd_buf[write_idx].target_val[0] = p->target_val0;
+                g_cmd_buf[write_idx].target_val[1] = p->target_val1;
+                g_cmd_buf[write_idx].target_val[2] = p->target_val2;
+                g_cmd_buf[write_idx].target_val[3] = p->target_val3;
+                g_cmd_buf[write_idx].target_val[4] = p->target_val4;
                 /* 原子发布 */
                 g_cmd_read_idx = write_idx;
 

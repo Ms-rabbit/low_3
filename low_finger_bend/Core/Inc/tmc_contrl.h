@@ -24,6 +24,19 @@
  * 如果你在 main.c 里不想写一堆 GPIO 操作，可以把它封装到这里
  */
 void TMC_Control_Init(void);
+
+typedef enum {
+    MOTOR_MODE_NONE = 0,
+    MOTOR_MODE_STOP,
+    MOTOR_MODE_CURRENT,
+    MOTOR_MODE_TORQUE,
+    MOTOR_MODE_VELOCITY,
+    MOTOR_MODE_POSITION
+} MotorControlMode_t;
+
+void TMC_Set_Motor_Cmd(MotorControlMode_t mode, float target_val);
+void TMC_Motor_Execute_1ms(void);
+
 //uint32_t TMC_Read_Encoder_Angle(void);
 //void TMC6460_SPI_Test(void);
 //void Check_SPI_Hardware_Status(void);
