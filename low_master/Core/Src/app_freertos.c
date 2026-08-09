@@ -250,22 +250,35 @@ void StartMotionPlanTask(void *argument)
   {
       if (dbg_run_timer > 0) {
           // ==============================================
-          // 倒计时未结束，发送力矩让电机运行
+          // 倒计时未结束，发送指令让电机运行
           // ==============================================
-          CAN_Send_BendMotor_Torque(dbg_node_id, dbg_target_torque);
+          if (dbg_node_id <= 3) {
+              // 1, 2, 3 号是 Bend 电机
+              // 因为下位机目前只解析了 Torque 指令 (0x0A)，所以必须用 Torque 发送！
+              CAN_Send_BendMotor_Torque(dbg_node_id, dbg_target_torque);
+          } 
+          else if (dbg_node_id == 4 || dbg_node_id == 5) {
+              // 4, 5 号是 Wave 电机 (普通直流，PWM 控制)
+              // 把 dbg_target_torque (当做 PWM 占空比来用) 转换为方向和 PWM 大小
+              uint8_t direction = (dbg_target_torque >= 0) ? 1 : 0;
+              float abs_val = (dbg_target_torque >= 0) ? dbg_target_torque : -dbg_target_torque;
+              uint8_t pwm_val = (abs_val > 100.0f) ? 100 : (uint8_t)abs_val;
+              
+              CAN_Send_Motor_Ctrl(dbg_node_id, 1, direction, pwm_val);
+          }
           
           dbg_run_timer--; // 递减毫秒数
           
           if (dbg_run_timer == 0) {
               // 倒计时刚好到 0，触发立刻停止
-              CAN_Send_BendMotor_Stop(dbg_node_id);
+              if (dbg_node_id <= 3) {
+                  CAN_Send_BendMotor_Stop(dbg_node_id);
+              } else if (dbg_node_id == 4 || dbg_node_id == 5) {
+                  CAN_Send_Motor_Ctrl(dbg_node_id, 0, 0, 0); // Disable
+              }
           }
       } else {
-          // ==============================================
-          // 倒计时为 0，平时也可以安全地不发送指令
-          // 如果需要强制一直停止发力，这里可以按需放开：
-          // CAN_Send_BendMotor_Stop(dbg_node_id);
-          // ==============================================
+          // 倒计时为 0 时保持安静
       }
       
       // 控制主循环的频率为 1ms 一次，所以 dbg_run_timer 是准确的毫秒数

@@ -118,14 +118,14 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
                     }
                     
                     // 收到控制指令后，马上反馈所有状态
-                    CAN_Send_Feedback();
+                    //CAN_Send_Feedback();
                 }
                 // ========== 2. 处理独立置零指令 ==========
                 else if (RxHeader.Identifier == CAN_ID_RX_ZEROING)
                 {
                     // 收到置零报文，执行置零逻辑
-                    hall_offset = hall_read_angle();
-                    Write_Flash_Raw(hall_offset);
+                    //hall_offset = hall_read_angle();
+                    //Write_Flash_Raw(hall_offset);
                 }
             }
         }

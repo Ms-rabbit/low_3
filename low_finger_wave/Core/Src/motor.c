@@ -22,7 +22,8 @@ void motor_disable(void)
 void motor_set_pwm(uint16_t pwm)
 {
     if (pwm > 100) pwm = 100;
-    __HAL_TIM_SET_COMPARE(&htim8, TIM_CHANNEL_1, pwm);
+	uint16_t real_pwm=100-pwm;
+    __HAL_TIM_SET_COMPARE(&htim8, TIM_CHANNEL_1, real_pwm);
 }
 
 // 2. 设置电机正反转方向

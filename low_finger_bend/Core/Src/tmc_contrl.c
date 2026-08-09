@@ -24,9 +24,14 @@ enum TMC6460BusType tmc6460_getBusType(uint16_t icID) {
 #define CSA_GAIN           0  // X1
 
 // Limits
-#define PID_UQ_UD_LIMITS   13107
-#define PID_FLUX_LIMIT     500.1f // mA RMS
-#define PID_TORQUE_LIMIT   500.1f // mA RMS
+// PID_UQ_UD_LIMITS 是输出电压(占空比)限幅，最大值 32767 代表允许输出 100% 的电源电压。
+// 之前是 13107 (约40%)，导致重载时电压上不去。现在放开到最大。
+#define PID_UQ_UD_LIMITS   32767
+
+// PID_TORQUE_LIMIT 是电机的相电流限幅 (mA RMS)。
+// 之前是 500.1f (约 0.5A)。你可以根据你的电机额定电流把它改大，比如 1000~2000。
+#define PID_FLUX_LIMIT     1000.0f // mA RMS (先放到 1A 试试)
+#define PID_TORQUE_LIMIT   1000.0f // mA RMS (先放到 1A 试试)
 
 // Current PI settings
 #define CURRENT_NORM_P 1  // CUR_P_SHIFT_BY_8
