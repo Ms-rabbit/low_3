@@ -51,6 +51,9 @@
 
 /* USER CODE BEGIN PV */
 uint16_t temperature;
+volatile uint8_t can_motor_enable = 0;
+volatile uint8_t can_motor_dir = 0;
+volatile uint8_t can_motor_pwm = 0;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -119,6 +122,8 @@ int main(void)
   HAL_TIM_Base_Start(&htim6);
 	// ?? TIM2 ??3???????
 	HAL_TIM_IC_Start_IT(&htim2, TIM_CHANNEL_3);
+  
+  PIDController_Init(&motor_pid); // 初始化电机 PID 控制器
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -141,6 +146,7 @@ int main(void)
       if (current_tick - tick_2ms >= 2)
       {
           tick_2ms = current_tick;
+          motor_can_ctrl_handler(can_motor_enable, can_motor_dir, can_motor_pwm);
       }
       
       /* ==================== 10ms ?? ==================== */

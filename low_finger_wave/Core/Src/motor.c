@@ -1,7 +1,8 @@
 #include "motor.h"
 #include "tim.h"
 #include "gpio.h"
-
+#include "PID.h"
+PIDController motor_pid; // 定义电机 PID 控制器
 extern uint32_t SystemCoreClock; // 170MHz
 volatile float motor_real_rpm = 0.0f;
 volatile uint32_t last_capture = 0;
@@ -97,4 +98,26 @@ void motor_check_timeout(void)
     {
         motor_real_rpm = 0.0f;
     }
+}
+
+//6. 处理 CAN 控制指令并调用 PID
+void motor_can_ctrl_handler(uint8_t enable, uint8_t dir, uint8_t target_val)
+{
+    if (enable == 0)
+    {
+        motor_disable();
+        return;
+    }
+
+    motor_enable();
+    motor_set_dir(dir);
+
+    // 调用 PID 函数计算输出 (此处以 motor_real_rpm 作为当前反馈值示例)
+    float out = PIDController_Update(&motor_pid, (float)target_val, motor_real_rpm);
+
+    // 取绝对值作为 PWM 设定，并限制在 0~100 之间
+    if (out < 0.0f) out = -out;
+    if (out > 100.0f) out = 100.0f;
+
+    motor_set_pwm((uint16_t)out);
 }
