@@ -30,7 +30,6 @@
 #include "protocol.h"
 #include "RGB.h"
 #include "pump_fan.h"
-#include "Motor_control.h"
 #include "can_app.h"
 /* USER CODE END Includes */
 

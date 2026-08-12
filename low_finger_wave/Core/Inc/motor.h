@@ -3,6 +3,7 @@
 
 #include "main.h"
 #include <stdint.h>
+#include "PID.h"
 
 typedef struct {
     uint16_t last_angle;
@@ -10,6 +11,14 @@ typedef struct {
 } MotorSpeed_t;
 
 extern volatile float motor_real_rpm;
+
+extern volatile uint8_t motor_target_enable;
+extern volatile uint8_t motor_target_dir;
+extern volatile uint8_t motor_target_value;
+
+extern PIDController motor_pid;
+
+void motor_pid_control(void);
 
 void motor_enable(void);
 void motor_disable(void);

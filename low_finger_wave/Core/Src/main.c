@@ -100,6 +100,8 @@ int main(void)
   MX_TIM2_Init();
   MX_TIM6_Init();
   MX_TIM8_Init();
+  MX_TIM7_Init();
+  MX_TIM15_Init();
   /* USER CODE BEGIN 2 */
   uint32_t tick_1ms = HAL_GetTick();
   uint32_t tick_2ms = HAL_GetTick();
@@ -119,6 +121,8 @@ int main(void)
   HAL_TIM_Base_Start(&htim6);
 	// ?? TIM2 ??3???????
 	HAL_TIM_IC_Start_IT(&htim2, TIM_CHANNEL_3);
+    // ?? TIM7 50ms ??????
+    HAL_TIM_Base_Start_IT(&htim7);
   /* USER CODE END 2 */
 
   /* Infinite loop */

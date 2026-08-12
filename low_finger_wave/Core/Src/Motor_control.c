@@ -49,6 +49,5 @@ void Motor_Control_Update(PIDController *pid, uint8_t motor_id, float target_ang
     }
     uint8_t pwm_val = (uint8_t)out;
     
-    // 3. 将计算出的控制量通过 CAN 下发给电机节点 (使能位为 1)
-    CAN_Send_Motor_Ctrl(motor_id, 1, dir, pwm_val);
+
 }

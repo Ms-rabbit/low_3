@@ -4,6 +4,12 @@
 
 extern uint32_t SystemCoreClock; // 170MHz
 volatile float motor_real_rpm = 0.0f;
+
+volatile uint8_t motor_target_enable = 0;
+volatile uint8_t motor_target_dir = 0;
+volatile uint8_t motor_target_value = 0;
+
+PIDController motor_pid;
 volatile uint32_t last_capture = 0;
 // 0. 使能电机 (打开 PWM)
 void motor_enable(void)
@@ -65,27 +71,69 @@ int32_t motor_calc_speed(MotorSpeed_t *m, uint16_t current_angle, float dt)
     return m->speed;
 }
 
-// ==================== 硬件 T 法 (输入捕获测速) ====================
+// ==================== M/T 法 (输入捕获 + 高频时钟测速) ====================
+volatile uint32_t global_m1_pulses = 0; 
+uint32_t last_pulse_count = 0;
+uint32_t last_time_count = 0;
+
 // 4. 定时器输入捕获中断回调函数 (硬件自动调用)
 void HAL_TIM_IC_CaptureCallback(TIM_HandleTypeDef *htim)
 {
     if (htim->Instance == TIM2 && htim->Channel == HAL_TIM_ACTIVE_CHANNEL_3)
     {
-        uint32_t current_capture = HAL_TIM_ReadCapturedValue(htim, TIM_CHANNEL_3);
-        
-        // 算出两次脉冲之间经历了多少个 170MHz 时钟周期
-        uint32_t delta_ticks = current_capture - last_capture;
-        last_capture = current_capture;
-        
-        if (delta_ticks > 0)
+        global_m1_pulses++;
+        last_capture = HAL_TIM_ReadCapturedValue(htim, TIM_CHANNEL_3);
+    }
+}
+
+// 5. 定时器溢出中断回调函数 (TIM7 结算窗口)
+void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
+{
+    if (htim->Instance == TIM7) 
+    {
+        uint32_t current_pulse_count; 
+        uint32_t current_time_count;
+
+        // 使用 do-while 循环进行原子读取
+        do {
+            current_pulse_count = global_m1_pulses;
+            current_time_count = last_capture;
+        } while (current_pulse_count != global_m1_pulses);
+
+        uint32_t delta_m1 = current_pulse_count - last_pulse_count; 
+        uint32_t delta_m2 = current_time_count - last_time_count;
+
+        last_pulse_count = current_pulse_count;
+        last_time_count = current_time_count;
+
+        // 【新增逻辑】：如果主机下发的指令是停止 (PWM=0 或未使能)
+        if (motor_target_enable == 0)
         {
-            float const_multiplier = (SystemCoreClock * 60.0f) / 9.0f;
-            motor_real_rpm = const_multiplier / (float)delta_ticks;
+            motor_real_rpm = 0.0f; // 直接钳位为 0
+            // 注意：此时 last_pulse_count 和 last_time_count 依然在同步更新
+            // 这样假脉冲就会被无视，且下次启动时不会产生积累的错误差值
+            return; 
+        }
+
+        // 【双重保险】如果在当前窗口内压根没有收到新脉冲，或者时间戳没变
+        if (delta_m1 == 0 || delta_m2 == 0) 
+        {
+            motor_real_rpm = 0.0f; // 直接归零，防止残留上次的滤波值
+        }
+        else 
+        {
+            float m2_freq = (float)SystemCoreClock; // 170MHz
+            float Z = 9.0f;             // 电机每圈脉冲数
+            
+            float raw_RPM = (delta_m1 * m2_freq * 60.0f) / ((float)delta_m2 * Z);
+            
+            // 一阶低通滤波
+            motor_real_rpm = (0.3f * raw_RPM) + (0.7f * motor_real_rpm);
         }
     }
 }
 
-// 5. 停转超时检测 (放在 10ms 循环中调用)
+// 6. 停转超时检测 (放在 10ms 循环中调用)
 void motor_check_timeout(void)
 {
     // 获取 TIM2 当前的计数值
@@ -96,5 +144,34 @@ void motor_check_timeout(void)
     if ((current_time - last_capture) > (SystemCoreClock / 5))
     {
         motor_real_rpm = 0.0f;
+        
+        // 【重要】顺便把脉冲快照同步，防止电机重新启动时产生巨大的瞬时速度跳变
+        last_pulse_count = global_m1_pulses;
+        last_time_count = last_capture;
     }
+}
+
+// PID 控制计算
+void motor_pid_control(void)
+{
+    if (!motor_target_enable)
+    {
+        motor_disable();
+        PIDController_Init(&motor_pid); // 重置 PID 状态（如积分和历史误差）
+        return;
+    }
+    
+    // 设置方向
+    motor_set_dir(motor_target_dir);
+    
+    // 计算 PID 输出
+    float output = PIDController_Update(&motor_pid, (float)motor_target_value, motor_real_rpm);
+    
+    // 确保 PWM 为非负 (0~100)
+    if (output < 0.0f) output = 0.0f;
+    else if (output > 100.0f) output = 100.0f;
+    
+    // 设置 PWM
+    motor_set_pwm((uint16_t)output);
+    motor_enable();
 }

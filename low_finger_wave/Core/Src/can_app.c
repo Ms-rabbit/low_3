@@ -99,23 +99,11 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
                 {
                     // 解析控制指令 RxData
                     uint8_t ctrl_flags = RxData[0];
-                    uint8_t enable = (ctrl_flags & 0x01) ? 1 : 0;      // Bit 0: 使能位
-                    uint8_t direction = (ctrl_flags & 0x02) ? 1 : 0;   // Bit 1: 方向位
+                    motor_target_enable = (ctrl_flags & 0x01) ? 1 : 0;      // Bit 0: 使能位
+                    motor_target_dir = (ctrl_flags & 0x02) ? 1 : 0;   // Bit 1: 方向位
                     
-                    // Byte 1: PWM 值 (0~100)
-                    uint8_t pwm_val = RxData[1];
-
-                    // 执行控制指令
-                    if (enable)
-                    {
-                        motor_set_dir(direction);
-                        motor_set_pwm(pwm_val);
-                        motor_enable();
-                    }
-                    else
-                    {
-                        motor_disable();
-                    }
+                    // Byte 1: 目标值 (0~100)
+                    motor_target_value = RxData[1];
                     
                     // 收到控制指令后，马上反馈所有状态
                     //CAN_Send_Feedback();
