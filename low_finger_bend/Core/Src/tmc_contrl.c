@@ -94,6 +94,11 @@ bool tmc6460_readWriteUART(uint16_t icID, uint8_t *data, size_t writeLength, siz
 	
 }
 void TMC_Control_Init(void) {
+	// 强制把 kth7823 的 CS 拉高，防止占用 SPI
+    HAL_GPIO_WritePin(SPI1_CS_GPIO_Port, SPI1_CS_Pin, GPIO_PIN_SET);
+    // 切换 SPI 极性为 TMC 模式 (CPOL=LOW)
+    hspi1.Init.CLKPolarity = SPI_POLARITY_LOW;
+    HAL_SPI_Init(&hspi1);
     // 1. 确保 SPI 片选初始状态为高电平（不选中）
     HAL_GPIO_WritePin(TMC_CS_GPIO_Port, TMC_CS_Pin, GPIO_PIN_SET);
 
@@ -223,6 +228,9 @@ void TMC_Control_Init(void) {
     tmc6460_writeRegister(icID, TMC6460_FEEDBACK_OUTPUT_CONF, value);
 
     // +++ 初始化配置完毕，准备接收控制指令 +++
+	// 恢复 SPI 极性为 KTH7823 模式 (CPOL=HIGH)
+    hspi1.Init.CLKPolarity = SPI_POLARITY_HIGH;
+    HAL_SPI_Init(&hspi1);
 }
 
 /* ==================================================================== */
@@ -261,7 +269,12 @@ void TMC_Motor_Execute_1ms(void) {
     if (cmd_head == cmd_tail) {
         return; 
     }
-    
+     // 强制把 kth7823 的 CS 拉高，防止占用 SPI
+    HAL_GPIO_WritePin(SPI1_CS_GPIO_Port, SPI1_CS_Pin, GPIO_PIN_SET);
+    // 切换 SPI 极性为 TMC 模式 (CPOL=LOW)
+    hspi1.Init.CLKPolarity = SPI_POLARITY_LOW;
+    HAL_SPI_Init(&hspi1);
+
     MotorControlMode_t mode_copy;
     float target_copy;
     
@@ -299,6 +312,10 @@ void TMC_Motor_Execute_1ms(void) {
         default:
             break;
     }
+	
+	 // 恢复 SPI 极性为 KTH7823 模式 (CPOL=HIGH)
+    hspi1.Init.CLKPolarity = SPI_POLARITY_HIGH;
+    HAL_SPI_Init(&hspi1);
 }
 
 /* ==================================================================== */
