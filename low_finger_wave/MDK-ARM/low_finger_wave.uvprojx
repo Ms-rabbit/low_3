@@ -10,7 +10,7 @@
       <TargetName>low_finger_wave</TargetName>
       <ToolsetNumber>0x4</ToolsetNumber>
       <ToolsetName>ARM-ADS</ToolsetName>
-      <pCCUsed>5060960::V5.06 update 7 (build 960)::.\ARMCC</pCCUsed>
+      <pCCUsed>5060528::V5.06 update 5 (build 528)::ARMCC</pCCUsed>
       <uAC6>0</uAC6>
       <TargetOption>
         <TargetCommonOption>
@@ -411,19 +411,9 @@
               <FilePath>..\Core\Src\PID.c</FilePath>
             </File>
             <File>
-              <FileName>Motor_control.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\Core\Src\Motor_control.c</FilePath>
-            </File>
-            <File>
               <FileName>PID.h</FileName>
               <FileType>5</FileType>
               <FilePath>..\Core\Inc\PID.h</FilePath>
-            </File>
-            <File>
-              <FileName>Motor_control.h</FileName>
-              <FileType>5</FileType>
-              <FilePath>..\Core\Inc\Motor_control.h</FilePath>
             </File>
             <File>
               <FileName>main.c</FileName>
