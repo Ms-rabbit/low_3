@@ -1,15 +1,12 @@
 #include "motor.h"
 #include "tim.h"
 #include "gpio.h"
-
+#include "PID.h"
+PIDController motor_pid; // 定义电机 PID 控制器
 extern uint32_t SystemCoreClock; // 170MHz
 volatile float motor_real_rpm = 0.0f;
 
-volatile uint8_t motor_target_enable = 0;
-volatile uint8_t motor_target_dir = 0;
-volatile uint8_t motor_target_value = 0;
-
-PIDController motor_pid;
+#include "can_app.h"
 volatile uint32_t last_capture = 0;
 // 0. 使能电机 (打开 PWM)
 void motor_enable(void)
@@ -107,7 +104,7 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
         last_time_count = current_time_count;
 
         // 【新增逻辑】：如果主机下发的指令是停止 (PWM=0 或未使能)
-        if (motor_target_enable == 0)
+        if (can_motor_enable == 0)
         {
             motor_real_rpm = 0.0f; // 直接钳位为 0
             // 注意：此时 last_pulse_count 和 last_time_count 依然在同步更新
@@ -151,27 +148,25 @@ void motor_check_timeout(void)
     }
 }
 
-// PID 控制计算
-void motor_pid_control(void)
+//6. 处理 CAN 控制指令并调用 PID
+void motor_can_ctrl_handler(uint8_t enable, uint8_t dir, uint8_t target_val)
 {
-    if (!motor_target_enable)
+    if (enable == 0)
     {
         motor_disable();
         PIDController_Init(&motor_pid); // 重置 PID 状态（如积分和历史误差）
         return;
     }
-    
-    // 设置方向
-    motor_set_dir(motor_target_dir);
-    
-    // 计算 PID 输出
-    float output = PIDController_Update(&motor_pid, (float)motor_target_value, motor_real_rpm);
-    
-    // 确保 PWM 为非负 (0~100)
-    if (output < 0.0f) output = 0.0f;
-    else if (output > 100.0f) output = 100.0f;
-    
-    // 设置 PWM
-    motor_set_pwm((uint16_t)output);
+
     motor_enable();
+    motor_set_dir(dir);
+
+    // 调用 PID 函数计算输出 (此处以 motor_real_rpm 作为当前反馈值示例)
+    float out = PIDController_Update(&motor_pid, (float)target_val, motor_real_rpm);
+
+    // 取绝对值作为 PWM 设定，并限制在 0~100 之间
+    if (out < 0.0f) out = -out;
+    if (out > 100.0f) out = 100.0f;
+
+    motor_set_pwm((uint16_t)out);
 }

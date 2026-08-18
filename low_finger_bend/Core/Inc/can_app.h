@@ -5,7 +5,7 @@
 #include "fdcan.h"
 
 /* 自定义设备配置 */
-#define CAN_DEVICE_ID 0x01  // 可以根据拨码开关等动态修改
+#define CAN_DEVICE_ID 0x02  // 可以根据拨码开关等动态修改
 
 /* CAN ID 位域宏定义 */
 #define CAN_ID_DIR_SHIFT       10
@@ -31,6 +31,7 @@
 
 /* API 接口 */
 void CAN_App_Init(void);
-
+void CAN_Send_Sensor_FB(void);
+void CAN_Send_Motor_State_FB(void);
 
 #endif /* _CAN_APP_H_ */

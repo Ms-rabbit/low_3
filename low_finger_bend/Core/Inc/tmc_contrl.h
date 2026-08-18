@@ -36,6 +36,7 @@ typedef enum {
 
 void TMC_Set_Motor_Cmd(MotorControlMode_t mode, float target_val);
 void TMC_Motor_Execute_1ms(void);
+void TMC_Get_Motor_State(int32_t *pos, int32_t *vel, int32_t *tqe);
 
 //uint32_t TMC_Read_Encoder_Angle(void);
 //void TMC6460_SPI_Test(void);

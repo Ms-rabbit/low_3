@@ -25,6 +25,11 @@
 // 发给主控的状态反馈
 #define CAN_ID_TX_FEEDBACK    (CAN_DIR_BOARD_TO_HOST | CAN_MSG_TYPE_SENSOR_STATE | CAN_DEVICE_ID) // 改为SENSOR_STATE
 
+// 供其他模块访问的全局 CAN 控制变量
+extern volatile uint8_t can_motor_enable;
+extern volatile uint8_t can_motor_dir;
+extern volatile uint8_t can_motor_pwm;
+
 // 函数声明
 void CAN_App_Init(void);
 void CAN_Send_Feedback(void);

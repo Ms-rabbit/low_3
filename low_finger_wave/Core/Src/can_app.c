@@ -97,13 +97,13 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
                 // ========== 1. 处理电机控制指令 ==========
                 if (RxHeader.Identifier == CAN_ID_RX_MOTOR_CTRL)
                 {
-                    // 解析控制指令 RxData
-                    uint8_t ctrl_flags = RxData[0];
-                    motor_target_enable = (ctrl_flags & 0x01) ? 1 : 0;      // Bit 0: 使能位
-                    motor_target_dir = (ctrl_flags & 0x02) ? 1 : 0;   // Bit 1: 方向位
-                    
-                    // Byte 1: 目标值 (0~100)
-                    motor_target_value = RxData[1];
+
+
+
+                    // 解析控制指令 RxData 直接存入全局 volatile 变量，供 main 循环调用
+                    can_motor_enable = (RxData[0] & 0x01) ? 1 : 0;      // Bit 0: 使能位
+                    can_motor_dir    = (RxData[0] & 0x02) ? 1 : 0;      // Bit 1: 方向位
+                    can_motor_pwm    = RxData[1];                       // Byte 1: PWM 值 (0~100)
                     
                     // 收到控制指令后，马上反馈所有状态
                     //CAN_Send_Feedback();
