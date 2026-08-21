@@ -54,6 +54,35 @@
 Fb_Snapshot_t g_sys_feedback;
 
 // ==========================================
+// Protection Logic States
+// ==========================================
+typedef enum {
+    PROTECT_NONE = 0,
+    PROTECT_STALL,       // 电机堵转 / 过载: 单轴电流持续高于阈值 -> 逐级降低 PWM 功率，超限切断动力 -> 红灯闪烁
+    PROTECT_OVERHEAT,    // 腔体过热: 温度＞65℃ -> 整机动力锁死，降温后方可复位 -> 红灯常亮
+    PROTECT_OVERLIMIT,   // 行程超限: 霍尔上限开关触发 -> 电机反向回缩限位区间 -> 黄灯闪烁
+    PROTECT_COMM_LOSS,   // 通信中断: 1s 未接收到上位机指令 -> 手指缓慢张开，退回安全待机位 -> 黄灯常亮
+    PROTECT_VOLTAGE      // 电源电压异常: 供电电压偏离额定区间 -> 整机硬件断电保护 -> 红灯快速闪烁
+} System_Protect_State_t;
+
+volatile System_Protect_State_t g_protect_state = PROTECT_NONE;
+extern uint32_t g_last_host_cmd_tick;
+
+// 模拟外部供电电压，需要替换为真实的 ADC 读取或从 CAN 接收
+volatile float g_SysVoltage = 24.0f; 
+#define SYS_VOLTAGE_MIN 20.0f
+#define SYS_VOLTAGE_MAX 28.0f
+
+#define TEMP_THRESHOLD 65
+#define TEMP_RESET_THRESHOLD 60
+
+#define CURRENT_THRESHOLD_STALL 3000 // 假设阈值 3000
+#define OVERCURRENT_DURATION_MS 1000 // 持续时间 1000ms
+
+uint32_t over_current_start[5] = {0};
+float g_power_scale[5] = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f}; // 降功率系数
+
+// ==========================================
 // ST-Link 实时调试专用的变量
 // ==========================================
 volatile uint8_t  dbg_node_id = 1;         // 目标控制的电机 ID (1~5)
@@ -203,24 +232,105 @@ void StartCANRouterTask(void *argument)
   /* Infinite loop */
   for(;;)
   {
-    // 2. 从外设获取真实的反馈状态 (这里需替换为您实际的变量)
-    // 假设 g_FingerNodes 保存了通过 CAN 接收到的各节点实时信息
-    // g_sys_feedback.cur_p[0] = g_FingerNodes[FINGER1_ID].Angle * 100; // 转换为 0.01 度单位
-    // g_sys_feedback.cur_p[1] = g_FingerNodes[FINGER2_ID].Angle * 100;
-    // ...以此类推
+    // 2. 从外设获取真实的反馈状态
+    // 将 g_BendNodes 和 g_WaveNodes 数据同步到 g_sys_feedback
+    for (int i = 0; i < 3; i++) {
+        g_sys_feedback.cur_p[i] = g_BendNodes[i].Angle; 
+        g_sys_feedback.cur_i[i] = g_BendNodes[i].MotorTqe; 
+    }
+    for (int i = 0; i < 2; i++) {
+        g_sys_feedback.cur_p[3+i] = g_WaveNodes[i].Angle; 
+        // g_WaveNodes 没有电流，默认0或做其他处理
+        g_sys_feedback.cur_i[3+i] = 0; 
+    }
 
     // 3. 安全处理机制 (故障检测)
     g_sys_feedback.err_code = 0; // 重置错误码
-    
-    // 示例：电流过大检测
-    // for (int i = 0; i < 5; i++) {
-    //     if (g_FingerNodes[i].Current > MAX_CURRENT) {
-    //         g_sys_feedback.err_code |= (1 << (2 + i)); // 触发过流错误位
-    //     }
-    // }
-    
-    // 如果有故障，将状态置为 0xFF
-    if (g_sys_feedback.err_code != 0) {
+    uint32_t current_tick = HAL_GetTick();
+
+    // 保护优先级检测 (高优先级优先响应)
+    System_Protect_State_t new_state = PROTECT_NONE;
+
+    // (5) 电源电压异常: 供电电压偏离额定区间
+    if (g_SysVoltage < SYS_VOLTAGE_MIN || g_SysVoltage > SYS_VOLTAGE_MAX) {
+        new_state = PROTECT_VOLTAGE;
+        g_sys_feedback.err_code |= ERR_OVER_VOLTAGE; // 这里复用 ERR_OVER_VOLTAGE 标志
+    }
+    // (4) 通信中断: 1s 未接收到上位机指令
+    else if (current_tick - g_last_host_cmd_tick > 1000) {
+        new_state = PROTECT_COMM_LOSS;
+        g_sys_feedback.err_code |= ERR_USB_TIMEOUT;
+    }
+    // (2) 腔体过热保护: 温度＞65℃
+    else {
+        uint8_t is_overheat = 0;
+        uint8_t all_cool = 1;
+        for (int i = 0; i < 3; i++) {
+            if (g_BendNodes[i].Temperature > TEMP_THRESHOLD) is_overheat = 1;
+            if (g_BendNodes[i].Temperature >= TEMP_RESET_THRESHOLD) all_cool = 0;
+        }
+        for (int i = 0; i < 2; i++) {
+            if (g_WaveNodes[i].Temperature > TEMP_THRESHOLD) is_overheat = 1;
+            if (g_WaveNodes[i].Temperature >= TEMP_RESET_THRESHOLD) all_cool = 0;
+        }
+
+        if (g_protect_state == PROTECT_OVERHEAT) {
+            // 降温后方可复位
+            if (!all_cool) new_state = PROTECT_OVERHEAT; 
+        } else if (is_overheat) {
+            new_state = PROTECT_OVERHEAT;
+        }
+
+        if (new_state == PROTECT_OVERHEAT) {
+            g_sys_feedback.err_code |= ERR_TEMP_PROTECT;
+        }
+    }
+
+    // (3) 行程超限: 霍尔上限开关触发 (假设通过 MotorFault Bit0 或某个位置限制表示)
+    // 假设 MotorFault 的 Bit 0 代表霍尔上限开关
+    if (new_state == PROTECT_NONE) {
+        for (int i = 0; i < 3; i++) {
+            if (g_BendNodes[i].MotorFault & 0x01) { 
+                new_state = PROTECT_OVERLIMIT;
+                break;
+            }
+        }
+        // 对于 WaveNodes 类似，如果有关联的霍尔故障
+    }
+
+    // (1) 电机堵转 / 过载: 单轴电流持续高于阈值
+    if (new_state == PROTECT_NONE || new_state == PROTECT_OVERLIMIT) {
+        uint8_t is_stall = 0;
+        for (int i = 0; i < 5; i++) {
+            int32_t current = g_sys_feedback.cur_i[i];
+            if (current > CURRENT_THRESHOLD_STALL || current < -CURRENT_THRESHOLD_STALL) {
+                if (over_current_start[i] == 0) {
+                    over_current_start[i] = current_tick;
+                } else if (current_tick - over_current_start[i] > OVERCURRENT_DURATION_MS) {
+                    // 持续高于阈值，逐级降低功率
+                    g_power_scale[i] -= 0.1f;
+                    if (g_power_scale[i] <= 0.0f) {
+                        g_power_scale[i] = 0.0f;
+                        is_stall = 1; // 彻底超限
+                    }
+                }
+            } else {
+                over_current_start[i] = 0;
+                // 缓慢恢复或保持
+                if (g_power_scale[i] < 1.0f) g_power_scale[i] += 0.01f;
+                if (g_power_scale[i] > 1.0f) g_power_scale[i] = 1.0f;
+            }
+        }
+        if (is_stall) {
+            new_state = PROTECT_STALL;
+        }
+    }
+
+    // 更新全局保护状态
+    g_protect_state = new_state;
+
+    // 如果有故障或保护，系统状态置为 0xFF
+    if (g_protect_state != PROTECT_NONE && g_protect_state != PROTECT_OVERLIMIT && g_protect_state != PROTECT_COMM_LOSS) {
         g_sys_feedback.sys_state = 0xFF;
     }
 
@@ -247,40 +357,68 @@ void StartMotionPlanTask(void *argument)
   /* Infinite loop */
   for(;;)
   {
-      if (dbg_run_timer > 0) {
-          // ==============================================
-          // 倒计时未结束，发送指令让电机运行
-          // ==============================================
-          if (dbg_node_id <= 3) {
-              // 1, 2, 3 号是 Bend 电机
-              // 因为下位机目前只解析了 Torque 指令 (0x0A)，所以必须用 Torque 发送！
-              CAN_Send_BendMotor_Torque(dbg_node_id, dbg_target_torque);
-          } 
-          else if (dbg_node_id == 4 || dbg_node_id == 5) {
-              // 4, 5 号是 Wave 电机 (普通直流，PWM 控制)
-              // 把 dbg_target_torque (当做 PWM 占空比来用) 转换为方向和 PWM 大小
-              uint8_t direction = (dbg_target_torque >= 0) ? 1 : 0;
-              float abs_val = (dbg_target_torque >= 0) ? dbg_target_torque : -dbg_target_torque;
-              uint8_t pwm_val = (abs_val > 100.0f) ? 100 : (uint8_t)abs_val;
-              
-              CAN_Send_Motor_Ctrl(dbg_node_id, 1, direction, pwm_val);
-          }
-          
-          dbg_run_timer--; // 递减毫秒数
-          
-          if (dbg_run_timer == 0) {
-              // 倒计时刚好到 0，触发立刻停止
-              if (dbg_node_id <= 3) {
-                  CAN_Send_BendMotor_Stop(dbg_node_id);
-              } else if (dbg_node_id == 4 || dbg_node_id == 5) {
-                  CAN_Send_Motor_Ctrl(dbg_node_id, 0, 0, 0); // Disable
-              }
-          }
-      } else {
-          // 倒计时为 0 时保持安静
+      Protocol_GetCmd(&cmd);
+
+      // 根据安全状态覆盖指令或执行保护动作
+      if (g_protect_state == PROTECT_VOLTAGE || g_protect_state == PROTECT_OVERHEAT || g_protect_state == PROTECT_STALL) {
+          // 断电保护 / 锁死 / 超限切断
+          CAN_Send_BendMotor_Stop(1);
+          CAN_Send_BendMotor_Stop(2);
+          CAN_Send_BendMotor_Stop(3);
+          CAN_Send_Motor_Ctrl(4, 0, 0, 0);
+          CAN_Send_Motor_Ctrl(5, 0, 0, 0);
+      } 
+      else if (g_protect_state == PROTECT_COMM_LOSS) {
+          // 通信中断: 手指缓慢张开，退回安全待机位
+          // 假设目标值 0 为安全张开位，且给予一个比较小的控制量
+          CAN_Send_BendMotor_Position(1, 0); // 假定位控回到0
+          CAN_Send_BendMotor_Position(2, 0);
+          CAN_Send_BendMotor_Position(3, 0);
+          CAN_Send_Motor_Ctrl(4, 1, 0, 20);  // 波轮电机缓慢转回
+          CAN_Send_Motor_Ctrl(5, 1, 0, 20);
       }
-      
-      // 控制主循环的频率为 1ms 一次，所以 dbg_run_timer 是准确的毫秒数
+      else if (g_protect_state == PROTECT_OVERLIMIT) {
+          // 行程超限: 电机反向回缩限位区间
+          // 假设需要反向一段距离或力矩，这里发送一个反向安全指令 (根据实际协议调整)
+          CAN_Send_BendMotor_Torque(1, -500);
+          CAN_Send_BendMotor_Torque(2, -500);
+          CAN_Send_BendMotor_Torque(3, -500);
+          CAN_Send_Motor_Ctrl(4, 1, 0, 30); // 假定方向0为反向
+          CAN_Send_Motor_Ctrl(5, 1, 0, 30);
+      }
+      else {
+          // 正常运行态: 根据系统使能状态决定是否驱动电机
+          if (cmd.sys_ctrl == SYS_CTRL_ENABLE) {
+              // 1, 2, 3 号是 Bend 电机 (对应 target_val[0], [1], [2])
+              // 结合降功率系数 g_power_scale
+              CAN_Send_BendMotor_Torque(1, cmd.target_val[0] * g_power_scale[0]);
+              CAN_Send_BendMotor_Torque(2, cmd.target_val[1] * g_power_scale[1]);
+              CAN_Send_BendMotor_Torque(3, cmd.target_val[2] * g_power_scale[2]);
+
+              // 4 号是 Wave 电机 (对应 target_val[3])
+              uint8_t dir4 = (cmd.target_val[3] >= 0) ? 1 : 0;
+              float abs_val4 = (cmd.target_val[3] >= 0) ? cmd.target_val[3] : -cmd.target_val[3];
+              abs_val4 *= g_power_scale[3];
+              uint8_t pwm4 = (abs_val4 > 100.0f) ? 100 : (uint8_t)abs_val4;
+              CAN_Send_Motor_Ctrl(4, 1, dir4, pwm4);
+
+              // 5 号是 Wave 电机 (对应 target_val[4])
+              uint8_t dir5 = (cmd.target_val[4] >= 0) ? 1 : 0;
+              float abs_val5 = (cmd.target_val[4] >= 0) ? cmd.target_val[4] : -cmd.target_val[4];
+              abs_val5 *= g_power_scale[4];
+              uint8_t pwm5 = (abs_val5 > 100.0f) ? 100 : (uint8_t)abs_val5;
+              CAN_Send_Motor_Ctrl(5, 1, dir5, pwm5);
+
+          } else {
+              // 停机态
+              CAN_Send_BendMotor_Stop(1);
+              CAN_Send_BendMotor_Stop(2);
+              CAN_Send_BendMotor_Stop(3);
+              CAN_Send_Motor_Ctrl(4, 0, 0, 0);
+              CAN_Send_Motor_Ctrl(5, 0, 0, 0);
+          }
+      }
+
       osDelay(1); 
   }
   /* USER CODE END StartMotionPlanTask */
@@ -331,23 +469,61 @@ void StartRGBTasksk05(void *argument)
   /* Infinite loop */
   for(;;)
   {
-    // 根据系统当前状态，实时显示对应的灯效
-    if (g_sys_feedback.sys_state == 0x01) {
-        // 运行中：绿灯
-        // RGB_SetColor(RGB_GREEN);
-        osDelay(500);
-    } 
-    else if (g_sys_feedback.sys_state == 0xFF) {
-        // 故障发生：红灯闪烁警报
-        // RGB_SetColor(RGB_RED);
-        osDelay(200);
-        // RGB_SetColor(RGB_OFF);
-        osDelay(200);
-    } 
-    else {
-        // 停机待命：蓝灯
-        // RGB_SetColor(RGB_BLUE);
-        osDelay(500);
+    switch (g_protect_state) {
+        case PROTECT_VOLTAGE:
+            // 电源电压异常 -> 红灯快速闪烁
+            RGB_SetColor(RGB_RED);
+            osDelay(50);
+            RGB_SetColor(RGB_OFF);
+            osDelay(50);
+            break;
+            
+        case PROTECT_STALL:
+            // 电机堵转 / 过载 -> 红灯闪烁
+            RGB_SetColor(RGB_RED);
+            osDelay(200);
+            RGB_SetColor(RGB_OFF);
+            osDelay(200);
+            break;
+            
+        case PROTECT_OVERHEAT:
+            // 腔体过热 -> 红灯常亮
+            RGB_SetColor(RGB_RED);
+            osDelay(500);
+            break;
+            
+        case PROTECT_OVERLIMIT:
+            // 行程超限 -> 黄灯闪烁
+            RGB_SetColor(RGB_YELLOW);
+            osDelay(200);
+            RGB_SetColor(RGB_OFF);
+            osDelay(200);
+            break;
+            
+        case PROTECT_COMM_LOSS:
+            // 通信中断 -> 黄灯常亮
+            RGB_SetColor(RGB_YELLOW);
+            osDelay(500);
+            break;
+            
+        case PROTECT_NONE:
+        default:
+            if (g_sys_feedback.sys_state == 0x01) {
+                // 运行中：绿灯
+                RGB_SetColor(RGB_GREEN);
+                osDelay(500);
+            } else if (g_sys_feedback.sys_state == 0xFF) {
+                // 一般故障
+                RGB_SetColor(RGB_RED);
+                osDelay(200);
+                RGB_SetColor(RGB_OFF);
+                osDelay(200);
+            } else {
+                // 停机待命：蓝灯
+                RGB_SetColor(RGB_BLUE);
+                osDelay(500);
+            }
+            break;
     }
   }
   /* USER CODE END StartRGBTasksk05 */

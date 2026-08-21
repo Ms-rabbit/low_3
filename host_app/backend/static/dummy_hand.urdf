@@ -18,7 +18,7 @@
   <link name="f1_link1">
     <visual>
       <origin xyz="0 0 0.02" rpy="0 0 0"/>
-      <geometry><cylinder radius="0.01" length="0.04"/></geometry>
+      <geometry><box size="0.02 0.015 0.04"/></geometry>
       <material name="light"/>
     </visual>
   </link>
@@ -26,7 +26,7 @@
     <parent link="base_link"/>
     <child link="f1_link1"/>
     <origin xyz="-0.04 0 0.01" rpy="0 0 0"/>
-    <axis xyz="0 1 0"/>
+    <axis xyz="0 0 1"/>
     <limit lower="-1.57" upper="1.57" effort="10" velocity="10"/>
   </joint>
 
@@ -49,7 +49,7 @@
   <link name="f2_link1">
     <visual>
       <origin xyz="0 0 0.02" rpy="0 0 0"/>
-      <geometry><cylinder radius="0.01" length="0.04"/></geometry>
+      <geometry><box size="0.02 0.015 0.04"/></geometry>
       <material name="light"/>
     </visual>
   </link>
@@ -57,10 +57,10 @@
     <parent link="base_link"/>
     <child link="f2_link1"/>
     <origin xyz="0.04 0 0.01" rpy="0 0 0"/>
-    <axis xyz="0 1 0"/>
+    <axis xyz="0 0 1"/>
     <limit lower="-1.57" upper="1.57" effort="10" velocity="10"/>
   </joint>
-
+  
   <link name="f2_link2">
     <visual>
       <origin xyz="0 0 0.04" rpy="0 0 0"/>

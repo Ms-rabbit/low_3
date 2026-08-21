@@ -87,6 +87,12 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
                             memcpy(&target_value, &RxData[9], sizeof(float)); // 速度数据在偏移 9
                             TMC_Set_Motor_Cmd(MOTOR_MODE_VELOCITY, target_value);
                         }
+                        // 4. 【位置指令】
+                        else if (RxData[2] == 0x0A && RxData[3] == 0x0D) 
+                        {
+                            memcpy(&target_value, &RxData[5], sizeof(float)); // 位置数据在偏移 5
+                            TMC_Set_Motor_Cmd(MOTOR_MODE_POSITION, target_value);
+                        }
                     }
                 }
             }
@@ -94,74 +100,74 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
     }
 }
 
-//// ============================================================================
-//// 发送传感器状态反馈 (应变片、角度、温度)
-//// ============================================================================
-//void CAN_Send_Sensor_FB(void)
-//{
-//    FDCAN_TxHeaderTypeDef TxHeader;
-//    uint8_t TxData[8] = {0};
+// ============================================================================
+// 发送传感器状态反馈 (应变片、角度、温度)
+// ============================================================================
+void CAN_Send_Sensor_FB(void)
+{
+    FDCAN_TxHeaderTypeDef TxHeader;
+    uint8_t TxData[8] = {0};
 
-//    // 构建 ID，方向位为 CAN_DIR_BOARD_TO_HOST
-//    TxHeader.Identifier = MAKE_CAN_ID(CAN_DIR_BOARD_TO_HOST, MSG_TYPE_SENSOR_FB, 0, 0, CAN_DEVICE_ID);
-//    TxHeader.IdType = FDCAN_STANDARD_ID;
-//    TxHeader.TxFrameType = FDCAN_DATA_FRAME;
-//    TxHeader.DataLength = FDCAN_DLC_BYTES_8; 
-//    TxHeader.ErrorStateIndicator = FDCAN_ESI_ACTIVE;
-//    TxHeader.BitRateSwitch = FDCAN_BRS_OFF;
-//    TxHeader.FDFormat = FDCAN_FD_CAN;
-//    TxHeader.TxEventFifoControl = FDCAN_NO_TX_EVENTS;
-//    TxHeader.MessageMarker = 0;
+    // 构建 ID，方向位为 CAN_DIR_BOARD_TO_HOST
+    TxHeader.Identifier = MAKE_CAN_ID(CAN_DIR_BOARD_TO_HOST, MSG_TYPE_SENSOR_FB, 0, 0, CAN_DEVICE_ID);
+    TxHeader.IdType = FDCAN_STANDARD_ID;
+    TxHeader.TxFrameType = FDCAN_DATA_FRAME;
+    TxHeader.DataLength = FDCAN_DLC_BYTES_8; 
+    TxHeader.ErrorStateIndicator = FDCAN_ESI_ACTIVE;
+    TxHeader.BitRateSwitch = FDCAN_BRS_OFF;
+    TxHeader.FDFormat = FDCAN_FD_CAN;
+    TxHeader.TxEventFifoControl = FDCAN_NO_TX_EVENTS;
+    TxHeader.MessageMarker = 0;
 
-//    // 获取传感器数据并强制转换为 16 位整型
-//    int16_t strain1 = (int16_t)Strains_GetFilteredValue(&hstrains1);
-//    int16_t strain2 = (int16_t)Strains_GetFilteredValue(&hstrains2);
-//    int16_t angle = (int16_t)g_hall_angle;
-//    int16_t temp = (int16_t)Temperature_GetFiltered();
+    // 获取传感器数据并强制转换为 16 位整型
+    int16_t strain1 = (int16_t)Strains_GetFilteredValue(&hstrains1);
+    int16_t strain2 = (int16_t)Strains_GetFilteredValue(&hstrains2);
+    int16_t angle = (int16_t)g_hall_angle;
+    int16_t temp = (int16_t)Temperature_GetFiltered();
 
-//    // 存入 TxData (小端模式存储)
-//    memcpy(&TxData[0], &strain1, 2);
-//    memcpy(&TxData[2], &strain2, 2);
-//    memcpy(&TxData[4], &angle, 2);
-//    memcpy(&TxData[6], &temp, 2);
+    // 存入 TxData (小端模式存储)
+    memcpy(&TxData[0], &strain1, 2);
+    memcpy(&TxData[2], &strain2, 2);
+    memcpy(&TxData[4], &angle, 2);
+    memcpy(&TxData[6], &temp, 2);
 
-//    HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan1, &TxHeader, TxData);
-//}
+    HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan1, &TxHeader, TxData);
+}
 
-//// ============================================================================
-//// 发送电机状态反馈 (位置、速度、力矩)
-//// ============================================================================
-//void CAN_Send_Motor_State_FB(void)
-//{
-//    FDCAN_TxHeaderTypeDef TxHeader;
-//    uint8_t TxData[24] = {0}; 
+// ============================================================================
+// 发送电机状态反馈 (位置、速度、力矩)
+// ============================================================================
+void CAN_Send_Motor_State_FB(void)
+{
+    FDCAN_TxHeaderTypeDef TxHeader;
+    uint8_t TxData[24] = {0}; 
 
-//    TxHeader.Identifier = MAKE_CAN_ID(CAN_DIR_BOARD_TO_HOST, MSG_TYPE_MOTOR_CTRL, 0, 0, CAN_DEVICE_ID);
-//    TxHeader.IdType = FDCAN_STANDARD_ID;
-//    TxHeader.TxFrameType = FDCAN_DATA_FRAME;
-//    TxHeader.DataLength = FDCAN_DLC_BYTES_24; 
-//    TxHeader.ErrorStateIndicator = FDCAN_ESI_ACTIVE;
-//    TxHeader.BitRateSwitch = FDCAN_BRS_ON;
-//    TxHeader.FDFormat = FDCAN_FD_CAN;
-//    TxHeader.TxEventFifoControl = FDCAN_NO_TX_EVENTS;
-//    TxHeader.MessageMarker = 0;
+    TxHeader.Identifier = MAKE_CAN_ID(CAN_DIR_BOARD_TO_HOST, MSG_TYPE_MOTOR_CTRL, 0, 0, CAN_DEVICE_ID);
+    TxHeader.IdType = FDCAN_STANDARD_ID;
+    TxHeader.TxFrameType = FDCAN_DATA_FRAME;
+    TxHeader.DataLength = FDCAN_DLC_BYTES_24; 
+    TxHeader.ErrorStateIndicator = FDCAN_ESI_ACTIVE;
+    TxHeader.BitRateSwitch = FDCAN_BRS_ON;
+    TxHeader.FDFormat = FDCAN_FD_CAN;
+    TxHeader.TxEventFifoControl = FDCAN_NO_TX_EVENTS;
+    TxHeader.MessageMarker = 0;
 
-//    TxData[0] = 0x28; // TINT32 特征头
+    TxData[0] = 0x28; // TINT32 特征头
 
-//    int32_t motor_pos = 0;
-//    int32_t motor_vel = 0;
-//    int32_t motor_tqe = 0;
+    int32_t motor_pos = 0;
+    int32_t motor_vel = 0;
+    int32_t motor_tqe = 0;
 
-//    // 从 TMC6460 中安全读取原始 32 位状态值 (内部会处理好 SPI 极性切换)
-//    TMC_Get_Motor_State(&motor_pos, &motor_vel, &motor_tqe);
-//    
-//    // 直接以 4 字节存入数组的指定偏移量
-//    memcpy(&TxData[7],  &motor_pos, 4);
-//    memcpy(&TxData[11], &motor_vel, 4);
-//    memcpy(&TxData[15], &motor_tqe, 4);
+    // 从 TMC6460 中安全读取原始 32 位状态值 (内部会处理好 SPI 极性切换)
+    TMC_Get_Motor_State(&motor_pos, &motor_vel, &motor_tqe);
+    
+    // 直接以 4 字节存入数组的指定偏移量
+    memcpy(&TxData[7],  &motor_pos, 4);
+    memcpy(&TxData[11], &motor_vel, 4);
+    memcpy(&TxData[15], &motor_tqe, 4);
 
-//    // 故障码暂填 0
-//    TxData[21] = 0; 
+    // 故障码暂填 0
+    TxData[21] = 0; 
 
-//    HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan1, &TxHeader, TxData);
-//}
+    HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan1, &TxHeader, TxData);
+}

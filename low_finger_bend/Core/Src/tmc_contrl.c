@@ -5,6 +5,7 @@ extern SPI_HandleTypeDef hspi1;
 // 用于在 Debug 模式下（Live Expressions / Watch 窗口）观察变量值
 volatile uint32_t test_tmc6460_chip_id = 0;
 volatile int32_t  test_tmc6460_status = 0;
+volatile float    debug_tmc_current_angle = 0.0f; // 实时显示当前角度 (度)
 // ============================================================================
 // 1. 总线类型选择
 // ============================================================================
@@ -64,6 +65,10 @@ enum TMC6460BusType tmc6460_getBusType(uint16_t icID) {
 // 设定一个目标速度 (仅做默认参考，实际下发指令指定)
 #define PID_VELOCITY_TARGET 200
 
+// 添加位置环 PI 参数 (待实际调节)
+#define POSITION_P       5
+#define POSITION_I       0
+
 static int32_t current_RMS_mA_to_internal(double rms_mA) {
     static const double mA_SCALING_FACTOR = 27.5944109731;
     return (int32_t)(rms_mA * mA_SCALING_FACTOR);
@@ -72,6 +77,12 @@ static int32_t current_RMS_mA_to_internal(double rms_mA) {
 static int32_t velocity_RPM_to_internal(double rpm) {
     static const double RPM_SCALING_FACTOR = 10078.8517819733;
     return (int32_t)(rpm * RPM_SCALING_FACTOR);
+}
+
+static int32_t position_float_to_internal(double pos) {
+    // 用户下发的位置单位为角度 (度)
+    // 根据 TMC6460 设定，1 机械圈 = 360 度 = SPIENC_CPR (即 63353) 个内部编码器计数值
+    return (int32_t)(pos * (63353.0 / 360.0));
 }
 
 // ============================================================================
@@ -165,6 +176,11 @@ void TMC_Control_Init(void) {
     value = tmc6460_updateField(0, TMC6460_FOC_PID_VELOCITY_COEFF_VELOCITY_P_FIELD, VELOCITY_P);
     value = tmc6460_updateField(value, TMC6460_FOC_PID_VELOCITY_COEFF_VELOCITY_I_FIELD, VELOCITY_I);
     tmc6460_writeRegister(icID, TMC6460_FOC_PID_VELOCITY_COEFF, value);
+
+    // 写入位置环 PI 系数
+    value = tmc6460_updateField(0, TMC6460_FOC_PID_POSITION_COEFF_POSITION_P_FIELD, POSITION_P);
+    value = tmc6460_updateField(value, TMC6460_FOC_PID_POSITION_COEFF_POSITION_I_FIELD, POSITION_I);
+    tmc6460_writeRegister(icID, TMC6460_FOC_PID_POSITION_COEFF, value);
 
     // IO controller configuration
     // Feedback engine - SPI angle feedback via channel A
@@ -337,6 +353,23 @@ void TMC_Motor_Execute_1ms(void) {
             break;
         }
         
+        case MOTOR_MODE_POSITION: {
+            int32_t position_internal = position_float_to_internal(target_copy);
+            
+            tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_GDRV_DRV_EN_BIT_FIELD, 1);
+            tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_PWM_CHOP_FIELD, 7); // CENTERED
+            
+            // 先把目标速度清零，防止速度环干扰
+            tmc6460_writeRegister(MOTOR_IC_ID, TMC6460_FOC_PID_VELOCITY_TARGET, 0); 
+            
+            // 将运动模式改为 4：POSITION (位置模式)
+            tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_MOTION_MODE_FIELD, 4); 
+            
+            // 下发目标位置
+            tmc6460_writeField(MOTOR_IC_ID, TMC6460_FOC_PID_POSITION_TARGET_FIELD, position_internal);
+            break;
+        }
+        
         default:
             break;
     }
@@ -355,7 +388,10 @@ void TMC_Get_Motor_State(int32_t *pos, int32_t *vel, int32_t *tqe) {
     hspi1.Init.CLKPolarity = SPI_POLARITY_LOW;
     HAL_SPI_Init(&hspi1);
 
-    if (pos) tmc6460_readRegister(MOTOR_IC_ID, TMC6460_FOC_PID_POSITION_ACTUAL, (uint32_t*)pos);
+    if (pos) {
+        tmc6460_readRegister(MOTOR_IC_ID, TMC6460_FOC_PID_POSITION_ACTUAL, (uint32_t*)pos);
+        debug_tmc_current_angle = (*pos) * (360.0f / 63353.0f); // 实时更新角度，方便 Debug 观察
+    }
     if (vel) tmc6460_readRegister(MOTOR_IC_ID, TMC6460_FOC_PID_VELOCITY_ACTUAL, (uint32_t*)vel);
     if (tqe) tmc6460_readRegister(MOTOR_IC_ID, TMC6460_FOC_PID_TORQUE_FLUX_ACTUAL, (uint32_t*)tqe);
 

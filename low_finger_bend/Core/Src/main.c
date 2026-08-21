@@ -136,14 +136,14 @@ int main(void)
   HAL_ADCEx_InjectedStart_IT(&hadc1);
   HAL_ADCEx_InjectedStart_IT(&hadc2);
   /* 5. ?? ADC DMA,???????(???? calibration_done=0,????? DAC)*/
-  HAL_ADC_Start_DMA(&hadc1, (uint32_t *)adc1_buf, 1);
-  HAL_ADC_Start_DMA(&hadc2, (uint32_t *)adc2_buf, 1);
+  //HAL_ADC_Start_DMA(&hadc1, (uint32_t *)adc1_buf, 1); // adc1 has no DMA configured!
+  HAL_ADC_Start_DMA(&hadc2, (uint32_t *)adc2_buf,1);
 
   HAL_Delay(50);
 	Strains_Hardware_Calibrate();
 	HAL_Delay(100); 
 	
-	Strains_Init(&hstrains1);
+  Strains_Init(&hstrains1);
   Strains_Init(&hstrains2);
 	/* 收集 100 个点去皮 */
   Strains_StartTare(&hstrains1, 100);
@@ -199,8 +199,8 @@ int main(void)
 			  tick_10ms = current_tick;
 			  
 //			  /* 每 10ms 向主机发送一次传感器和电机状态反馈 */
-//			  CAN_Send_Sensor_FB();
-//			  CAN_Send_Motor_State_FB();
+			  CAN_Send_Sensor_FB();
+			  CAN_Send_Motor_State_FB();
 		}
 		
 		if (current_tick - tick_20ms >= 20)

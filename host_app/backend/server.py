@@ -4,6 +4,7 @@ import struct
 import time
 import threading
 import json
+import os  # 新增这一行
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import RedirectResponse
@@ -11,8 +12,11 @@ import uvicorn
 
 app = FastAPI()
 
-# Mount static files
-app.mount("/static", StaticFiles(directory="static"), name="static")
+# --- 修改这里 ---
+# 这样写，无论你在哪里运行这个脚本，它都会直接去上面你给的那个绝对路径里找 static 文件夹
+STATIC_DIR = r"D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app\backend\static"
+
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 @app.get("/")
 def read_root():
@@ -156,7 +160,8 @@ async def websocket_endpoint(websocket: WebSocket):
                     except Exception as e:
                         print("Write error", e)
     except WebSocketDisconnect:
-        connected_websockets.remove(websocket)
+        if websocket in connected_websockets:
+            connected_websockets.remove(websocket)
 
 @app.on_event("startup")
 def startup_event():

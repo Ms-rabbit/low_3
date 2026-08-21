@@ -4,7 +4,6 @@
     <meta charset="UTF-8">
     <title>Bionic Hand Visualizer</title>
     <link rel="stylesheet" href="style.css">
-    <!-- Import maps for Three.js -->
     <script type="importmap">
         {
             "imports": {
@@ -43,23 +42,23 @@
         <div class="panel">
             <h2>Joint Targets (Slider)</h2>
             <div class="joint-control">
-                <label>J1 (Wave 1): <span id="val-j0">0°</span></label>
+                <label>J1 (Bend 1): <span id="val-j0">0°</span></label>
                 <input type="range" id="slider-j0" min="-90" max="90" value="0">
             </div>
             <div class="joint-control">
-                <label>J2 (Wave 2): <span id="val-j1">0°</span></label>
+                <label>J2 (Bend 2): <span id="val-j1">0°</span></label>
                 <input type="range" id="slider-j1" min="-90" max="90" value="0">
             </div>
             <div class="joint-control">
-                <label>J3 (Bend 1): <span id="val-j2">0°</span></label>
+                <label>J3 (Bend 3): <span id="val-j2">0°</span></label>
                 <input type="range" id="slider-j2" min="-90" max="90" value="0">
             </div>
             <div class="joint-control">
-                <label>J4 (Bend 2): <span id="val-j3">0°</span></label>
+                <label>J4 (Wave 1): <span id="val-j3">0°</span></label>
                 <input type="range" id="slider-j3" min="-90" max="90" value="0">
             </div>
             <div class="joint-control">
-                <label>J5 (Bend 3): <span id="val-j4">0°</span></label>
+                <label>J5 (Wave 2): <span id="val-j4">0°</span></label>
                 <input type="range" id="slider-j4" min="-90" max="90" value="0">
             </div>
         </div>
@@ -72,7 +71,6 @@
         import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
         import URDFLoader from 'urdf-loader';
         
-        // Setup Three.js
         const container = document.getElementById('3d-container');
         const scene = new THREE.Scene();
         scene.background = new THREE.Color(0x0f0f13);
@@ -87,41 +85,27 @@
         controls.target.set(0, 0.05, 0);
         controls.update();
 
-        // Lights
         const ambientLight = new THREE.AmbientLight(0xffffff, 0.8);
         scene.add(ambientLight);
         const dirLight = new THREE.DirectionalLight(0xffffff, 2);
         dirLight.position.set(10, 20, 10);
         scene.add(dirLight);
 
-        // Grid (White for visibility check)
         const grid = new THREE.GridHelper(1, 20, 0xffffff, 0xffffff);
         scene.add(grid);
 
-        // --- DEBUG TEST BOX ---
-        const testGeometry = new THREE.BoxGeometry(0.05, 0.05, 0.05);
-        const testMaterial = new THREE.MeshStandardMaterial({ color: 0xff0000 });
-        const testCube = new THREE.Mesh(testGeometry, testMaterial);
-        testCube.position.set(0.1, 0.05, 0); // Offset to the right
-        scene.add(testCube);
-        // ----------------------
-
         let robot = null;
-
-        // Load URDF
         const manager = new THREE.LoadingManager();
         const loader = new URDFLoader(manager);
-        // 如果你有自己的URDF，直接替换这里的路径。
-        // 目前加载的是基于你描述生成的 dummy_hand.urdf
-        loader.load('./dummy_hand.urdf', (r) => {
+        
+        loader.load('./dummy_hand.urdf?t=' + new Date().getTime(), (r) => {
             robot = r;
-            // 使 URDF 的 Z 轴朝上对齐 Three.js 的 Y 轴
             robot.rotation.x = -Math.PI / 2;
             scene.add(robot);
             console.log("URDF Loaded successfully");
         }, undefined, (err) => {
             console.error("Failed to load URDF:", err);
-            alert("加载 URDF 模型失败，请按 F12 查看控制台报错 (确保网络能访问 ESM.sh CDN)。");
+            alert("加载 URDF 模型失败，请按 F12 查看控制台报错。");
         });
 
         function animate() {
@@ -136,7 +120,6 @@
             renderer.setSize(window.innerWidth, window.innerHeight);
         });
 
-        // Websocket logic
         const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
         const ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
 
@@ -144,9 +127,7 @@
         const sysState = document.getElementById('sys-state');
         const errCode = document.getElementById('err-code');
 
-        ws.onopen = () => {
-            console.log("WS Connected");
-        };
+        ws.onopen = () => console.log("WS Connected");
         ws.onmessage = (event) => {
             const data = JSON.parse(event.data);
             if (data.type === 'status') {
@@ -161,22 +142,18 @@
                 sysState.textContent = data.sys_state;
                 errCode.textContent = data.err_code;
                 
-                // Update 3D Model
                 if (robot) {
-                    // data.angles_deg 为 5个元素的数组，单位：度
                     const angles = data.angles_deg.map(d => d * Math.PI / 180);
-                    
-                    // 对应5个关节，后面你可以修改这些关节名来适配你的真实URDF
-                    if (robot.joints['f1_wave']) robot.joints['f1_wave'].setJointValue(angles[0]);
-                    if (robot.joints['f2_wave']) robot.joints['f2_wave'].setJointValue(angles[1]);
-                    if (robot.joints['f1_bend']) robot.joints['f1_bend'].setJointValue(angles[2]);
-                    if (robot.joints['f2_bend']) robot.joints['f2_bend'].setJointValue(angles[3]);
-                    if (robot.joints['f3_bend']) robot.joints['f3_bend'].setJointValue(angles[4]);
+                    // 接收数据逻辑：123为Bend, 45为Wave
+                    if (robot.joints['f1_bend']) robot.joints['f1_bend'].setJointValue(angles[0]);
+                    if (robot.joints['f2_bend']) robot.joints['f2_bend'].setJointValue(angles[1]);
+                    if (robot.joints['f3_bend']) robot.joints['f3_bend'].setJointValue(angles[2]);
+                    if (robot.joints['f1_wave']) robot.joints['f1_wave'].setJointValue(angles[3]);
+                    if (robot.joints['f2_wave']) robot.joints['f2_wave'].setJointValue(angles[4]);
                 }
             }
         };
 
-        // UI Controls
         function sendCmd(type, extra={}) {
             if (ws.readyState === WebSocket.OPEN) {
                 ws.send(JSON.stringify({ type, ...extra }));
@@ -203,18 +180,18 @@
         ];
 
         function onSliderChange() {
-            const targets = sliders.map(s => parseInt(s.value) * 100); // 转化为 0.01 deg
+            const targets = sliders.map(s => parseInt(s.value) * 100);
             sliders.forEach((s, i) => valDisplays[i].textContent = s.value + '°');
             sendCmd('target', { targets });
 
-            // 无论是否连接硬件，都先在本地更新 3D 模型的角度（提供即时视觉反馈）
             if (robot) {
                 const angles = sliders.map(s => parseInt(s.value) * Math.PI / 180);
-                if (robot.joints['f1_wave']) robot.joints['f1_wave'].setJointValue(angles[0]);
-                if (robot.joints['f2_wave']) robot.joints['f2_wave'].setJointValue(angles[1]);
-                if (robot.joints['f1_bend']) robot.joints['f1_bend'].setJointValue(angles[2]);
-                if (robot.joints['f2_bend']) robot.joints['f2_bend'].setJointValue(angles[3]);
-                if (robot.joints['f3_bend']) robot.joints['f3_bend'].setJointValue(angles[4]);
+                // 拖动滑块逻辑：123为Bend, 45为Wave
+                if (robot.joints['f1_bend']) robot.joints['f1_bend'].setJointValue(angles[0]);
+                if (robot.joints['f2_bend']) robot.joints['f2_bend'].setJointValue(angles[1]);
+                if (robot.joints['f3_bend']) robot.joints['f3_bend'].setJointValue(angles[2]);
+                if (robot.joints['f1_wave']) robot.joints['f1_wave'].setJointValue(angles[3]);
+                if (robot.joints['f2_wave']) robot.joints['f2_wave'].setJointValue(angles[4]);
             }
         }
 

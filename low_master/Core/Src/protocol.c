@@ -179,8 +179,11 @@ void Protocol_SendStatusFeedback(void)
 /* ============================================================
  * 指令处理（USB中断上下文调用）
  * ============================================================ */
+uint32_t g_last_host_cmd_tick = 0;
+
 static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
 {
+    g_last_host_cmd_tick = HAL_GetTick();
     switch (cmd) {
 
         case CMD_SYS_CTRL:
