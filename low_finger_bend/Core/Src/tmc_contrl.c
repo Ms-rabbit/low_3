@@ -6,6 +6,13 @@ extern SPI_HandleTypeDef hspi1;
 volatile uint32_t test_tmc6460_chip_id = 0;
 volatile int32_t  test_tmc6460_status = 0;
 volatile float    debug_tmc_current_angle = 0.0f; // 实时显示当前角度 (度)
+volatile int32_t  debug_FEEDBACK_OUTPUT_CONF = 0;
+
+// +++ 新增的调试变量 +++
+volatile uint32_t debug_foc_pid_position_coeff = 0;
+volatile int32_t  debug_foc_pid_position_actual = 0;
+volatile float debug_tmc_current_rpm = 0.0f;
+// +++ 结束 +++
 // ============================================================================
 // 1. 总线类型选择
 // ============================================================================
@@ -31,21 +38,21 @@ enum TMC6460BusType tmc6460_getBusType(uint16_t icID) {
 
 // PID_TORQUE_LIMIT 是电机的相电流限幅 (mA RMS)。
 // 之前是 500.1f (约 0.5A)。你可以根据你的电机额定电流把它改大，比如 1000~2000。
-#define PID_FLUX_LIMIT     1000.0f // mA RMS (先放到 1A 试试)
-#define PID_TORQUE_LIMIT   1000.0f // mA RMS (先放到 1A 试试)
+#define PID_FLUX_LIMIT     1187.45f // mA RMS (先放到 1A 试试)
+#define PID_TORQUE_LIMIT   1187.45f // mA RMS (先放到 1A 试试)
 
 // Current PI settings
 #define CURRENT_NORM_P 1  // CUR_P_SHIFT_BY_8
 #define CURRENT_NORM_I 1  // CUR_I_SHIFT_BY_8
-#define FLUX_P         747
-#define FLUX_I         61
-#define TORQUE_P       747
-#define TORQUE_I       61
+#define FLUX_P         709 
+#define FLUX_I         59 
+#define TORQUE_P       709 
+#define TORQUE_I       59 
 
 // Primary feedback: SPI
 #define SPIENC_INVERT_DIRECTION 1
 #define SPIENC_CPR              63353
-#define PHI_E_OFFSET            6500
+#define PHI_E_OFFSET            32000
 #define SPIENC_DATA_MASK        0x001FFFFF
 #define SPIENC_SEND_DATA        0x30030000
 #define SPIENC_FREQUENCY_CONFIG 29  // 1 MHz
@@ -55,18 +62,18 @@ enum TMC6460BusType tmc6460_getBusType(uint16_t icID) {
 #define SPIENC_BUS_MODE         3  // CPOL=1, CPHA=1
 
 // Motion settings
-#define PID_TORQUE_TARGET 50.39277609747657  // mA RMS
+#define PID_TORQUE_TARGET 100.41277609747657  // mA RMS
 #define VELOCITY_SRC 0  // LOOKUP_A
-#define POSITION_SRC 1  // LOOKUP_B
+#define POSITION_SRC 0  // LOOKUP_A
 
 // 添加速度环 PI 参数
-#define VELOCITY_P       50
-#define VELOCITY_I       5
+#define VELOCITY_P       200
+#define VELOCITY_I       15
 // 设定一个目标速度 (仅做默认参考，实际下发指令指定)
 #define PID_VELOCITY_TARGET 200
 
 // 添加位置环 PI 参数 (待实际调节)
-#define POSITION_P       5
+#define POSITION_P       200
 #define POSITION_I       0
 
 static int32_t current_RMS_mA_to_internal(double rms_mA) {
@@ -80,9 +87,9 @@ static int32_t velocity_RPM_to_internal(double rpm) {
 }
 
 static int32_t position_float_to_internal(double pos) {
-    // 用户下发的位置单位为角度 (度)
-    // 根据 TMC6460 设定，1 机械圈 = 360 度 = SPIENC_CPR (即 63353) 个内部编码器计数值
-    return (int32_t)(pos * (63353.0 / 360.0));
+    // 根据 TMC6460 设定，1 机械圈 = 360 度 = 65536 内部位置计数值
+    // (因为 CPR_INV 已经将物理 CPR 标准化为了 2^16 = 65536)
+    return (int32_t)(pos * 1858149.0 / 360.0);
 }
 
 // ============================================================================
@@ -153,7 +160,16 @@ void TMC_Control_Init(void) {
 
     // Limits
     tmc6460_writeField(icID, TMC6460_FOC_PID_UQ_UD_LIMITS_FIELD, PID_UQ_UD_LIMITS);
-    tmc6460_writeField(icID, TMC6460_FOC_PID_VELOCITY_LIMIT_FIELD, 2147483647);
+    
+    // 修改速度限幅 (来自 Settings.ini 的 0x07FFFFFF)
+    tmc6460_writeRegister(icID, 0x14B /* TMC6460_FOC_PID_VELOCITY_LIMIT */, 0x07FFFFFF);
+    // 新增位置限幅 (来自 Settings.ini)
+    tmc6460_writeRegister(icID, 0x14C /* TMC6460_FOC_PID_POSITION_LIMIT_LOW */, 0x80000001);
+    tmc6460_writeRegister(icID, 0x14D /* TMC6460_FOC_PID_POSITION_LIMIT_HIGH */, 0x7FFFFFFF);
+    // 新增误差最大值限制 (来自 Settings.ini)
+    tmc6460_writeRegister(icID, 0x15A /* TMC6460_FOC_PID_VELOCITY_ERROR_MAX */, 0x7FFFFFFF);
+    tmc6460_writeRegister(icID, 0x15C /* TMC6460_FOC_PID_POSITION_ERROR_MAX */, 0x7FFFFFFF);
+    
     value = tmc6460_updateField(0, TMC6460_FOC_PID_TORQUE_FLUX_LIMITS_FLUX_FIELD, current_RMS_mA_to_internal(PID_FLUX_LIMIT));
     value = tmc6460_updateField(value, TMC6460_FOC_PID_TORQUE_FLUX_LIMITS_TORQUE_FIELD, current_RMS_mA_to_internal(PID_TORQUE_LIMIT));
     tmc6460_writeRegister(icID, TMC6460_FOC_PID_TORQUE_FLUX_LIMITS, value);
@@ -181,6 +197,15 @@ void TMC_Control_Init(void) {
     value = tmc6460_updateField(0, TMC6460_FOC_PID_POSITION_COEFF_POSITION_P_FIELD, POSITION_P);
     value = tmc6460_updateField(value, TMC6460_FOC_PID_POSITION_COEFF_POSITION_I_FIELD, POSITION_I);
     tmc6460_writeRegister(icID, TMC6460_FOC_PID_POSITION_COEFF, value);
+
+    // +++ 新增：根据 Settings.ini 配置 Ramper (硬件运动轨迹规划器) +++
+    tmc6460_writeRegister(icID, 0x1C0 /* TMC6460_RAMPER_TIME_CONFIG */, 0x000A0000);
+    tmc6460_writeRegister(icID, 0x1C1 /* TMC6460_RAMPER_SWITCH_MODE */, 0x00000000);
+    // 调大 A_MAX (加速度) 和 V_MAX (最大速度) 可以让位置控制变快
+    tmc6460_writeRegister(icID, 0x1C6 /* TMC6460_RAMPER_A_MAX */, 60000); // 加速度从 2500 调大到 60000
+    tmc6460_writeRegister(icID, 0x1C9 /* TMC6460_RAMPER_D_MAX */, 60000); // 减速度也设为 60000
+    tmc6460_writeRegister(icID, 0x1CE /* TMC6460_RAMPER_V_MAX */, 150000); // 最大速度从 5000 调大到 150000
+    // +++ 新增结束 +++
 
     // IO controller configuration
     // Feedback engine - SPI angle feedback via channel A
@@ -247,13 +272,18 @@ void TMC_Control_Init(void) {
     tmc6460_writeRegister(icID, TMC6460_FEEDBACK_VELOCITY_PER_CONF, value);
     tmc6460_writeField(icID, TMC6460_FEEDBACK_VELOCITY_PER_FILTER_FILTER_WIDTH_FIELD, 3);
 
+	
     // Select velocity & position source
     tmc6460_readRegister(icID, TMC6460_FEEDBACK_OUTPUT_CONF, &value);
     value = tmc6460_updateField(value, TMC6460_FEEDBACK_OUTPUT_CONF_VELOCITY_SRC_FIELD, VELOCITY_SRC); // LOOKUP_A
-    value = tmc6460_updateField(value, TMC6460_FEEDBACK_OUTPUT_CONF_POSITION_SRC_FIELD, POSITION_SRC); // LOOKUP_B
+    value = tmc6460_updateField(value, TMC6460_FEEDBACK_OUTPUT_CONF_POSITION_SRC_FIELD, POSITION_SRC); // LOOKUP_A
     value = tmc6460_updateField(value, TMC6460_FEEDBACK_OUTPUT_CONF_VELOCITY_SELECTION_FIELD, 1); // VELOCITY_PER
     tmc6460_writeRegister(icID, TMC6460_FEEDBACK_OUTPUT_CONF, value);
 
+//		// +++ 新增：配置位置容差与防抖延迟 +++
+//    // 容差设为 88（约 0.5度），延迟防抖 1000 个 PWM 周期 (10ms)
+//    tmc6460_writeField(icID, TMC6460_FOC_PID_POSITION_TOLERANCE_FIELD, 88); 
+//    tmc6460_writeField(icID, TMC6460_FOC_PID_POSITION_TOLERANCE_DELAY_FIELD, 1000);
     // +++ 初始化配置完毕，准备接收控制指令 +++
     // 恢复 SPI 极性为 KTH7823 模式 (CPOL=HIGH)
     hspi1.Init.CLKPolarity = SPI_POLARITY_HIGH;
@@ -282,8 +312,11 @@ void TMC_Set_Motor_Cmd(MotorControlMode_t mode, float target_val) {
     // 计算下一个写入位置
     uint8_t next_head = (cmd_head + 1) % CMD_QUEUE_SIZE;
     
-    // 如果队列满了，我们选择直接覆盖旧指令，因为电机控制通常只关心最新状态
-    // 所以这里不判断满，直接写
+    // 如果队列满了，强制让读指针也往前挪一位，丢弃最老的数据，避免后续判定为空
+    if (next_head == cmd_tail) {
+        cmd_tail = (cmd_tail + 1) % CMD_QUEUE_SIZE;
+    }
+    
     cmd_queue[cmd_head].mode = mode;
     cmd_queue[cmd_head].target_val = target_val;
     
@@ -365,8 +398,12 @@ void TMC_Motor_Execute_1ms(void) {
             // 将运动模式改为 4：POSITION (位置模式)
             tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_MOTION_MODE_FIELD, 4); 
             
-            // 下发目标位置
-            tmc6460_writeField(MOTOR_IC_ID, TMC6460_FOC_PID_POSITION_TARGET_FIELD, position_internal);
+            // 启用 Ramper (硬件轨迹规划器)。这极其重要！因为直接给 PID 下发几百度的大阶跃会导致瞬间满载而失步震动。
+            tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_RAMP_EN_FIELD, 1);
+            tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_RAMP_MODE_FIELD, 0); // Position mode
+            
+            // 下发目标位置到 Ramper (而不是 PID Target)
+            tmc6460_writeRegister(MOTOR_IC_ID, 0x152 /* TMC6460_RAMPER_POSITION */, position_internal);
             break;
         }
         
@@ -390,20 +427,108 @@ void TMC_Get_Motor_State(int32_t *pos, int32_t *vel, int32_t *tqe) {
 
     if (pos) {
         tmc6460_readRegister(MOTOR_IC_ID, TMC6460_FOC_PID_POSITION_ACTUAL, (uint32_t*)pos);
-        debug_tmc_current_angle = (*pos) * (360.0f / 63353.0f); // 实时更新角度，方便 Debug 观察
+        debug_tmc_current_angle = (*pos) / 1858149.0 * 360.0; // 实时更新角度，方便 Debug 观察
     }
-    if (vel) tmc6460_readRegister(MOTOR_IC_ID, TMC6460_FOC_PID_VELOCITY_ACTUAL, (uint32_t*)vel);
-    if (tqe) tmc6460_readRegister(MOTOR_IC_ID, TMC6460_FOC_PID_TORQUE_FLUX_ACTUAL, (uint32_t*)tqe);
+    if (vel) {
+			tmc6460_readRegister(MOTOR_IC_ID, TMC6460_FOC_PID_VELOCITY_ACTUAL, (uint32_t*)vel);
+			debug_tmc_current_rpm = (*vel) / 10078.8517819733f;
+			
+		}
+    if (tqe){
+			tmc6460_readRegister(MOTOR_IC_ID, TMC6460_FOC_PID_TORQUE_FLUX_ACTUAL, (uint32_t*)tqe);
+			
+		}
 
     // 恢复 SPI 极性为 KTH7823 模式 (CPOL=HIGH)
     hspi1.Init.CLKPolarity = SPI_POLARITY_HIGH;
     HAL_SPI_Init(&hspi1);
 }
 
+///* ==================================================================== */
+///* TMC6460 单项测试函数 (直接控制电机转动)                              */
+///* ==================================================================== */
+
+//void TMC_Test_Direct_Run(float speed_rpm) {
+//    // 强制把 kth7823 的 CS 拉高，防止占用 SPI
+//    HAL_GPIO_WritePin(SPI1_CS_GPIO_Port, SPI1_CS_Pin, GPIO_PIN_SET);
+//    // 切换 SPI 极性为 TMC 模式 (CPOL=LOW)
+//    hspi1.Init.CLKPolarity = SPI_POLARITY_LOW;
+//    HAL_SPI_Init(&hspi1);
+
+//    int32_t velocity_internal = velocity_RPM_to_internal(speed_rpm);
+//    
+//    // 使能驱动
+//    tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_GDRV_DRV_EN_BIT_FIELD, 1);
+//    // 设置PWM中心对齐模式
+//    tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_PWM_CHOP_FIELD, 7); 
+//    // 设置模式为速度模式
+//    tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_MOTION_MODE_FIELD, 3); 
+//    // 写入速度指令
+//    tmc6460_writeField(MOTOR_IC_ID, TMC6460_FOC_PID_VELOCITY_TARGET_FIELD, velocity_internal);
+
+//    // 恢复 SPI 极性为 KTH7823 模式 (CPOL=HIGH)
+//    hspi1.Init.CLKPolarity = SPI_POLARITY_HIGH;
+//    HAL_SPI_Init(&hspi1);
+//}
+
+//void TMC_Test_Direct_Stop(void) {
+//    // 强制把 kth7823 的 CS 拉高，防止占用 SPI
+//    HAL_GPIO_WritePin(SPI1_CS_GPIO_Port, SPI1_CS_Pin, GPIO_PIN_SET);
+//    // 切换 SPI 极性为 TMC 模式 (CPOL=LOW)
+//    hspi1.Init.CLKPolarity = SPI_POLARITY_LOW;
+//    HAL_SPI_Init(&hspi1);
+
+//    // 设置目标速度为0
+//    tmc6460_writeField(MOTOR_IC_ID, TMC6460_FOC_PID_VELOCITY_TARGET_FIELD, 0);
+//    // 切换为待机(PWM ON)模式
+//    tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_MOTION_MODE_FIELD, 1);
+//    
+//    // 恢复 SPI 极性为 KTH7823 模式 (CPOL=HIGH)
+//    hspi1.Init.CLKPolarity = SPI_POLARITY_HIGH;
+//    HAL_SPI_Init(&hspi1);
+//}
 /* ==================================================================== */
-/* TMC6460 SPI 通讯单项测试函数                                         */
+/* TMC6460 单项测试函数 (直接控制电机位置)                              */
 /* ==================================================================== */
 
+void TMC_Test_Direct_Position(float target_angle_deg) {
+    // 强制把 kth7823 的 CS 拉高，防止占用 SPI
+    HAL_GPIO_WritePin(SPI1_CS_GPIO_Port, SPI1_CS_Pin, GPIO_PIN_SET);
+    // 切换 SPI 极性为 TMC 模式 (CPOL=LOW)
+    hspi1.Init.CLKPolarity = SPI_POLARITY_LOW;
+    HAL_SPI_Init(&hspi1);
 
+    // +++ 新增：读取指定寄存器以供 Debug 观察 +++
+    tmc6460_readRegister(MOTOR_IC_ID, TMC6460_FEEDBACK_OUTPUT_CONF, (uint32_t*)&debug_FEEDBACK_OUTPUT_CONF);
+    tmc6460_readRegister(MOTOR_IC_ID, TMC6460_FOC_PID_POSITION_COEFF, (uint32_t*)&debug_foc_pid_position_coeff);
+    tmc6460_readRegister(MOTOR_IC_ID, TMC6460_FOC_PID_POSITION_ACTUAL, (uint32_t*)&debug_foc_pid_position_actual);
+    // +++ 结束 +++
 
+    // 将浮点角度 (度) 转换为内部表示
+    int32_t position_internal = position_float_to_internal(target_angle_deg);
+    
+    // 1. 使能驱动
+    tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_GDRV_DRV_EN_BIT_FIELD, 1);
+    
+    // 2. 设置 PWM 中心对齐模式
+    tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_PWM_CHOP_FIELD, 7); 
+    
+    // 3. 将目标速度清零，防止在模式切换时产生干扰
+    tmc6460_writeRegister(MOTOR_IC_ID, TMC6460_FOC_PID_VELOCITY_TARGET, 0); 
+    
+    // 4. 设置为位置模式 (MOTION_MODE = 4)
+    tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_MOTION_MODE_FIELD, 4); 
+    
+    // 5. 启用硬件轨迹规划器 (Ramp Generator)
+    tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_RAMP_EN_FIELD, 1);
+    
+    // 6. 将 Ramp 发生器配置为位置剖面模式 (RAMP_MODE = 0)
+    tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_RAMP_MODE_FIELD, 0); 
+    
+    // 7. 写入目标位置到 RAMPER.POSITION 寄存器
+    tmc6460_writeRegister(MOTOR_IC_ID, 0x152 /* TMC6460_FOC_PID_POSITION_TARGET */, position_internal);
 
+    // 恢复 SPI 极性为 KTH7823 模式 (CPOL=HIGH)
+    hspi1.Init.CLKPolarity = SPI_POLARITY_HIGH;
+    HAL_SPI_Init(&hspi1);
+}

@@ -42,4 +42,7 @@ void TMC_Get_Motor_State(int32_t *pos, int32_t *vel, int32_t *tqe);
 //void TMC6460_SPI_Test(void);
 //void Check_SPI_Hardware_Status(void);
 
+void TMC_Test_Direct_Run(float speed_rpm);
+void TMC_Test_Direct_Stop(void);
+void TMC_Test_Direct_Position(float target_angle_deg);
 #endif /* TMC_CONTRL_H_ */

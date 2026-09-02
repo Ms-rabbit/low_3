@@ -78,19 +78,31 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
                         // 2. 【力矩指令】 (按键按下时下发)
                         else if (RxData[2] == 0x0A && RxData[3] == 0x0C) 
                         {
-                            memcpy(&target_value, &RxData[14], sizeof(float)); // 力矩数据在偏移 14
+                            uint8_t *p_target = (uint8_t *)&target_value;
+                            p_target[0] = RxData[14];
+                            p_target[1] = RxData[15];
+                            p_target[2] = RxData[16];
+                            p_target[3] = RxData[17];
                             TMC_Set_Motor_Cmd(MOTOR_MODE_TORQUE, target_value);
                         }
                         // 3. 【速度指令】
                         else if (RxData[2] == 0x0A && RxData[3] == 0x0E) 
                         {
-                            memcpy(&target_value, &RxData[9], sizeof(float)); // 速度数据在偏移 9
+                            uint8_t *p_target = (uint8_t *)&target_value;
+                            p_target[0] = RxData[9];
+                            p_target[1] = RxData[10];
+                            p_target[2] = RxData[11];
+                            p_target[3] = RxData[12];
                             TMC_Set_Motor_Cmd(MOTOR_MODE_VELOCITY, target_value);
                         }
                         // 4. 【位置指令】
                         else if (RxData[2] == 0x0A && RxData[3] == 0x0D) 
                         {
-                            memcpy(&target_value, &RxData[5], sizeof(float)); // 位置数据在偏移 5
+                            uint8_t *p_target = (uint8_t *)&target_value;
+                            p_target[0] = RxData[5];
+                            p_target[1] = RxData[6];
+                            p_target[2] = RxData[7];
+                            p_target[3] = RxData[8];
                             TMC_Set_Motor_Cmd(MOTOR_MODE_POSITION, target_value);
                         }
                     }
@@ -126,10 +138,17 @@ void CAN_Send_Sensor_FB(void)
     int16_t temp = (int16_t)Temperature_GetFiltered();
 
     // 存入 TxData (小端模式存储)
-    memcpy(&TxData[0], &strain1, 2);
-    memcpy(&TxData[2], &strain2, 2);
-    memcpy(&TxData[4], &angle, 2);
-    memcpy(&TxData[6], &temp, 2);
+    TxData[0] = strain1 & 0xFF;
+    TxData[1] = (strain1 >> 8) & 0xFF;
+    
+    TxData[2] = strain2 & 0xFF;
+    TxData[3] = (strain2 >> 8) & 0xFF;
+    
+    TxData[4] = angle & 0xFF;
+    TxData[5] = (angle >> 8) & 0xFF;
+    
+    TxData[6] = temp & 0xFF;
+    TxData[7] = (temp >> 8) & 0xFF;
 
     HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan1, &TxHeader, TxData);
 }
@@ -161,10 +180,15 @@ void CAN_Send_Motor_State_FB(void)
     // 从 TMC6460 中安全读取原始 32 位状态值 (内部会处理好 SPI 极性切换)
     TMC_Get_Motor_State(&motor_pos, &motor_vel, &motor_tqe);
     
-    // 直接以 4 字节存入数组的指定偏移量
-    memcpy(&TxData[7],  &motor_pos, 4);
-    memcpy(&TxData[11], &motor_vel, 4);
-    memcpy(&TxData[15], &motor_tqe, 4);
+    // 直接按 4 字节存入数组的指定偏移量
+    uint8_t *p_pos = (uint8_t *)&motor_pos;
+    TxData[7] = p_pos[0]; TxData[8] = p_pos[1]; TxData[9] = p_pos[2]; TxData[10] = p_pos[3];
+    
+    uint8_t *p_vel = (uint8_t *)&motor_vel;
+    TxData[11] = p_vel[0]; TxData[12] = p_vel[1]; TxData[13] = p_vel[2]; TxData[14] = p_vel[3];
+    
+    uint8_t *p_tqe = (uint8_t *)&motor_tqe;
+    TxData[15] = p_tqe[0]; TxData[16] = p_tqe[1]; TxData[17] = p_tqe[2]; TxData[18] = p_tqe[3];
 
     // 故障码暂填 0
     TxData[21] = 0; 

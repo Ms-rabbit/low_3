@@ -1,6 +1,6 @@
 #include "protocol.h"
 #include "string.h"
-
+#include "main.h"
 /* ============================================================
  * 方向 A 双缓冲：USB中断写，主循环读
  * 保护内容：target_val[5]、ctrl_mode、sys_ctrl（非原子的多字节写）

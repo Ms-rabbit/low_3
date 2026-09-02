@@ -57,8 +57,11 @@
 volatile uint16_t adc1_buf[1];
 volatile uint16_t adc2_buf[1];
 
-
-
+int32_t motor_pos = 0;
+int32_t motor_vel = 0;
+int32_t motor_tqe = 0;
+int16_t real_torque=0;
+int16_t real_flux =0;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -136,7 +139,7 @@ int main(void)
   HAL_ADCEx_InjectedStart_IT(&hadc1);
   HAL_ADCEx_InjectedStart_IT(&hadc2);
   /* 5. ?? ADC DMA,???????(???? calibration_done=0,????? DAC)*/
-  //HAL_ADC_Start_DMA(&hadc1, (uint32_t *)adc1_buf, 1); // adc1 has no DMA configured!
+ // HAL_ADC_Start_DMA(&hadc1, (uint32_t *)adc1_buf, 1); // adc1 has no DMA configured!
   HAL_ADC_Start_DMA(&hadc2, (uint32_t *)adc2_buf,1);
 
   HAL_Delay(50);
@@ -153,7 +156,7 @@ int main(void)
 	Temperature_Init();
 	TMC_Control_Init();
 	// +++ 新增：在此处执行一次性电机驱动初始化 +++
-	//HAL_GPIO_WritePin(DRV_EN_GPIO_Port, DRV_EN_Pin, GPIO_PIN_SET); 
+//	HAL_GPIO_WritePin(DRV_EN_GPIO_Port, DRV_EN_Pin, GPIO_PIN_SET); 
 	HAL_Delay(5); // 给驱动芯片上电准备时间
 	
 	/* 启动 FDCAN 通信 */
@@ -161,14 +164,17 @@ int main(void)
 	
   HAL_Delay(150);
 
-
+//TMC_Test_Direct_Run(200.0f);
+ TMC_Test_Direct_Position(180.0f);
   /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
   while (1)
   {
-
+	  TMC_Get_Motor_State(&motor_pos, &motor_vel, &motor_tqe);
+		 real_torque = (int16_t)(motor_tqe >> 16);
+     real_flux = (int16_t)(motor_tqe & 0xFFFF);
 		uint32_t current_tick = HAL_GetTick();
 		if (current_tick - tick_1ms >= 1)
 		{

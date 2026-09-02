@@ -271,8 +271,12 @@ void CAN_Send_BendMotor_Torque(uint8_t node_id, float torque_Nm)
     TxData[2] = 0x0A; // 力矩控制特征 0x0A
     TxData[3] = 0x0C; // 力矩控制特征 0x0C
 
-    // 将 float 数据拷入偏移量 14 的位置
-    memcpy(&TxData[14], &torque_Nm, sizeof(float));
+    // 将 float 数据安全拆解为 4 字节放入 TxData
+    uint8_t *p_tqe = (uint8_t *)&torque_Nm;
+    TxData[14] = p_tqe[0];
+    TxData[15] = p_tqe[1];
+    TxData[16] = p_tqe[2];
+    TxData[17] = p_tqe[3];
 
     HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan2, &TxHeader, TxData);
 }
@@ -302,8 +306,12 @@ void CAN_Send_BendMotor_Velocity(uint8_t node_id, float velocity)
     TxData[2] = 0x0A; // 速度控制特征 0x0A
     TxData[3] = 0x0E; // 速度控制特征 0x0E
 
-    // 将 float 数据拷入偏移量 9 的位置
-    memcpy(&TxData[9], &velocity, sizeof(float));
+    // 将 float 数据安全拆解为 4 字节放入 TxData
+    uint8_t *p_vel = (uint8_t *)&velocity;
+    TxData[9]  = p_vel[0];
+    TxData[10] = p_vel[1];
+    TxData[11] = p_vel[2];
+    TxData[12] = p_vel[3];
 
     HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan2, &TxHeader, TxData);
 }
@@ -333,8 +341,12 @@ void CAN_Send_BendMotor_Position(uint8_t node_id, float position)
     TxData[2] = 0x0A; // 位置控制特征 0x0A
     TxData[3] = 0x0D; // 位置控制特征 0x0D
 
-    // 将 float 数据拷入偏移量 5 的位置
-    memcpy(&TxData[5], &position, sizeof(float));
+    // 将 float 数据安全拆解为 4 字节放入 TxData
+    uint8_t *p_pos = (uint8_t *)&position;
+    TxData[5] = p_pos[0];
+    TxData[6] = p_pos[1];
+    TxData[7] = p_pos[2];
+    TxData[8] = p_pos[3];
 
     HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan2, &TxHeader, TxData);
 }
