@@ -196,6 +196,14 @@
         }
 
         sliders.forEach(s => s.addEventListener('input', onSliderChange));
+
+        // 添加心跳包：每 500ms 自动发送一次当前的指令，防止底层单片机触发 0x8000 (USB Timeout) 通信中断保护
+        setInterval(() => {
+            if (ws.readyState === WebSocket.OPEN) {
+                const targets = sliders.map(s => parseInt(s.value) * 100);
+                sendCmd('target', { targets });
+            }
+        }, 500);
     </script>
 </body>
 </html>

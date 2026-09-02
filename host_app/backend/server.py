@@ -9,8 +9,16 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import RedirectResponse
 import uvicorn
+from contextlib import asynccontextmanager
 
-app = FastAPI()
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    loop = asyncio.get_running_loop()
+    t = threading.Thread(target=hid_worker, args=(loop,), daemon=True)
+    t.start()
+    yield
+
+app = FastAPI(lifespan=lifespan)
 
 # --- 修改这里 ---
 # 这样写，无论你在哪里运行这个脚本，它都会直接去上面你给的那个绝对路径里找 static 文件夹
@@ -162,12 +170,6 @@ async def websocket_endpoint(websocket: WebSocket):
     except WebSocketDisconnect:
         if websocket in connected_websockets:
             connected_websockets.remove(websocket)
-
-@app.on_event("startup")
-def startup_event():
-    loop = asyncio.get_running_loop()
-    t = threading.Thread(target=hid_worker, args=(loop,), daemon=True)
-    t.start()
 
 if __name__ == '__main__':
     uvicorn.run(app, host="0.0.0.0", port=5000, log_level="info")

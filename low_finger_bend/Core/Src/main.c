@@ -165,7 +165,7 @@ int main(void)
   HAL_Delay(150);
 
 //TMC_Test_Direct_Run(200.0f);
- TMC_Test_Direct_Position(180.0f);
+ //TMC_Test_Direct_Position(180.0f);
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -173,8 +173,6 @@ int main(void)
   while (1)
   {
 	  TMC_Get_Motor_State(&motor_pos, &motor_vel, &motor_tqe);
-		 real_torque = (int16_t)(motor_tqe >> 16);
-     real_flux = (int16_t)(motor_tqe & 0xFFFF);
 		uint32_t current_tick = HAL_GetTick();
 		if (current_tick - tick_1ms >= 1)
 		{
