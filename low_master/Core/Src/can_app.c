@@ -182,6 +182,12 @@ void CAN_Send_Zeroing(uint8_t node_id)
     TxHeader.TxEventFifoControl = FDCAN_NO_TX_EVENTS;
     TxHeader.MessageMarker = 0;
 
+    // 等待 Tx FIFO 有空闲空间，防止连续下发多个节点时丢包
+    uint32_t wait_count = 1000;
+    while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan2) == 0) && (--wait_count > 0)) {
+        __NOP();
+    }
+
     HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan2, &TxHeader, TxData);
 }
 // ============================================================================

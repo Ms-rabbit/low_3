@@ -362,6 +362,39 @@ void StartMotionPlanTask(void *argument)
   {
       Protocol_GetCmd(&cmd);
 
+      // ==========================================
+      // 处理 USB 下发的绝对角度置零指令
+      // ==========================================
+      if (g_zero_calib_trigger) {
+          uint8_t target_node = g_zero_calib_node;
+          g_zero_calib_trigger = 0;
+
+          // 1. 下发 CAN 置零报文 (MSG_TYPE_ZEROING)
+          if (target_node == 0) {
+              // 全节点置零: 1~3 为 Bend 弯曲节点，4~5 为 Wave 侧摆节点
+              for (uint8_t id = 1; id <= 5; id++) {
+                  CAN_Send_Zeroing(id);
+              }
+          } else {
+              CAN_Send_Zeroing(target_node);
+          }
+
+          // 2. 同步重置主控本地缓存的实际位置与反馈角度
+          for (int i = 0; i < 3; i++) {
+              if (target_node == 0 || target_node == (i + 1)) {
+                  g_BendNodes[i].MotorPos = 0;
+                  g_sys_feedback.cur_p[i] = 0;
+              }
+          }
+          for (int i = 0; i < 2; i++) {
+              if (target_node == 0 || target_node == (i + 4)) {
+                  g_WaveNodes[i].Angle = 0;
+                  g_sys_feedback.cur_p[3 + i] = 0;
+              }
+          }
+          Protocol_UpdateFeedback(&g_sys_feedback);
+      }
+
       // 根据安全状态覆盖指令或执行保护动作
       if (g_protect_state == PROTECT_VOLTAGE || g_protect_state == PROTECT_OVERHEAT || g_protect_state == PROTECT_STALL) {
           // 断电保护 / 锁死 / 超限切断

@@ -31,7 +31,8 @@ typedef enum {
     MOTOR_MODE_CURRENT,
     MOTOR_MODE_TORQUE,
     MOTOR_MODE_VELOCITY,
-    MOTOR_MODE_POSITION
+    MOTOR_MODE_POSITION,
+    MOTOR_MODE_ZEROING
 } MotorControlMode_t;
 
 void TMC_Set_Motor_Cmd(MotorControlMode_t mode, float target_val);

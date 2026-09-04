@@ -35,8 +35,8 @@ enum TMC6460BusType tmc6460_getBusType(uint16_t icID) {
 #define CSA_GAIN           0  // X1
 
 // Limits
-// PID_UQ_UD_LIMITS 是输出电压(占空比)限幅，最大值 32767 代表允许输出 100% 的电源电压。
-// 之前是 13107 (约40%)，导致重载时电压上不去。现在放开到最大。
+// PID_UQ_UD_LIMITS 是输出电压(占空比)限幅，放开到 32767 (100%电源电压)
+// 避免重载与加速时反电势导致电压饱和失步打滑(咔哒响与堵转反弹)
 #define PID_UQ_UD_LIMITS   32767
 
 // PID_TORQUE_LIMIT 是电机的相电流限幅 (mA RMS)。
@@ -69,15 +69,37 @@ enum TMC6460BusType tmc6460_getBusType(uint16_t icID) {
 #define VELOCITY_SRC 0  // LOOKUP_A
 #define POSITION_SRC 0  // LOOKUP_A
 
-// 添加速度环 PI 参数
-#define VELOCITY_P       200
-#define VELOCITY_I       15
+// 速度环 PI 参数 (平稳阻尼刚度，紧贴速度轨迹)
+#define VELOCITY_P       220    // 速度环比例增益 (平稳刚度)
+#define VELOCITY_I       15     // 速度环积分增益 (温和积分)
 // 设定一个目标速度 (仅做默认参考，实际下发指令指定)
 #define PID_VELOCITY_TARGET 200
 
-// 添加位置环 PI 参数 (待实际调节)
-#define POSITION_P       200
-#define POSITION_I       0
+// 位置环 PI 参数 (纯P控制，无超调无抖动)
+#define POSITION_P       240    // 位置环比例增益 (稳定适度)
+#define POSITION_I       0      // 纯P控制，彻底杜绝积分极限环抖动
+
+// 轨迹规划器 (Ramper) 速度与加速度上限 (消除咔哒打齿与暴冲堵转的核心)
+#define RAMP_A_MAX_VAL   8000   // 加速度上限 (从35000降低至8000，原2500的3.2倍，起步平滑无冲击)
+#define RAMP_D_MAX_VAL   8000   // 减速度上限 (与加速度对称8000)
+#define RAMP_V_MAX_VAL   120000 // 最大运行速度 (约 12 RPM，比原版5000快24倍，高速顺畅且无失步)
+
+// +++ 三维力矩前馈配置宏 (克服灵巧手静摩擦，消除低速卡顿死区) +++
+// 1. 库仑静摩擦前馈补偿电流 (单位: mA RMS)，温和偏置 35mA，消除换向阻滞无反弹
+#define COULOMB_FF_CURRENT_MA    35.0f  
+// 2. 加速度惯量前馈：设为 0 关闭！彻底消灭瞬间 3A 电流暴冲导致的“咔哒打齿与堵转反弹”
+#define RAMP_ACC_GAIN_VAL        0      // 加速度前馈增益设为0 (减速箱反求惯量极小，不需要猛冲力矩)
+#define RAMP_ACC_SHIFT_VAL       2      // 加速度前馈右移因子
+// 3. 粘性摩擦前馈 (补偿转速阻尼)
+#define RAMP_VEL_GAIN_VAL        0      // 粘性摩擦前馈增益
+#define RAMP_VEL_SHIFT_VAL       3      // 粘性摩擦前馈右移因子
+
+// +++ 新增：速度 Biquad 滤波器系数 (200Hz 2阶低通 @ 25kHz采样率, Q4.20格式) +++
+#define BIQUAD_VEL_A1_200HZ      0x001EDCF3
+#define BIQUAD_VEL_A2_200HZ      0x00F11910
+#define BIQUAD_VEL_B0_200HZ      0x0000027F
+#define BIQUAD_VEL_B1_200HZ      0x000004FF
+#define BIQUAD_VEL_B2_200HZ      0x0000027F
 
 static int32_t current_RMS_mA_to_internal(double rms_mA) {
     static const double mA_SCALING_FACTOR = 27.5944109731;
@@ -211,14 +233,13 @@ void TMC_Control_Init(void) {
     value = tmc6460_updateField(value, TMC6460_FOC_PID_POSITION_COEFF_POSITION_I_FIELD, POSITION_I);
     tmc6460_writeRegister(icID, TMC6460_FOC_PID_POSITION_COEFF, value);
 
-    // +++ 新增：根据 Settings.ini 配置 Ramper (硬件运动轨迹规划器) +++
-    tmc6460_writeRegister(icID, 0x1C0 /* TMC6460_RAMPER_TIME_CONFIG */, 0x000A0000);
+    // +++ 轨迹规划器 (Ramper) 硬件运动配置 +++
+    tmc6460_writeRegister(icID, 0x1C0 /* TMC6460_RAMPER_TIME_CONFIG */, 0x00000000); // 清除 T_VMAX 强制延时，方向反转及变速瞬间无等待
     tmc6460_writeRegister(icID, 0x1C1 /* TMC6460_RAMPER_SWITCH_MODE */, 0x00000000);
-    // 调大 A_MAX (加速度) 和 V_MAX (最大速度) 可以让位置控制变快
-    tmc6460_writeRegister(icID, 0x1C6 /* TMC6460_RAMPER_A_MAX */, 60000); // 加速度从 2500 调大到 60000
-    tmc6460_writeRegister(icID, 0x1C9 /* TMC6460_RAMPER_D_MAX */, 60000); // 减速度也设为 60000
-    tmc6460_writeRegister(icID, 0x1CE /* TMC6460_RAMPER_V_MAX */, 150000); // 最大速度从 5000 调大到 150000
-    // +++ 新增结束 +++
+    tmc6460_writeRegister(icID, 0x1C6 /* TMC6460_RAMPER_A_MAX */, RAMP_A_MAX_VAL);   // 加速度上限 (8000)
+    tmc6460_writeRegister(icID, 0x1C9 /* TMC6460_RAMPER_D_MAX */, RAMP_D_MAX_VAL);   // 减速度上限 (8000)
+    tmc6460_writeRegister(icID, 0x1CE /* TMC6460_RAMPER_V_MAX */, RAMP_V_MAX_VAL);   // 最大速度上限 (120000, 约12 RPM)
+    // +++ 配置结束 +++
 
     // IO controller configuration
     // Feedback engine - SPI angle feedback via channel A
@@ -296,7 +317,25 @@ void TMC_Control_Init(void) {
 //		// +++ 新增：配置位置容差与防抖延迟 +++
 //    // 容差设为 88（约 0.5度），延迟防抖 1000 个 PWM 周期 (10ms)
 //    tmc6460_writeField(icID, TMC6460_FOC_PID_POSITION_TOLERANCE_FIELD, 88); 
-//    tmc6460_writeField(icID, TMC6460_FOC_PID_POSITION_TOLERANCE_DELAY_FIELD, 1000);
+    // +++ 新增：配置并启用速度 Biquad 2阶低通滤波器 (200Hz, 滤除微分量化阶梯噪声) +++
+    tmc6460_writeRegister(icID, TMC6460_BIQUAD_VELOCITY_A1, BIQUAD_VEL_A1_200HZ);
+    tmc6460_writeRegister(icID, TMC6460_BIQUAD_VELOCITY_A2, BIQUAD_VEL_A2_200HZ);
+    tmc6460_writeRegister(icID, TMC6460_BIQUAD_VELOCITY_B0, BIQUAD_VEL_B0_200HZ);
+    tmc6460_writeRegister(icID, TMC6460_BIQUAD_VELOCITY_B1, BIQUAD_VEL_B1_200HZ);
+    tmc6460_writeRegister(icID, TMC6460_BIQUAD_VELOCITY_B2, BIQUAD_VEL_B2_200HZ);
+    tmc6460_writeField(icID, TMC6460_BIQUAD_BIQUAD_EN_VELOCITY_EN_FIELD, 1);
+
+    // +++ 新增：配置三维力矩前馈寄存器参数 (克服灵巧手摩擦力与加减速滞后) +++
+    // 1. 写入库仑静摩擦前馈补偿值 (0x108: MCC_CONFIG.TORQUE_FF_COULOMB_FRIC)
+    int32_t coulomb_ff_internal = current_RMS_mA_to_internal(COULOMB_FF_CURRENT_MA);
+    tmc6460_writeField(icID, TMC6460_MCC_CONFIG_TORQUE_FF_COULOMB_FRIC_FIELD, (int16_t)coulomb_ff_internal);
+    // 2. 写入加速度惯量前馈配置 (0x106: MCC_CONFIG.TORQUE_FF_ACC_CONFIG)
+    tmc6460_writeField(icID, TMC6460_MCC_CONFIG_TORQUE_FF_ACC_CONFIG_RAMP_ACC_SHIFT_FIELD, RAMP_ACC_SHIFT_VAL);
+    tmc6460_writeField(icID, TMC6460_MCC_CONFIG_TORQUE_FF_ACC_CONFIG_RAMP_ACC_GAIN_FIELD, RAMP_ACC_GAIN_VAL);
+    // 3. 写入粘性摩擦前馈配置 (0x107: MCC_CONFIG.TORQUE_FF_VISC_FRIC_CONFIG)
+    tmc6460_writeField(icID, TMC6460_MCC_CONFIG_TORQUE_FF_VISC_FRIC_CONFIG_RAMP_VEL_SHIFT_FIELD, RAMP_VEL_SHIFT_VAL);
+    tmc6460_writeField(icID, TMC6460_MCC_CONFIG_TORQUE_FF_VISC_FRIC_CONFIG_RAMP_VEL_GAIN_FIELD, RAMP_VEL_GAIN_VAL);
+
     // +++ 初始化配置完毕，准备接收控制指令 +++
     // 恢复 SPI 极性为 KTH7823 模式 (CPOL=HIGH)
     hspi1.Init.CLKPolarity = SPI_POLARITY_HIGH;
@@ -438,8 +477,13 @@ void TMC_Motor_Execute_1ms(void) {
     // 6. 将 Ramp 发生器配置为位置剖面模式 (RAMP_MODE = 0)
     tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_RAMP_MODE_FIELD, 0); 
     
-    // 7. 写入目标位置到 RAMPER.POSITION 寄存器
-    tmc6460_writeRegister(MOTOR_IC_ID, 0x152 /* TMC6460_FOC_PID_POSITION_TARGET */, position_internal);
+    // +++ 力矩前馈配置 (使能温和静摩擦补偿与速度前馈，彻底关闭加速度前馈以防冲力堵转) +++
+    tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_TORQUE_FF_COULOMB_FRICTION_EN_FIELD, 1);
+    tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_TORQUE_FF_ACC_EN_FIELD, 0); // 彻底关闭加速度力矩前馈！消除暴冲、打齿咔哒声与反冲堵转
+    tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_VELOCITY_FF_EN_FIELD, 1);
+
+    // 7. 写入目标位置到 FOC.PID_POSITION_TARGET 寄存器
+    tmc6460_writeRegister(MOTOR_IC_ID, TMC6460_FOC_PID_POSITION_TARGET, position_internal);
 
 
 /*用速度环做pid做的位置环--私有*/
@@ -467,6 +511,12 @@ void TMC_Motor_Execute_1ms(void) {
 //            
 //            // 4. 下发 PID 计算出的目标速度，利用 TMC 的速度控制实现位置环
 //            tmc6460_writeField(MOTOR_IC_ID, TMC6460_FOC_PID_VELOCITY_TARGET_FIELD, velocity_internal);
+            break;
+        }
+        
+        case MOTOR_MODE_ZEROING: {
+            // 将 0 写入实际位置寄存器 FOC.PID_POSITION_ACTUAL (0x155)，实现机械零点直接清零
+            tmc6460_writeRegister(MOTOR_IC_ID, 0x155 /* TMC6460_FOC_PID_POSITION_ACTUAL */, 0);
             break;
         }
         

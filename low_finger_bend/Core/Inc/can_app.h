@@ -5,7 +5,7 @@
 #include "fdcan.h"
 
 /* 自定义设备配置 */
-#define CAN_DEVICE_ID 0x02  // 可以根据拨码开关等动态修改
+#define CAN_DEVICE_ID 0x03 // 可以根据拨码开关等动态修改
 
 /* CAN ID 位域宏定义 */
 #define CAN_ID_DIR_SHIFT       10
@@ -20,6 +20,7 @@
 /* 报文类型 */
 #define MSG_TYPE_MOTOR_CTRL    1  // 控制电机转速
 #define MSG_TYPE_SENSOR_FB     2  // 反馈传感器状态
+#define MSG_TYPE_ZEROING       3  // 独立置零指令
 
 /* 组装 CAN ID 宏 */
 #define MAKE_CAN_ID(dir, msg_type, upgrade, query, dev_id) \

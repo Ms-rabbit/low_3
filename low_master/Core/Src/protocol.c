@@ -30,6 +30,9 @@ static volatile uint8_t g_cmd_read_idx = 0;     /* 主循环从此索引读取�
 static Fb_Snapshot_t    g_fb_buf[2];            /* 双缓冲区                    */
 static volatile uint8_t g_fb_read_idx  = 0;    /* USB中断从此索引读取（主循环写）*/
 
+volatile uint8_t g_zero_calib_trigger = 0;
+volatile uint8_t g_zero_calib_node = 0;
+
 /* ============================================================
  * 解析器私有状态
  * ============================================================ */
@@ -88,6 +91,9 @@ void Protocol_Init(void)
         }
     }
     g_fb_read_idx = 0;
+
+    g_zero_calib_trigger = 0;
+    g_zero_calib_node    = 0;
 }
 
 /* ============================================================
@@ -226,6 +232,31 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
         case CMD_FORCE_CTRL:
             /* 预留：力控指令，待后续实现 */
             break;
+
+        case CMD_ZERO_CALIB: {
+            uint8_t target_node = 0;
+            if (length >= sizeof(Cmd_ZeroCalib_Payload_t)) {
+                const Cmd_ZeroCalib_Payload_t *p = (const Cmd_ZeroCalib_Payload_t *)payload;
+                target_node = p->node_id;
+            }
+
+            /* 清零当前命令快照中的目标值，避免置零后电机驱动回旧目标 */
+            uint8_t write_idx = 1u - g_cmd_read_idx;
+            g_cmd_buf[write_idx] = g_cmd_buf[g_cmd_read_idx];
+            for (int i = 0; i < 5; i++) {
+                if (target_node == 0 || target_node == (i + 1)) {
+                    g_cmd_buf[write_idx].target_val[i] = 0;
+                }
+            }
+            g_cmd_read_idx = write_idx;
+
+            /* 触发置零动作 */
+            g_zero_calib_node = target_node;
+            g_zero_calib_trigger = 1;
+
+            Protocol_SendStatusFeedback();
+            break;
+        }
 
         default:
             break;

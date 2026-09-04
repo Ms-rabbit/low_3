@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <title>Bionic Hand Visualizer</title>
-    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="style.css?v=20260903_3">
     <script type="importmap">
         {
             "imports": {
@@ -37,6 +37,9 @@
                 <button id="btn-disable" class="btn">Disable</button>
                 <button id="btn-clear" class="btn danger">Clear Fault</button>
             </div>
+            <div class="controls" style="margin-top: 10px;">
+                <button id="btn-zero" class="btn warning" style="width: 100%;">绝对角度零点偏置0</button>
+            </div>
         </div>
 
         <div class="panel">
@@ -61,6 +64,90 @@
                 <label>J5 (Wave 2): <span id="val-j4">0°</span></label>
                 <input type="range" id="slider-j4" min="-90" max="90" value="0">
             </div>
+        </div>
+
+        <div class="panel">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; border-bottom: 1px solid rgba(255, 255, 255, 0.1); padding-bottom: 6px;">
+                <h2 style="margin: 0; border: none; padding: 0;">Position Feedback (实时位置)</h2>
+                <button id="btn-read-feedback" class="btn primary" style="flex: none; padding: 4px 10px; font-size: 0.75rem;">查看/刷新</button>
+            </div>
+            <div class="feedback-grid">
+                <div class="feedback-item">
+                    <span class="fb-label">J1 (Bend 1):</span>
+                    <div style="display: flex; gap: 8px; align-items: baseline;">
+                        <span class="mono" style="font-size: 0.72rem; color: #778899;">目:<span id="target-j0">0°</span></span>
+                        <span id="fb-j0" class="fb-val mono">+0.00°</span>
+                    </div>
+                </div>
+                <div class="feedback-item">
+                    <span class="fb-label">J2 (Bend 2):</span>
+                    <div style="display: flex; gap: 8px; align-items: baseline;">
+                        <span class="mono" style="font-size: 0.72rem; color: #778899;">目:<span id="target-j1">0°</span></span>
+                        <span id="fb-j1" class="fb-val mono">+0.00°</span>
+                    </div>
+                </div>
+                <div class="feedback-item">
+                    <span class="fb-label">J3 (Bend 3):</span>
+                    <div style="display: flex; gap: 8px; align-items: baseline;">
+                        <span class="mono" style="font-size: 0.72rem; color: #778899;">目:<span id="target-j2">0°</span></span>
+                        <span id="fb-j2" class="fb-val mono">+0.00°</span>
+                    </div>
+                </div>
+                <div class="feedback-item">
+                    <span class="fb-label">J4 (Wave 1):</span>
+                    <div style="display: flex; gap: 8px; align-items: baseline;">
+                        <span class="mono" style="font-size: 0.72rem; color: #778899;">目:<span id="target-j3">0°</span></span>
+                        <span id="fb-j3" class="fb-val mono">+0.00°</span>
+                    </div>
+                </div>
+                <div class="feedback-item">
+                    <span class="fb-label">J5 (Wave 2):</span>
+                    <div style="display: flex; gap: 8px; align-items: baseline;">
+                        <span class="mono" style="font-size: 0.72rem; color: #778899;">目:<span id="target-j4">0°</span></span>
+                        <span id="fb-j4" class="fb-val mono">+0.00°</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 实时角度曲线示波器 (默认初始化在最右下角，最高层级防遮挡) -->
+    <div id="chart-panel" style="position: fixed; right: 20px; bottom: 20px; z-index: 99999; width: 660px;">
+        <div class="chart-header">
+            <div class="chart-title">
+                <span>📈 实时角度变化曲线</span>
+                <span style="font-size: 0.68rem; color: #778899; font-weight: normal; margin-left: 6px;">(— 实线:反馈 | ┈┈ 虚线:目标)</span>
+            </div>
+            <div class="chart-actions">
+                <button id="btn-toggle-target" class="chart-btn-mini" style="color: #00ff80; border-color: rgba(0,255,128,0.4);" title="显示/隐藏目标值虚线">🎯 目标: 开</button>
+                <button id="btn-chart-max" class="chart-btn-mini" title="放大/还原窗口尺寸">⛶ 放大</button>
+                <button id="btn-snap-tr" class="chart-btn-mini" title="一键移至右上角">⇗ 右上</button>
+                <button id="btn-snap-br" class="chart-btn-mini" title="一键移至右下角">⇲ 右下</button>
+                <button id="btn-chart-pause" class="chart-btn-mini">⏸️ 暂停</button>
+                <button id="btn-chart-clear" class="chart-btn-mini">🗑️ 清空</button>
+            </div>
+        </div>
+
+        <div class="channel-tags">
+            <span class="channel-tag active" data-ch="0" style="color: #00f3ff;">
+                <span class="channel-dot" style="background: #00f3ff;"></span>J1 Bend 1
+            </span>
+            <span class="channel-tag active" data-ch="1" style="color: #00ff80;">
+                <span class="channel-dot" style="background: #00ff80;"></span>J2 Bend 2
+            </span>
+            <span class="channel-tag active" data-ch="2" style="color: #ffaa00;">
+                <span class="channel-dot" style="background: #ffaa00;"></span>J3 Bend 3
+            </span>
+            <span class="channel-tag active" data-ch="3" style="color: #ff3399;">
+                <span class="channel-dot" style="background: #ff3399;"></span>J4 Wave 1
+            </span>
+            <span class="channel-tag active" data-ch="4" style="color: #b366ff;">
+                <span class="channel-dot" style="background: #b366ff;"></span>J5 Wave 2
+            </span>
+        </div>
+
+        <div class="canvas-wrapper">
+            <canvas id="angle-canvas" width="628" height="260"></canvas>
         </div>
     </div>
     
@@ -141,6 +228,27 @@
             } else if (data.type === 'feedback') {
                 sysState.textContent = data.sys_state;
                 errCode.textContent = data.err_code;
+
+                // 1. 更新各关节实时位置反馈数值 (保留 2 位小数)
+                if (data.angles_deg && data.angles_deg.length >= 5) {
+                    data.angles_deg.forEach((ang, i) => {
+                        if (fbDisplays[i]) {
+                            fbDisplays[i].textContent = (ang >= 0 ? '+' : '') + ang.toFixed(2) + '°';
+                        }
+                    });
+
+                    // 2. 将数据推入示波器历史缓冲区进行曲线实时绘制 (包含实际反馈值与当前目标设定值)
+                    if (!chartPaused) {
+                        chartHistory.push({
+                            time: Date.now(),
+                            angles: [...data.angles_deg],
+                            targets: sliders.map(s => parseFloat(s.value))
+                        });
+                        if (chartHistory.length > MAX_CHART_POINTS) {
+                            chartHistory.shift();
+                        }
+                    }
+                }
                 
                 if (robot) {
                     const angles = data.angles_deg.map(d => d * Math.PI / 180);
@@ -163,6 +271,25 @@
         document.getElementById('btn-enable').onclick = () => sendCmd('enable');
         document.getElementById('btn-disable').onclick = () => sendCmd('disable');
         document.getElementById('btn-clear').onclick = () => sendCmd('clear_fault');
+        document.getElementById('btn-zero').onclick = () => {
+            // 1. 复位前端各关节滑块与数值显示为 0
+            sliders.forEach((s, i) => {
+                s.value = 0;
+                valDisplays[i].textContent = '0°';
+                if (targetDisplays[i]) targetDisplays[i].textContent = '0°';
+            });
+            // 2. 若 3D 机械手模型已加载，同步重置模型关节角为 0
+            if (robot) {
+                if (robot.joints['f1_bend']) robot.joints['f1_bend'].setJointValue(0);
+                if (robot.joints['f2_bend']) robot.joints['f2_bend'].setJointValue(0);
+                if (robot.joints['f3_bend']) robot.joints['f3_bend'].setJointValue(0);
+                if (robot.joints['f1_wave']) robot.joints['f1_wave'].setJointValue(0);
+                if (robot.joints['f2_wave']) robot.joints['f2_wave'].setJointValue(0);
+            }
+            // 3. 下发绝对角度零点偏置指令，并更新目标为全 0
+            sendCmd('zero_offset', { node_id: 0 });
+            sendCmd('target', { targets: [0, 0, 0, 0, 0] });
+        };
 
         const sliders = [
             document.getElementById('slider-j0'),
@@ -178,10 +305,469 @@
             document.getElementById('val-j3'),
             document.getElementById('val-j4')
         ];
+        const targetDisplays = [
+            document.getElementById('target-j0'),
+            document.getElementById('target-j1'),
+            document.getElementById('target-j2'),
+            document.getElementById('target-j3'),
+            document.getElementById('target-j4')
+        ];
+
+        const fbDisplays = [
+            document.getElementById('fb-j0'),
+            document.getElementById('fb-j1'),
+            document.getElementById('fb-j2'),
+            document.getElementById('fb-j3'),
+            document.getElementById('fb-j4')
+        ];
+        const btnReadFb = document.getElementById('btn-read-feedback');
+
+        // 查看/刷新位置反馈按钮：主动发送当前目标查询最新状态，并闪烁高亮反馈数据
+        if (btnReadFb) {
+            btnReadFb.onclick = () => {
+                const targets = sliders.map(s => parseInt(s.value) * 100);
+                sendCmd('target', { targets });
+                btnReadFb.style.boxShadow = '0 0 15px rgba(0, 243, 255, 0.8)';
+                setTimeout(() => { btnReadFb.style.boxShadow = ''; }, 300);
+            };
+        }
+
+        // ============================================================
+        // 实时多轴角度变化曲线示波器 (Real-Time Oscilloscope Engine)
+        // ============================================================
+        const angleCanvas = document.getElementById('angle-canvas');
+        const chartCtx = angleCanvas ? angleCanvas.getContext('2d') : null;
+        const btnChartPause = document.getElementById('btn-chart-pause');
+        const btnChartClear = document.getElementById('btn-chart-clear');
+        const channelTags = document.querySelectorAll('.channel-tag');
+
+        const MAX_CHART_POINTS = 200;
+        const chartHistory = [];
+        const channelColors = ['#00f3ff', '#00ff80', '#ffaa00', '#ff3399', '#b366ff'];
+        const channelVisible = [true, true, true, true, true];
+        let chartPaused = false;
+
+        // 通道图例点击切换显示/隐藏
+        channelTags.forEach(tag => {
+            tag.onclick = () => {
+                const ch = parseInt(tag.dataset.ch);
+                channelVisible[ch] = !channelVisible[ch];
+                if (channelVisible[ch]) {
+                    tag.classList.remove('inactive');
+                    tag.classList.add('active');
+                } else {
+                    tag.classList.remove('active');
+                    tag.classList.add('inactive');
+                }
+            };
+        });
+
+        // 暂停/继续按钮
+        if (btnChartPause) {
+            btnChartPause.onclick = () => {
+                chartPaused = !chartPaused;
+                if (chartPaused) {
+                    btnChartPause.textContent = '▶️ 继续';
+                    btnChartPause.style.background = 'rgba(255, 170, 0, 0.25)';
+                    btnChartPause.style.color = '#ffaa00';
+                    btnChartPause.style.borderColor = 'rgba(255, 170, 0, 0.5)';
+                } else {
+                    btnChartPause.textContent = '⏸️ 暂停';
+                    btnChartPause.style.background = '';
+                    btnChartPause.style.color = '';
+                    btnChartPause.style.borderColor = '';
+                }
+            };
+        }
+
+        // 清空曲线缓冲区
+        if (btnChartClear) {
+            btnChartClear.onclick = () => {
+                chartHistory.length = 0;
+            };
+        }
+
+        // 自由拖拽面板位置 (可随意拖动到屏幕任何区域，避免遮挡 3D 机械手或控制面板)
+        const chartPanel = document.getElementById('chart-panel');
+        const chartHeader = document.querySelector('.chart-header');
+
+        if (chartPanel && chartHeader) {
+            let isDragging = false;
+            let startX, startY, initialLeft, initialTop;
+
+            chartHeader.addEventListener('mousedown', (e) => {
+                if (e.target.tagName === 'BUTTON' || e.target.closest('.chart-actions')) {
+                    return;
+                }
+                isDragging = true;
+                const rect = chartPanel.getBoundingClientRect();
+                chartPanel.style.bottom = 'auto';
+                chartPanel.style.right = 'auto';
+                chartPanel.style.left = rect.left + 'px';
+                chartPanel.style.top = rect.top + 'px';
+
+                startX = e.clientX;
+                startY = e.clientY;
+                initialLeft = rect.left;
+                initialTop = rect.top;
+                e.preventDefault();
+            });
+
+            window.addEventListener('mousemove', (e) => {
+                if (!isDragging) return;
+                const dx = e.clientX - startX;
+                const dy = e.clientY - startY;
+                const newLeft = Math.max(10, Math.min(window.innerWidth - chartPanel.offsetWidth - 10, initialLeft + dx));
+                const newTop = Math.max(10, Math.min(window.innerHeight - chartPanel.offsetHeight - 10, initialTop + dy));
+                chartPanel.style.left = newLeft + 'px';
+                chartPanel.style.top = newTop + 'px';
+            });
+
+            window.addEventListener('mouseup', () => {
+                isDragging = false;
+            });
+        }
+
+        const btnSnapTR = document.getElementById('btn-snap-tr');
+        const btnSnapBR = document.getElementById('btn-snap-br');
+        const btnChartMax = document.getElementById('btn-chart-max');
+
+        if (btnChartMax) {
+            btnChartMax.onclick = () => {
+                chartPanel.classList.toggle('maximized');
+                if (chartPanel.classList.contains('maximized')) {
+                    btnChartMax.textContent = '❐ 还原';
+                    chartPanel.style.width = '900px';
+                } else {
+                    btnChartMax.textContent = '⛶ 放大';
+                    chartPanel.style.width = '660px';
+                }
+            };
+        }
+
+        if (btnSnapTR) {
+            btnSnapTR.onclick = () => {
+                chartPanel.style.left = 'auto';
+                chartPanel.style.bottom = 'auto';
+                chartPanel.style.right = '20px';
+                chartPanel.style.top = '20px';
+            };
+        }
+        if (btnSnapBR) {
+            btnSnapBR.onclick = () => {
+                chartPanel.style.left = 'auto';
+                chartPanel.style.top = 'auto';
+                chartPanel.style.right = '20px';
+                chartPanel.style.bottom = '20px';
+            };
+        }
+
+        const btnToggleTarget = document.getElementById('btn-toggle-target');
+        let showTargets = true;
+        if (btnToggleTarget) {
+            btnToggleTarget.onclick = () => {
+                showTargets = !showTargets;
+                if (showTargets) {
+                    btnToggleTarget.textContent = '🎯 目标: 开';
+                    btnToggleTarget.style.color = '#00ff80';
+                    btnToggleTarget.style.borderColor = 'rgba(0, 255, 128, 0.4)';
+                } else {
+                    btnToggleTarget.textContent = '🎯 目标: 关';
+                    btnToggleTarget.style.color = '#888';
+                    btnToggleTarget.style.borderColor = 'rgba(255, 255, 255, 0.1)';
+                }
+            };
+        }
+
+        // 鼠标悬停曲线查看交互
+        let hoverMouseX = null;
+        let hoverMouseY = null;
+
+        if (angleCanvas) {
+            angleCanvas.addEventListener('mousemove', (e) => {
+                const rect = angleCanvas.getBoundingClientRect();
+                const dpr = window.devicePixelRatio || 1;
+                hoverMouseX = (e.clientX - rect.left) * dpr;
+                hoverMouseY = (e.clientY - rect.top) * dpr;
+            });
+
+            angleCanvas.addEventListener('mouseleave', () => {
+                hoverMouseX = null;
+                hoverMouseY = null;
+            });
+        }
+
+        // 曲线渲染主循环 (60FPS Canvas 平滑绘制)
+        function renderChart() {
+            requestAnimationFrame(renderChart);
+            if (!chartCtx || !angleCanvas) return;
+
+            const dpr = window.devicePixelRatio || 1;
+            const rect = angleCanvas.getBoundingClientRect();
+            if (angleCanvas.width !== Math.round(rect.width * dpr) || angleCanvas.height !== Math.round(rect.height * dpr)) {
+                angleCanvas.width = Math.round(rect.width * dpr);
+                angleCanvas.height = Math.round(rect.height * dpr);
+            }
+
+            const w = angleCanvas.width;
+            const h = angleCanvas.height;
+
+            chartCtx.clearRect(0, 0, w, h);
+
+            // 标尺区域边距
+            const padLeft = 38 * dpr;
+            const padRight = 12 * dpr;
+            const padTop = 16 * dpr;
+            const padBottom = 16 * dpr;
+            const plotW = w - padLeft - padRight;
+            const plotH = h - padTop - padBottom;
+
+            // 动态极值计算 (默认 -90° ~ +90°，超出自动扩展)
+            let minY = -90;
+            let maxY = 90;
+            for (let i = 0; i < chartHistory.length; i++) {
+                for (let ch = 0; ch < 5; ch++) {
+                    if (channelVisible[ch]) {
+                        const val = chartHistory[i].angles[ch];
+                        if (val < minY) minY = Math.floor(val / 10) * 10;
+                        if (val > maxY) maxY = Math.ceil(val / 10) * 10;
+                    }
+                }
+            }
+
+            function getY(ang) {
+                return padTop + plotH - ((ang - minY) / (maxY - minY)) * plotH;
+            }
+
+            // 1. 绘制水平网格线与 Y 轴刻度
+            const gridValues = [-90, -60, -30, 0, 30, 60, 90].filter(v => v >= minY && v <= maxY);
+            chartCtx.font = `${9 * dpr}px monospace`;
+            chartCtx.textAlign = 'right';
+            chartCtx.textBaseline = 'middle';
+
+            gridValues.forEach(val => {
+                const y = getY(val);
+                chartCtx.beginPath();
+                if (val === 0) {
+                    chartCtx.strokeStyle = 'rgba(255, 255, 255, 0.4)';
+                    chartCtx.lineWidth = 1.2 * dpr;
+                } else {
+                    chartCtx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+                    chartCtx.lineWidth = 1 * dpr;
+                }
+                chartCtx.moveTo(padLeft, y);
+                chartCtx.lineTo(w - padRight, y);
+                chartCtx.stroke();
+
+                // 刻度文字
+                chartCtx.fillStyle = val === 0 ? '#fff' : '#666';
+                chartCtx.fillText((val > 0 ? '+' : '') + val + '°', padLeft - 6 * dpr, y);
+            });
+
+            // 2. 绘制 5 轴角度变化动态曲线 (包含实际反馈值与目标设定值)
+            if (chartHistory.length > 1) {
+                for (let ch = 0; ch < 5; ch++) {
+                    if (!channelVisible[ch]) continue;
+
+                    // 2.1 若开启目标显示，绘制目标设定值虚线 (Target Dashed Line)
+                    if (showTargets) {
+                        chartCtx.save();
+                        chartCtx.setLineDash([4 * dpr, 3 * dpr]);
+                        chartCtx.strokeStyle = channelColors[ch];
+                        chartCtx.globalAlpha = 0.45;
+                        chartCtx.lineWidth = 1.3 * dpr;
+                        chartCtx.beginPath();
+                        for (let i = 0; i < chartHistory.length; i++) {
+                            const x = padLeft + (i / (MAX_CHART_POINTS - 1)) * plotW;
+                            const targetVal = chartHistory[i].targets ? chartHistory[i].targets[ch] : 0;
+                            const y = getY(targetVal);
+                            if (i === 0) chartCtx.moveTo(x, y);
+                            else chartCtx.lineTo(x, y);
+                        }
+                        chartCtx.stroke();
+                        chartCtx.restore();
+                    }
+
+                    // 2.2 绘制实际反馈值实线 (Actual Feedback Solid Line)
+                    chartCtx.strokeStyle = channelColors[ch];
+                    chartCtx.lineWidth = 1.8 * dpr;
+                    chartCtx.lineJoin = 'round';
+                    chartCtx.lineCap = 'round';
+                    chartCtx.beginPath();
+
+                    for (let i = 0; i < chartHistory.length; i++) {
+                        const x = padLeft + (i / (MAX_CHART_POINTS - 1)) * plotW;
+                        const y = getY(chartHistory[i].angles[ch]);
+
+                        if (i === 0) {
+                            chartCtx.moveTo(x, y);
+                        } else {
+                            chartCtx.lineTo(x, y);
+                        }
+                    }
+                    chartCtx.stroke();
+
+                    // 最新点发光圆点 (Head Dot)
+                    const lastIdx = chartHistory.length - 1;
+                    const lastX = padLeft + (lastIdx / (MAX_CHART_POINTS - 1)) * plotW;
+                    const lastY = getY(chartHistory[lastIdx].angles[ch]);
+
+                    chartCtx.fillStyle = channelColors[ch];
+                    chartCtx.beginPath();
+                    chartCtx.arc(lastX, lastY, 3.5 * dpr, 0, Math.PI * 2);
+                    chartCtx.fill();
+                }
+            }
+
+            // 3. 鼠标悬停十字准线与即时角度 HUD 提示卡片
+            if (hoverMouseX !== null && chartHistory.length > 0) {
+                const clampX = Math.max(padLeft, Math.min(padLeft + plotW, hoverMouseX));
+                const ratio = (clampX - padLeft) / plotW;
+                const targetIdx = Math.round(ratio * (MAX_CHART_POINTS - 1));
+                const sampleIdx = Math.max(0, Math.min(chartHistory.length - 1, targetIdx));
+                const sample = chartHistory[sampleIdx];
+
+                if (sample) {
+                    const snapX = padLeft + (sampleIdx / (MAX_CHART_POINTS - 1)) * plotW;
+
+                    // 绘制竖向对准虚线
+                    chartCtx.save();
+                    chartCtx.beginPath();
+                    chartCtx.setLineDash([4 * dpr, 4 * dpr]);
+                    chartCtx.strokeStyle = 'rgba(255, 255, 255, 0.7)';
+                    chartCtx.lineWidth = 1 * dpr;
+                    chartCtx.moveTo(snapX, padTop);
+                    chartCtx.lineTo(snapX, padTop + plotH);
+                    chartCtx.stroke();
+                    chartCtx.restore();
+
+                    // 收集各激活通道的即时数值
+                    const channelNames = ['J1 Bend 1', 'J2 Bend 2', 'J3 Bend 3', 'J4 Wave 1', 'J5 Wave 2'];
+                    const tooltipItems = [];
+
+                    for (let ch = 0; ch < 5; ch++) {
+                        if (!channelVisible[ch]) continue;
+                        const actualAng = sample.angles[ch];
+                        const targetAng = sample.targets ? sample.targets[ch] : 0;
+                        const cy = getY(actualAng);
+
+                        // 实际反馈点高亮圆点
+                        chartCtx.beginPath();
+                        chartCtx.arc(snapX, cy, 5.5 * dpr, 0, Math.PI * 2);
+                        chartCtx.fillStyle = channelColors[ch];
+                        chartCtx.fill();
+                        chartCtx.strokeStyle = '#ffffff';
+                        chartCtx.lineWidth = 1.5 * dpr;
+                        chartCtx.stroke();
+
+                        // 若显示目标值，在对应目标点绘制小菱形标记
+                        if (showTargets) {
+                            const ty = getY(targetAng);
+                            chartCtx.save();
+                            chartCtx.strokeStyle = channelColors[ch];
+                            chartCtx.fillStyle = '#0a101a';
+                            chartCtx.lineWidth = 1.2 * dpr;
+                            chartCtx.beginPath();
+                            chartCtx.arc(snapX, ty, 3.5 * dpr, 0, Math.PI * 2);
+                            chartCtx.fill();
+                            chartCtx.stroke();
+                            chartCtx.restore();
+                        }
+
+                        tooltipItems.push({
+                            name: channelNames[ch],
+                            actual: (actualAng >= 0 ? '+' : '') + actualAng.toFixed(2) + '°',
+                            target: (targetAng >= 0 ? '+' : '') + targetAng.toFixed(1) + '°',
+                            color: channelColors[ch]
+                        });
+                    }
+
+                    // 绘制悬浮信息卡片 (HUD Tooltip Card)
+                    const sampleDate = new Date(sample.time);
+                    const timeStr = sampleDate.toTimeString().split(' ')[0] + '.' + String(sampleDate.getMilliseconds()).padStart(3, '0');
+
+                    const pad = 9 * dpr;
+                    const lineH = 17 * dpr;
+                    const cardW = 195 * dpr;
+                    const cardH = (tooltipItems.length + 1) * lineH + pad * 2;
+
+                    // 自适应卡片位置 (防止超出画布边界)
+                    let cardX = snapX + 14 * dpr;
+                    if (cardX + cardW > w - 10 * dpr) {
+                        cardX = snapX - cardW - 14 * dpr;
+                    }
+                    let cardY = Math.min(Math.max(hoverMouseY - cardH / 2, padTop + 5 * dpr), padTop + plotH - cardH - 5 * dpr);
+
+                    // 卡片半透明毛玻璃背景与科技蓝边框
+                    chartCtx.fillStyle = 'rgba(10, 16, 26, 0.95)';
+                    chartCtx.strokeStyle = 'rgba(0, 243, 255, 0.5)';
+                    chartCtx.lineWidth = 1 * dpr;
+
+                    // 圆角矩形背景
+                    const r = 6 * dpr;
+                    chartCtx.beginPath();
+                    chartCtx.moveTo(cardX + r, cardY);
+                    chartCtx.lineTo(cardX + cardW - r, cardY);
+                    chartCtx.quadraticCurveTo(cardX + cardW, cardY, cardX + cardW, cardY + r);
+                    chartCtx.lineTo(cardX + cardW, cardY + cardH - r);
+                    chartCtx.quadraticCurveTo(cardX + cardW, cardY + cardH, cardX + cardW - r, cardY + cardH);
+                    chartCtx.lineTo(cardX + r, cardY + cardH);
+                    chartCtx.quadraticCurveTo(cardX, cardY + cardH, cardX, cardY + cardH - r);
+                    chartCtx.lineTo(cardX, cardY + r);
+                    chartCtx.quadraticCurveTo(cardX, cardY, cardX + r, cardY);
+                    chartCtx.closePath();
+                    chartCtx.fill();
+                    chartCtx.stroke();
+
+                    // 时间信息标题
+                    chartCtx.fillStyle = '#8888aa';
+                    chartCtx.font = `bold ${9 * dpr}px monospace`;
+                    chartCtx.textAlign = 'left';
+                    chartCtx.fillText(`⏱️ ${timeStr}`, cardX + pad, cardY + pad + 10 * dpr);
+
+                    // 各关节角度行 (并列显示实际反馈值与目标设定值)
+                    chartCtx.font = `${9.5 * dpr}px monospace`;
+                    tooltipItems.forEach((item, idx) => {
+                        const rowY = cardY + pad + (idx + 1) * lineH + 10 * dpr;
+                        // 标记色块圆点
+                        chartCtx.fillStyle = item.color;
+                        chartCtx.beginPath();
+                        chartCtx.arc(cardX + pad + 4 * dpr, rowY - 3.5 * dpr, 3 * dpr, 0, Math.PI * 2);
+                        chartCtx.fill();
+
+                        // 关节名称
+                        chartCtx.fillStyle = '#cccccc';
+                        chartCtx.fillText(item.name, cardX + pad + 12 * dpr, rowY);
+
+                        // 反馈数值 (高亮颜色)
+                        chartCtx.fillStyle = item.color;
+                        chartCtx.textAlign = 'right';
+                        chartCtx.fillText(`实 ${item.actual}`, cardX + cardW - pad - 42 * dpr, rowY);
+
+                        // 目标数值 (对比灰色)
+                        chartCtx.fillStyle = '#8899aa';
+                        chartCtx.fillText(`目 ${item.target}`, cardX + cardW - pad, rowY);
+                        chartCtx.textAlign = 'left';
+                    });
+                }
+            }
+
+            // 4. 暂停提示
+            if (chartPaused) {
+                chartCtx.fillStyle = 'rgba(255, 170, 0, 0.9)';
+                chartCtx.font = `bold ${12 * dpr}px sans-serif`;
+                chartCtx.textAlign = 'left';
+                chartCtx.fillText('⏸️ PAUSED (波形已暂停)', padLeft + 10 * dpr, padTop + 16 * dpr);
+            }
+        }
+        renderChart();
 
         function onSliderChange() {
             const targets = sliders.map(s => parseInt(s.value) * 100);
-            sliders.forEach((s, i) => valDisplays[i].textContent = s.value + '°');
+            sliders.forEach((s, i) => {
+                valDisplays[i].textContent = s.value + '°';
+                if (targetDisplays[i]) targetDisplays[i].textContent = s.value + '°';
+            });
             sendCmd('target', { targets });
 
             if (robot) {

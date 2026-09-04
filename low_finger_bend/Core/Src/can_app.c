@@ -107,6 +107,12 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
                         }
                     }
                 }
+                // ========== 处理独立置零指令 ==========
+                else if (msg_type == MSG_TYPE_ZEROING)
+                {
+                    // 收到置零报文，下发置零模式命令
+                    TMC_Set_Motor_Cmd(MOTOR_MODE_ZEROING, 0.0f);
+                }
             }
         }
     }

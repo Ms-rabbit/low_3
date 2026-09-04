@@ -28,7 +28,7 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 @app.get("/")
 def read_root():
-    return RedirectResponse(url='/static/index.html?v=5')
+    return RedirectResponse(url='/static/index.html?v=20260903_4')
 
 # HID Constants
 USB_VID = 0x0483
@@ -37,6 +37,7 @@ USB_PID = 0x5750
 PROTOCOL_HEADER = 0x55AA
 CMD_SYS_CTRL        = 0x01
 CMD_TARGET_CTRL     = 0x02
+CMD_ZERO_CALIB      = 0x04
 CMD_STATUS_FEEDBACK = 0x12
 
 SYS_CTRL_DISABLE     = 0x00
@@ -76,6 +77,9 @@ def cmd_sys_ctrl(sys_ctrl: int) -> bytes:
 
 def cmd_target_ctrl(mode: int, targets: list) -> bytes:
     return pack_frame(CMD_TARGET_CTRL, struct.pack('<Bhhhhh', mode, *targets))
+
+def cmd_zero_calib(node_id: int = 0) -> bytes:
+    return pack_frame(CMD_ZERO_CALIB, struct.pack('<B', node_id))
 
 def parse_status_feedback(raw: bytes):
     if len(raw) < ACK_FRAME_MIN_LEN: return None
@@ -161,6 +165,9 @@ async def websocket_endpoint(websocket: WebSocket):
                 elif cmd_type == 'disable': frame = cmd_sys_ctrl(SYS_CTRL_DISABLE)
                 elif cmd_type == 'clear_fault': frame = cmd_sys_ctrl(SYS_CTRL_CLEAR_FAULT)
                 elif cmd_type == 'target': frame = cmd_target_ctrl(CTRL_MODE_POSITION, cmd_data.get('targets', [0]*5))
+                elif cmd_type in ('zero_offset', 'zero', 'zero_calib'):
+                    node_id = cmd_data.get('node_id', 0)
+                    frame = cmd_zero_calib(node_id)
                 
                 if frame:
                     try:

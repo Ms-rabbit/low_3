@@ -14,6 +14,8 @@ extern "C" {
 #define CMD_SYS_CTRL            0x01
 #define CMD_TARGET_CTRL         0x02
 #define CMD_FORCE_CTRL          0x03
+#define CMD_ZERO_CALIB          0x04
+#define CMD_ZEROING             0x04
 #define CMD_STATUS_FEEDBACK     0x12
 
 /* System Control Values */
@@ -56,6 +58,10 @@ typedef struct {
     int16_t  target_val3;
     int16_t  target_val4;
 } Cmd_TargetCtrl_Payload_t;
+
+typedef struct {
+    uint8_t node_id; /* 0: 所有节点 (1~5), 1~5: 指定节点 */
+} Cmd_ZeroCalib_Payload_t;
 
 typedef struct {
     uint8_t  sys_state; /* 0x00: Disabled, 0x01: Running, 0xFF: Fault */
@@ -154,6 +160,10 @@ void Protocol_SendPacket(uint8_t *data, uint16_t len);
 
 /** 内部接口：在协议解析完成后自动发送状态回包（USB中断上下文调用）*/
 void Protocol_SendStatusFeedback(void);
+
+/** 置零指令触发标志与目标节点 (由USB接收置位，主循环/运动规划任务读取并清零) */
+extern volatile uint8_t g_zero_calib_trigger;
+extern volatile uint8_t g_zero_calib_node;
 
 #ifdef __cplusplus
 }
