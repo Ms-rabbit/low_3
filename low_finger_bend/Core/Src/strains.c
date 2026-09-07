@@ -17,7 +17,7 @@ Strains_HandleTypeDef hstrains2;
 
 /* 暴露给 STM32CubeMonitor 的调参变量 */
 volatile float tune_q = 0.05f;  // 过程噪声协方差 (Q) - 灵巧手力控推荐 0.05f (平衡平滑度与11ms级响应延迟)
-volatile float tune_r = 6.25f;  // 测量噪声协方差 (R) - 最新实测2050基线ADC本底噪声方差为 6.25 (全集漂移方差为9.18)
+volatile float tune_r = 10.1205f;  // 测量噪声协方差 (R) - 最新实测2050基线ADC本底噪声方差为 6.25 (全集漂移方差为9.18)
 
 static void ekf_init(ekf_t *ekf) {
     _float_t pdiag[EKF_N] = {1.0f}; // 初始协方差矩阵对角线

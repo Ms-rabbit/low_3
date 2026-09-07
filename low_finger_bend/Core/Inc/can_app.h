@@ -5,7 +5,7 @@
 #include "fdcan.h"
 
 /* 自定义设备配置 */
-#define CAN_DEVICE_ID 0x03 // 可以根据拨码开关等动态修改
+#define CAN_DEVICE_ID 0x01 // 可以根据拨码开关等动态修改
 
 /* CAN ID 位域宏定义 */
 #define CAN_ID_DIR_SHIFT       10
