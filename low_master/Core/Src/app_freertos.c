@@ -401,26 +401,24 @@ void StartMotionPlanTask(void *argument)
           CAN_Send_BendMotor_Stop(1);
           CAN_Send_BendMotor_Stop(2);
           CAN_Send_BendMotor_Stop(3);
-          CAN_Send_Motor_Ctrl(4, 0, 0, 0);
+          CAN_Send_Motor_Ctrl(4, 0, 0, 0); // 这个是停机，只读 enable=0，没问题
           CAN_Send_Motor_Ctrl(5, 0, 0, 0);
       } 
       else if (g_protect_state == PROTECT_COMM_LOSS) {
           // 通信中断: 手指缓慢张开，退回安全待机位
-          // 假设目标值 0 为安全张开位，且给予一个比较小的控制量
-          CAN_Send_BendMotor_Position(1, 0); // 假定位控回到0
+          CAN_Send_BendMotor_Position(1, 0); 
           CAN_Send_BendMotor_Position(2, 0);
           CAN_Send_BendMotor_Position(3, 0);
-          CAN_Send_Motor_Ctrl(4, 1, 0, 20);  // 波轮电机缓慢转回
-          CAN_Send_Motor_Ctrl(5, 1, 0, 20);
+          CAN_Send_WaveMotor_Position(4, 0); // 退回0度
+          CAN_Send_WaveMotor_Position(5, 0);
       }
       else if (g_protect_state == PROTECT_OVERLIMIT) {
           // 行程超限: 电机反向回缩限位区间
-          // 假设需要反向一段距离或力矩，这里发送一个反向安全指令 (根据实际协议调整)
           CAN_Send_BendMotor_Torque(1, -500);
           CAN_Send_BendMotor_Torque(2, -500);
           CAN_Send_BendMotor_Torque(3, -500);
-          CAN_Send_Motor_Ctrl(4, 1, 0, 30); // 假定方向0为反向
-          CAN_Send_Motor_Ctrl(5, 1, 0, 30);
+          CAN_Send_WaveMotor_Position(4, 0); // 退回0度
+          CAN_Send_WaveMotor_Position(5, 0);
       }
       else {
           // 正常运行态: 根据系统使能状态决定是否驱动电机
@@ -432,19 +430,13 @@ void StartMotionPlanTask(void *argument)
               CAN_Send_BendMotor_Position(2, cmd.target_val[1] * g_power_scale[1]/100);
               CAN_Send_BendMotor_Position(3, cmd.target_val[2] * g_power_scale[2]/100);
 
-              // 4 号是 Wave 电机 (对应 target_val[3])
-              uint8_t dir4 = (cmd.target_val[3] >= 0) ? 1 : 0;
-              float abs_val4 = (cmd.target_val[3] >= 0) ? cmd.target_val[3] : -cmd.target_val[3];
-              abs_val4 *= g_power_scale[3];
-              uint8_t pwm4 = (abs_val4 > 100.0f) ? 100 : (uint8_t)abs_val4;
-              CAN_Send_Motor_Ctrl(4, 1, dir4, pwm4);
+              // 4 号是 Wave 电机 (对应 target_val[3])，协议单位为 0.01 度，转换成度
+              float target4 = ((float)cmd.target_val[3] / 100.0f) * g_power_scale[3];
+              CAN_Send_WaveMotor_Position(4, target4);
 
               // 5 号是 Wave 电机 (对应 target_val[4])
-              uint8_t dir5 = (cmd.target_val[4] >= 0) ? 1 : 0;
-              float abs_val5 = (cmd.target_val[4] >= 0) ? cmd.target_val[4] : -cmd.target_val[4];
-              abs_val5 *= g_power_scale[4];
-              uint8_t pwm5 = (abs_val5 > 100.0f) ? 100 : (uint8_t)abs_val5;
-              CAN_Send_Motor_Ctrl(5, 1, dir5, pwm5);
+              float target5 = ((float)cmd.target_val[4] / 100.0f) * g_power_scale[4];
+              CAN_Send_WaveMotor_Position(5, target5);
 
           } else {
               g_sys_feedback.sys_state = 0x00; // 更新状态为 Disabled

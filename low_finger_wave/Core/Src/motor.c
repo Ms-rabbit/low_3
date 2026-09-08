@@ -2,31 +2,45 @@
 #include "tim.h"
 #include "gpio.h"
 #include "PID.h"
-PIDController motor_pid; // 定义电机 PID 控制器
+PIDController pos_pid;
+PIDController speed_pid;
 extern uint32_t SystemCoreClock; // 170MHz
 volatile float motor_real_rpm = 0.0f;
+volatile float motor_current_angle = 0.0f; // 当前的绝对角度 (度)
+
+volatile uint8_t  wave_test_mode = 0; // 0: 正常CAN控制, 1: 闭环位置测试, 2: 开环PWM测试
+volatile float    wave_test_target_angle = 180.0f;
+volatile uint8_t  wave_test_dir = 1;
+volatile uint16_t wave_test_pwm = 0;
 
 #include "can_app.h"
+#include "hall.h"
 volatile uint32_t last_capture = 0;
+volatile uint32_t tim15_overflow_count = 0;
+
 // 0. 使能电机 (打开 PWM)
 void motor_enable(void)
 {
-    HAL_TIM_PWM_Start(&htim8, TIM_CHANNEL_1);
+    HAL_TIM_MspPostInit(&htim15); // 确保 PB15 恢复为定时器 PWM 复用模式
+    HAL_TIM_PWM_Start(&htim15, TIM_CHANNEL_2);
 }
 
 // 0. 失能电机 (关闭 PWM)
 void motor_disable(void)
 {
-    HAL_TIM_PWM_Stop(&htim8, TIM_CHANNEL_1);
+    HAL_TIM_PWM_Stop(&htim15, TIM_CHANNEL_2);
 }
 
 // 1. 设置电机 PWM 速度
-// pwm 取值范围 0 ~ 100 (假设 TIM8 的 Period 也设为了 99)
+// pwm 取值范围 0 ~ 100
 void motor_set_pwm(uint16_t pwm)
 {
     if (pwm > 100) pwm = 100;
-	uint16_t real_pwm=100-pwm;
-    __HAL_TIM_SET_COMPARE(&htim8, TIM_CHANNEL_1, real_pwm);
+    // 实测验证：PB15 输出高电平 (3.3V) 时，NMOS 导通，电机获得全压供电并旋转
+    // 因此占空比 100% 对应 real_pwm = ARR (高电平全开)，占空比 0% 对应 real_pwm = 0 (低电平关断)
+    uint32_t arr = __HAL_TIM_GET_AUTORELOAD(&htim15);
+    uint32_t real_pwm = (uint32_t)pwm * arr / 100;
+    __HAL_TIM_SET_COMPARE(&htim15, TIM_CHANNEL_2, real_pwm);
 }
 
 // 2. 设置电机正反转方向
@@ -44,15 +58,10 @@ void motor_set_dir(uint8_t dir)
 }
 
 // 3. 测速函数 (使用绝对值编码器计算差值的方法)
-// 在固定周期下(如1ms/10ms任务)读取角度，从而算出速度。
-// 因为你是用的 SPI 角度传感器，这里本质上是位置差分测速 (类似于 M 法)。
-// 假设传感器返回的是 16bit 数据 (0~65535 代表 0~360度)
 int32_t motor_calc_speed(MotorSpeed_t *m, uint16_t current_angle, float dt)
 {
     int32_t delta = (int32_t)current_angle - (int32_t)m->last_angle;
     
-    // 处理过零点的情况 (比如从 65535 转到 0)
-    // 假设传感器满量程是 65535，差值超过半圈则认为是跨过了零点
     if (delta > 32767) {
         delta -= 65536;
     } else if (delta < -32767) {
@@ -60,9 +69,6 @@ int32_t motor_calc_speed(MotorSpeed_t *m, uint16_t current_angle, float dt)
     }
     
     m->last_angle = current_angle;
-    
-    // 计算速度，单位可以自定义。此处返回的差值比例
-    // speed = (角度变化量) / dt
     m->speed = (int32_t)((float)delta / dt);
     
     return m->speed;
@@ -76,97 +82,229 @@ uint32_t last_time_count = 0;
 // 4. 定时器输入捕获中断回调函数 (硬件自动调用)
 void HAL_TIM_IC_CaptureCallback(TIM_HandleTypeDef *htim)
 {
-    if (htim->Instance == TIM2 && htim->Channel == HAL_TIM_ACTIVE_CHANNEL_3)
+    if (htim->Instance == TIM15 && htim->Channel == HAL_TIM_ACTIVE_CHANNEL_1)
     {
         global_m1_pulses++;
-        last_capture = HAL_TIM_ReadCapturedValue(htim, TIM_CHANNEL_3);
+        uint32_t cap = HAL_TIM_ReadCapturedValue(htim, TIM_CHANNEL_1);
+        uint32_t ovf = tim15_overflow_count;
+        if (__HAL_TIM_GET_FLAG(htim, TIM_FLAG_UPDATE) && (cap < 32768))
+        {
+            ovf++;
+        }
+        last_capture = (ovf << 16) | cap;
     }
 }
 
-// 5. 定时器溢出中断回调函数 (TIM7 结算窗口)
+// 5. 定时器溢出中断回调函数
 void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 {
+    if (htim->Instance == TIM15)
+    {
+        tim15_overflow_count++;
+        return;
+    }
+
     if (htim->Instance == TIM7) 
     {
-        uint32_t current_pulse_count; 
-        uint32_t current_time_count;
-
-        // 使用 do-while 循环进行原子读取
-        do {
-            current_pulse_count = global_m1_pulses;
-            current_time_count = last_capture;
-        } while (current_pulse_count != global_m1_pulses);
-
+        uint32_t current_pulse_count = global_m1_pulses;
         uint32_t delta_m1 = current_pulse_count - last_pulse_count; 
-        uint32_t delta_m2 = current_time_count - last_time_count;
-
         last_pulse_count = current_pulse_count;
-        last_time_count = current_time_count;
 
-        // 【新增逻辑】：如果主机下发的指令是停止 (PWM=0 或未使能)
-        if (can_motor_enable == 0)
+        if (delta_m1 == 0) 
         {
-            motor_real_rpm = 0.0f; // 直接钳位为 0
-            // 注意：此时 last_pulse_count 和 last_time_count 依然在同步更新
-            // 这样假脉冲就会被无视，且下次启动时不会产生积累的错误差值
-            return; 
-        }
-
-        // 【双重保险】如果在当前窗口内压根没有收到新脉冲，或者时间戳没变
-        if (delta_m1 == 0 || delta_m2 == 0) 
-        {
-            motor_real_rpm = 0.0f; // 直接归零，防止残留上次的滤波值
+            motor_real_rpm = 0.0f;
         }
         else 
         {
-            float m2_freq = (float)SystemCoreClock; // 170MHz
-            float Z = 9.0f;             // 电机每圈脉冲数
-            
-            float raw_RPM = (delta_m1 * m2_freq * 60.0f) / ((float)delta_m2 * Z);
-            
-            // 一阶低通滤波
-            motor_real_rpm = (0.3f * raw_RPM) + (0.7f * motor_real_rpm);
+            float raw_RPM = (float)delta_m1 * (1200.0f / 9.0f); // 9个脉冲/圈
+            if (raw_RPM < 20000.0f)
+            {
+                motor_real_rpm = (0.25f * raw_RPM) + (0.75f * motor_real_rpm);
+            }
         }
     }
 }
 
-// 6. 停转超时检测 (放在 10ms 循环中调用)
+// 6. 停转超时检测
 void motor_check_timeout(void)
 {
-    // 获取 TIM2 当前的计数值
-    uint32_t current_time = __HAL_TIM_GET_COUNTER(&htim2);
-    
-    // 如果超过 0.2 秒没有捕获到新的脉冲，强制速度清零
-    // 0.2 秒对应的 ticks = SystemCoreClock / 5
-    if ((current_time - last_capture) > (SystemCoreClock / 5))
+}
+
+void motor_cascade_pid_init(void)
+{
+    // 速度环 PID 参数 (内环)
+    speed_pid = (PIDController) {
+        .Kp = 1.0f,     
+        .Ki = 0.0f,     
+        .Kd = 0.0f,
+        .tau = 0.02f,
+        .limMin = -100.0f,
+        .limMax = 100.0f,
+        .limMinInt = -40.0f,
+        .limMaxInt = 40.0f,
+        .T = 0.002f, // 2ms
+        .is_angle = 0 
+    };
+    PIDController_Init(&speed_pid);
+
+    // 位置环 PID 参数 (外环，现在直接控制 PWM)
+    pos_pid = (PIDController) {
+        .Kp = 4.0f,     
+        .Ki = 0.05f,    
+        .Kd = 0.1f,     
+        .tau = 0.02f,
+        .limMin = -100.0f, 
+        .limMax = 100.0f,
+        .limMinInt = -30.0f,
+        .limMaxInt = 30.0f,
+        .T = 0.002f, 
+        .is_angle = 1 
+    };
+    PIDController_Init(&pos_pid);
+}
+
+void Wave_Test_Direct_Position(float target_angle_deg)
+{
+    wave_test_mode = 1;
+    wave_test_target_angle = target_angle_deg;
+    can_motor_enable = 1;
+    can_motor_target_angle = target_angle_deg;
+    motor_enable();
+}
+
+void Wave_Test_Direct_Run(uint8_t dir, uint16_t pwm)
+{
+    wave_test_mode = 2;
+    wave_test_dir = dir;
+    wave_test_pwm = pwm;
+    motor_enable();
+    motor_set_dir(dir);
+    motor_set_pwm(pwm);
+}
+
+void Wave_Test_Direct_Stop(void)
+{
+    wave_test_mode = 0;
+    can_motor_enable = 0;
+    motor_disable();
+    PIDController_Init(&pos_pid);
+    PIDController_Init(&speed_pid);
+}
+
+void Wave_Test_Hardware_Diagnose(uint8_t test_type)
+{
+    wave_test_mode = 3; 
+
+    if (test_type == 0 || test_type == 1)
     {
-        motor_real_rpm = 0.0f;
+        HAL_TIM_PWM_Stop(&htim15, TIM_CHANNEL_2);
         
-        // 【重要】顺便把脉冲快照同步，防止电机重新启动时产生巨大的瞬时速度跳变
-        last_pulse_count = global_m1_pulses;
-        last_time_count = last_capture;
+        GPIO_InitTypeDef GPIO_InitStruct = {0};
+        GPIO_InitStruct.Pin = GPIO_PIN_15;
+        GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+        GPIO_InitStruct.Pull = GPIO_NOPULL;
+        GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_HIGH;
+        HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
+
+        motor_set_dir(1);
+
+        if (test_type == 0) {
+            HAL_GPIO_WritePin(GPIOB, GPIO_PIN_15, GPIO_PIN_RESET); 
+        } else {
+            HAL_GPIO_WritePin(GPIOB, GPIO_PIN_15, GPIO_PIN_SET);   
+        }
+        return;
+    }
+
+    HAL_TIM_MspPostInit(&htim15);
+    motor_enable();
+
+    if (test_type == 2) {
+        motor_set_dir(1);
+        motor_set_pwm(100);
+    } else if (test_type == 3) {
+        motor_set_dir(0);
+        motor_set_pwm(100);
+    } else if (test_type == 4) {
+        motor_set_dir(1);
+        motor_set_pwm(0);
+    } else if (test_type == 5) {
+        motor_set_dir(0);
+        motor_set_pwm(0);
     }
 }
 
-//6. 处理 CAN 控制指令并调用 PID
-void motor_can_ctrl_handler(uint8_t enable, uint8_t dir, uint8_t target_val)
+void motor_can_ctrl_handler(void)
 {
-    if (enable == 0)
-    {
+    // 0. 无论任何模式，优先计算当前绝对角度(度)
+    motor_current_angle = (float)hall_angle / 65536.0f * 360.0f;
+    float offset_angle = (float)hall_offset / 65536.0f * 360.0f;
+    motor_current_angle -= offset_angle;
+    if (motor_current_angle < 0.0f) {
+        motor_current_angle += 360.0f;
+    } else if (motor_current_angle >= 360.0f) {
+        motor_current_angle -= 360.0f;
+    }
+
+    // 硬件直接诊断模式 (模式 3)
+    if (wave_test_mode == 3) return;
+
+    // 开环测试模式 (模式 2)
+    if (wave_test_mode == 2) {
+        motor_enable();
+        motor_set_dir(wave_test_dir);
+        motor_set_pwm(wave_test_pwm);
+        return;
+    }
+
+    // 闭环位置测试模式 (模式 1)
+    if (wave_test_mode == 1) {
+        can_motor_enable = 1;
+        can_motor_target_angle = wave_test_target_angle;
+    }
+
+    if (can_motor_enable == 0) {
         motor_disable();
-        PIDController_Init(&motor_pid); // 重置 PID 状态（如积分和历史误差）
+        PIDController_Init(&pos_pid);
+        PIDController_Init(&speed_pid);
         return;
     }
 
     motor_enable();
-    motor_set_dir(dir);
 
-    // 调用 PID 函数计算输出 (此处以 motor_real_rpm 作为当前反馈值示例)
-    float out = PIDController_Update(&motor_pid, (float)target_val, motor_real_rpm);
+    // =================================================================
+    // 【全新重写的：高鲁棒性单环位置控制】
+    // =================================================================
+    
+    // 1. 计算最短路径误差
+    float pos_error = can_motor_target_angle - motor_current_angle;
+    if (pos_error > 180.0f) pos_error -= 360.0f;
+    else if (pos_error < -180.0f) pos_error += 360.0f;
 
-    // 取绝对值作为 PWM 设定，并限制在 0~100 之间
-    if (out < 0.0f) out = -out;
-    if (out > 100.0f) out = 100.0f;
+    // 2. PID 计算 (直接当做单环用)
+    float pwm_out = PIDController_Update(&pos_pid, can_motor_target_angle, motor_current_angle);
 
-    motor_set_pwm((uint16_t)out);
+    // 【极性反转】如果你发现转的方向总是远离目标，请把这里的 1.0f 改为 -1.0f
+    pwm_out = pwm_out *-1.0f; // 默认使用 1.0f 正向极性
+
+    // 3. 确定方向和占空比
+    float abs_pwm = (pwm_out >= 0.0f) ? pwm_out : -pwm_out;
+    uint8_t last_dir = (pwm_out >= 0.0f) ? 1 : 0;
+
+    // 4. 死区与静摩擦补偿
+    if (pos_error > -3.0f && pos_error < 3.0f) {
+        // 在目标 ±3度 以内，直接停车
+        abs_pwm = 0.0f;
+        pos_pid.integrator = 0.0f; // 清除积分
+    } else {
+        // 还没到死区时，给一个保底起步动力克服静摩擦
+        if (abs_pwm > 0.0f && abs_pwm < 15.0f) {
+            abs_pwm = 15.0f;
+        }
+    }
+
+    if (abs_pwm > 100.0f) abs_pwm = 100.0f;
+
+    motor_set_dir(last_dir);
+    motor_set_pwm((uint16_t)abs_pwm);
 }

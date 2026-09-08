@@ -163,6 +163,18 @@ void CAN_Send_Motor_Ctrl(uint8_t node_id, uint8_t enable, uint8_t direction, uin
     TxData[1] = pwm_val;
 
     // 发送报文
+
+    // 增加防止 FIFO 满丢包的等待机制
+    {
+        uint32_t wait_count = 1000;
+        while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan2) == 0) && (--wait_count > 0)) { __NOP(); }
+    }
+
+    // 增加防止 FIFO 满丢包的等待机制
+    {
+        uint32_t wait_count = 1000;
+        while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan2) == 0) && (--wait_count > 0)) { __NOP(); }
+    }
     HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan2, &TxHeader, TxData);
 }
 
@@ -188,6 +200,18 @@ void CAN_Send_Zeroing(uint8_t node_id)
         __NOP();
     }
 
+
+    // 增加防止 FIFO 满丢包的等待机制
+    {
+        uint32_t wait_count = 1000;
+        while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan2) == 0) && (--wait_count > 0)) { __NOP(); }
+    }
+
+    // 增加防止 FIFO 满丢包的等待机制
+    {
+        uint32_t wait_count = 1000;
+        while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan2) == 0) && (--wait_count > 0)) { __NOP(); }
+    }
     HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan2, &TxHeader, TxData);
 }
 // ============================================================================
@@ -218,6 +242,18 @@ void CAN_Send_BendMotor_Stop(uint8_t node_id)
     TxData[1] = 0x00;
     TxData[2] = 0x00; // 0x00 代表停止
 
+
+    // 增加防止 FIFO 满丢包的等待机制
+    {
+        uint32_t wait_count = 1000;
+        while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan2) == 0) && (--wait_count > 0)) { __NOP(); }
+    }
+
+    // 增加防止 FIFO 满丢包的等待机制
+    {
+        uint32_t wait_count = 1000;
+        while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan2) == 0) && (--wait_count > 0)) { __NOP(); }
+    }
     HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan2, &TxHeader, TxData);
 }
 
@@ -249,6 +285,18 @@ void CAN_Send_BendMotor_Current(uint8_t node_id, float current_A)
     // 将 float 数据拷入偏移量 5 的位置
     memcpy(&TxData[5], &current_A, sizeof(float));
 
+
+    // 增加防止 FIFO 满丢包的等待机制
+    {
+        uint32_t wait_count = 1000;
+        while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan2) == 0) && (--wait_count > 0)) { __NOP(); }
+    }
+
+    // 增加防止 FIFO 满丢包的等待机制
+    {
+        uint32_t wait_count = 1000;
+        while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan2) == 0) && (--wait_count > 0)) { __NOP(); }
+    }
     HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan2, &TxHeader, TxData);
 }
 
@@ -284,6 +332,18 @@ void CAN_Send_BendMotor_Torque(uint8_t node_id, float torque_Nm)
     TxData[16] = p_tqe[2];
     TxData[17] = p_tqe[3];
 
+
+    // 增加防止 FIFO 满丢包的等待机制
+    {
+        uint32_t wait_count = 1000;
+        while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan2) == 0) && (--wait_count > 0)) { __NOP(); }
+    }
+
+    // 增加防止 FIFO 满丢包的等待机制
+    {
+        uint32_t wait_count = 1000;
+        while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan2) == 0) && (--wait_count > 0)) { __NOP(); }
+    }
     HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan2, &TxHeader, TxData);
 }
 
@@ -319,6 +379,18 @@ void CAN_Send_BendMotor_Velocity(uint8_t node_id, float velocity)
     TxData[11] = p_vel[2];
     TxData[12] = p_vel[3];
 
+
+    // 增加防止 FIFO 满丢包的等待机制
+    {
+        uint32_t wait_count = 1000;
+        while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan2) == 0) && (--wait_count > 0)) { __NOP(); }
+    }
+
+    // 增加防止 FIFO 满丢包的等待机制
+    {
+        uint32_t wait_count = 1000;
+        while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan2) == 0) && (--wait_count > 0)) { __NOP(); }
+    }
     HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan2, &TxHeader, TxData);
 }
 
@@ -354,5 +426,49 @@ void CAN_Send_BendMotor_Position(uint8_t node_id, float position)
     TxData[7] = p_pos[2];
     TxData[8] = p_pos[3];
 
+
+    // 增加防止 FIFO 满丢包的等待机制
+    {
+        uint32_t wait_count = 1000;
+        while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan2) == 0) && (--wait_count > 0)) { __NOP(); }
+    }
+
+    // 增加防止 FIFO 满丢包的等待机制
+    {
+        uint32_t wait_count = 1000;
+        while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan2) == 0) && (--wait_count > 0)) { __NOP(); }
+    }
+    HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan2, &TxHeader, TxData);
+}
+// 新增：向侧摆电机下发目标位置（度）
+void CAN_Send_WaveMotor_Position(uint8_t node_id, float position)
+{
+    FDCAN_TxHeaderTypeDef TxHeader;
+    uint8_t TxData[8] = {0};
+
+    TxHeader.Identifier = MAKE_CAN_ID(CAN_DIR_HOST_TO_BOARD, MSG_TYPE_MOTOR_CTRL, 0, 0, node_id);
+    TxHeader.IdType = FDCAN_STANDARD_ID;
+    TxHeader.TxFrameType = FDCAN_DATA_FRAME;
+    TxHeader.DataLength = FDCAN_DLC_BYTES_8; 
+    TxHeader.ErrorStateIndicator = FDCAN_ESI_ACTIVE;
+    TxHeader.BitRateSwitch = FDCAN_BRS_ON;
+    TxHeader.FDFormat = FDCAN_FD_CAN;
+    TxHeader.TxEventFifoControl = FDCAN_NO_TX_EVENTS;
+    TxHeader.MessageMarker = 0;
+
+    TxData[0] = 0x01; // Enable flag
+    memcpy(&TxData[1], &position, sizeof(float));
+
+    // 增加防止 FIFO 满丢包的等待机制
+    {
+        uint32_t wait_count = 1000;
+        while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan2) == 0) && (--wait_count > 0)) { __NOP(); }
+    }
+
+    // 增加防止 FIFO 满丢包的等待机制
+    {
+        uint32_t wait_count = 1000;
+        while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan2) == 0) && (--wait_count > 0)) { __NOP(); }
+    }
     HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan2, &TxHeader, TxData);
 }

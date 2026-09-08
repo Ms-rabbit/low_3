@@ -29,6 +29,7 @@
 extern volatile uint8_t can_motor_enable;
 extern volatile uint8_t can_motor_dir;
 extern volatile uint8_t can_motor_pwm;
+extern volatile float can_motor_target_angle;
 
 // 函数声明
 void CAN_App_Init(void);

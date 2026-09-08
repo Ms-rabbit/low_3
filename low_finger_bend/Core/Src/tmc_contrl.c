@@ -143,12 +143,6 @@ bool tmc6460_readWriteUART(uint16_t icID, uint8_t *data, size_t writeLength, siz
 	
 }
 void TMC_Control_Init(void) {
-	// 强制把 kth7823 的 CS 拉高，防止占用 SPI
-    HAL_GPIO_WritePin(SPI1_CS_GPIO_Port, SPI1_CS_Pin, GPIO_PIN_SET);
-    // 切换 SPI 极性为 TMC 模式 (CPOL=LOW)
-    hspi1.Init.CLKPolarity = SPI_POLARITY_LOW;
-    HAL_SPI_Init(&hspi1);
-    
     // 初始化位置环 PID
     PIDController_Init(&pos_pid);
     pos_pid.Kp = 2.0f;     // 可根据实际情况调整
@@ -337,9 +331,6 @@ void TMC_Control_Init(void) {
     tmc6460_writeField(icID, TMC6460_MCC_CONFIG_TORQUE_FF_VISC_FRIC_CONFIG_RAMP_VEL_GAIN_FIELD, RAMP_VEL_GAIN_VAL);
 
     // +++ 初始化配置完毕，准备接收控制指令 +++
-    // 恢复 SPI 极性为 KTH7823 模式 (CPOL=HIGH)
-    hspi1.Init.CLKPolarity = SPI_POLARITY_HIGH;
-    HAL_SPI_Init(&hspi1);
 }
 
 /* ==================================================================== */
@@ -381,11 +372,6 @@ void TMC_Motor_Execute_1ms(void) {
     if (cmd_head == cmd_tail) {
         return; 
     }
-
-    HAL_GPIO_WritePin(SPI1_CS_GPIO_Port, SPI1_CS_Pin, GPIO_PIN_SET);
-    // 切换 SPI 极性为 TMC 模式 (CPOL=LOW)
-    hspi1.Init.CLKPolarity = SPI_POLARITY_LOW;
-    HAL_SPI_Init(&hspi1);
 
     MotorControlMode_t mode_copy;
     float target_copy;
@@ -523,21 +509,12 @@ void TMC_Motor_Execute_1ms(void) {
         default:
             break;
     }
-    // 恢复 SPI 极性为 KTH7823 模式 (CPOL=HIGH)
-    hspi1.Init.CLKPolarity = SPI_POLARITY_HIGH;
-    HAL_SPI_Init(&hspi1);
 }
 
 /* ==================================================================== */
-/* 读取电机反馈状态 (带有安全的 SPI 极性切换)                           */
+/* 读取电机反馈状态                                                      */
 /* ==================================================================== */
 void TMC_Get_Motor_State(int32_t *pos, int32_t *vel, int32_t *tqe) {
-    // 强制把 kth7823 的 CS 拉高，防止占用 SPI
-    HAL_GPIO_WritePin(SPI1_CS_GPIO_Port, SPI1_CS_Pin, GPIO_PIN_SET);
-    // 切换 SPI 极性为 TMC 模式 (CPOL=LOW)
-    hspi1.Init.CLKPolarity = SPI_POLARITY_LOW;
-    HAL_SPI_Init(&hspi1);
-
     if (pos) {
         tmc6460_readRegister(MOTOR_IC_ID, TMC6460_FOC_PID_POSITION_ACTUAL, (uint32_t*)pos);
         debug_tmc_current_angle = (*pos) / 1858149.0 * 360.0; // 实时更新角度，方便 Debug 观察
@@ -551,10 +528,6 @@ void TMC_Get_Motor_State(int32_t *pos, int32_t *vel, int32_t *tqe) {
 			tmc6460_readRegister(MOTOR_IC_ID, TMC6460_FOC_PID_TORQUE_FLUX_ACTUAL, (uint32_t*)tqe);
 			
 		}
-
-    // 恢复 SPI 极性为 KTH7823 模式 (CPOL=HIGH)
-    hspi1.Init.CLKPolarity = SPI_POLARITY_HIGH;
-    HAL_SPI_Init(&hspi1);
 }
 
 ///* ==================================================================== */
@@ -562,14 +535,7 @@ void TMC_Get_Motor_State(int32_t *pos, int32_t *vel, int32_t *tqe) {
 ///* ==================================================================== */
 
 //void TMC_Test_Direct_Run(float speed_rpm) {
-//    // 强制把 kth7823 的 CS 拉高，防止占用 SPI
-//    HAL_GPIO_WritePin(SPI1_CS_GPIO_Port, SPI1_CS_Pin, GPIO_PIN_SET);
-//    // 切换 SPI 极性为 TMC 模式 (CPOL=LOW)
-//    hspi1.Init.CLKPolarity = SPI_POLARITY_LOW;
-//    HAL_SPI_Init(&hspi1);
-
 //    int32_t velocity_internal = velocity_RPM_to_internal(speed_rpm);
-//    
 //    // 使能驱动
 //    tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_GDRV_DRV_EN_BIT_FIELD, 1);
 //    // 设置PWM中心对齐模式
@@ -578,39 +544,19 @@ void TMC_Get_Motor_State(int32_t *pos, int32_t *vel, int32_t *tqe) {
 //    tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_MOTION_MODE_FIELD, 3); 
 //    // 写入速度指令
 //    tmc6460_writeField(MOTOR_IC_ID, TMC6460_FOC_PID_VELOCITY_TARGET_FIELD, velocity_internal);
-
-//    // 恢复 SPI 极性为 KTH7823 模式 (CPOL=HIGH)
-//    hspi1.Init.CLKPolarity = SPI_POLARITY_HIGH;
-//    HAL_SPI_Init(&hspi1);
 //}
 
 //void TMC_Test_Direct_Stop(void) {
-//    // 强制把 kth7823 的 CS 拉高，防止占用 SPI
-//    HAL_GPIO_WritePin(SPI1_CS_GPIO_Port, SPI1_CS_Pin, GPIO_PIN_SET);
-//    // 切换 SPI 极性为 TMC 模式 (CPOL=LOW)
-//    hspi1.Init.CLKPolarity = SPI_POLARITY_LOW;
-//    HAL_SPI_Init(&hspi1);
-
 //    // 设置目标速度为0
 //    tmc6460_writeField(MOTOR_IC_ID, TMC6460_FOC_PID_VELOCITY_TARGET_FIELD, 0);
 //    // 切换为待机(PWM ON)模式
 //    tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_MOTION_MODE_FIELD, 1);
-//    
-//    // 恢复 SPI 极性为 KTH7823 模式 (CPOL=HIGH)
-//    hspi1.Init.CLKPolarity = SPI_POLARITY_HIGH;
-//    HAL_SPI_Init(&hspi1);
 //}
 ///* ==================================================================== */
 ///* TMC6460 单项测试函数 (直接控制电机位置)                              */
 ///* ==================================================================== */
 
 //void TMC_Test_Direct_Position(float target_angle_deg) {
-//    // 强制把 kth7823 的 CS 拉高，防止占用 SPI
-//    HAL_GPIO_WritePin(SPI1_CS_GPIO_Port, SPI1_CS_Pin, GPIO_PIN_SET);
-//    // 切换 SPI 极性为 TMC 模式 (CPOL=LOW)
-//    hspi1.Init.CLKPolarity = SPI_POLARITY_LOW;
-//    HAL_SPI_Init(&hspi1);
-
 //    // +++ 新增：读取指定寄存器以供 Debug 观察 +++
 //    tmc6460_readRegister(MOTOR_IC_ID, TMC6460_FEEDBACK_OUTPUT_CONF, (uint32_t*)&debug_FEEDBACK_OUTPUT_CONF);
 //    tmc6460_readRegister(MOTOR_IC_ID, TMC6460_FOC_PID_POSITION_COEFF, (uint32_t*)&debug_foc_pid_position_coeff);
@@ -619,29 +565,18 @@ void TMC_Get_Motor_State(int32_t *pos, int32_t *vel, int32_t *tqe) {
 
 //    // 将浮点角度 (度) 转换为内部表示
 //    int32_t position_internal = position_float_to_internal(target_angle_deg);
-//    
 //    // 1. 使能驱动
 //    tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_GDRV_DRV_EN_BIT_FIELD, 1);
-//    
 //    // 2. 设置 PWM 中心对齐模式
 //    tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_PWM_CHOP_FIELD, 7); 
-//    
 //    // 3. 将目标速度清零，防止在模式切换时产生干扰
 //    tmc6460_writeRegister(MOTOR_IC_ID, TMC6460_FOC_PID_VELOCITY_TARGET, 0); 
-//    
 //    // 4. 设置为位置模式 (MOTION_MODE = 4)
 //    tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_MOTION_MODE_FIELD, 4); 
-//    
 //    // 5. 启用硬件轨迹规划器 (Ramp Generator)
 //    tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_RAMP_EN_FIELD, 1);
-//    
 //    // 6. 将 Ramp 发生器配置为位置剖面模式 (RAMP_MODE = 0)
 //    tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_RAMP_MODE_FIELD, 0); 
-//    
 //    // 7. 写入目标位置到 RAMPER.POSITION 寄存器
 //    tmc6460_writeRegister(MOTOR_IC_ID, 0x152 /* TMC6460_FOC_PID_POSITION_TARGET */, position_internal);
-
-//    // 恢复 SPI 极性为 KTH7823 模式 (CPOL=HIGH)
-//    hspi1.Init.CLKPolarity = SPI_POLARITY_HIGH;
-//    HAL_SPI_Init(&hspi1);
 //}

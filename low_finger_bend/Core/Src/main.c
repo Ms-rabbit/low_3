@@ -113,6 +113,7 @@ int main(void)
   MX_OPAMP3_Init();
   MX_SPI1_Init();
   MX_TIM1_Init();
+  MX_SPI2_Init();
   /* USER CODE BEGIN 2 */
   // ?????????? Tick
   uint32_t tick_1ms  = HAL_GetTick();
@@ -156,7 +157,7 @@ int main(void)
 	Temperature_Init();
 	TMC_Control_Init();
 	// +++ 新增：在此处执行一次性电机驱动初始化 +++
-//	HAL_GPIO_WritePin(DRV_EN_GPIO_Port, DRV_EN_Pin, GPIO_PIN_SET); 
+	HAL_GPIO_WritePin(DRV_EN_GPIO_Port, DRV_EN_Pin, GPIO_PIN_SET); 
 	HAL_Delay(5); // 给驱动芯片上电准备时间
 	
 	/* 启动 FDCAN 通信 */

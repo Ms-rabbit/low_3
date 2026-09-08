@@ -1,6 +1,8 @@
 #ifndef PID_CONTROLLER_H
 #define PID_CONTROLLER_H
 
+#include <stdint.h>
+
 typedef struct {
 
 	/* Controller gains */
@@ -30,6 +32,9 @@ typedef struct {
 
 	/* Controller output */
 	float out;
+	
+	/* Flag for angular wrap-around (1 for angle, 0 for generic/speed) */
+	uint8_t is_angle;
 
 } PIDController;
 

@@ -18,7 +18,7 @@ uint16_t kth7823_read(void)
 	uint16_t angle=0;
 	
 	HAL_GPIO_WritePin(SPI1_CS_GPIO_Port, SPI1_CS_Pin, GPIO_PIN_RESET);
-	status = HAL_SPI_TransmitReceive(&hspi1, tx, rx, sizeof(rx), 2);
+	status = HAL_SPI_TransmitReceive(&hspi2, tx, rx, sizeof(rx), 2);
 	HAL_GPIO_WritePin(SPI1_CS_GPIO_Port, SPI1_CS_Pin, GPIO_PIN_SET);
 	
 	if (status == HAL_OK)

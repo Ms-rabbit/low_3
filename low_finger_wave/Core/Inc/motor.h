@@ -5,18 +5,22 @@
 #include <stdint.h>
 #include "PID.h"
 
-#include "PID.h"
-
 typedef struct {
     uint16_t last_angle;
     int32_t speed;
 } MotorSpeed_t;
 
 extern volatile float motor_real_rpm;
+extern volatile float motor_current_angle;
+extern volatile float wave_test_target_angle;
+extern PIDController pos_pid;
+extern PIDController speed_pid;
 
-extern PIDController motor_pid;
+extern volatile uint8_t  wave_test_mode;
+extern volatile float    wave_test_target_angle;
+extern volatile uint8_t  wave_test_dir;
+extern volatile uint16_t wave_test_pwm;
 
- 
 void motor_enable(void);
 void motor_disable(void);
 void motor_set_pwm(uint16_t pwm);
@@ -25,9 +29,15 @@ void motor_set_dir(uint8_t dir);
 int32_t motor_calc_speed(MotorSpeed_t *m, uint16_t current_angle, float dt);
 //停转检测函数
 void motor_check_timeout(void);
+void motor_cascade_pid_init(void);
+void motor_can_ctrl_handler(void);
 
-//处理 CAN 控制指令并调用 PID
-void motor_can_ctrl_handler(uint8_t enable, uint8_t dir, uint8_t target_val);
+// ====================================================================
+// Wave 电机单项测试函数 (参考 bend 的 TMC_Test_Direct_Position / Run)
+// ====================================================================
+void Wave_Test_Direct_Position(float target_angle_deg);
+void Wave_Test_Direct_Run(uint8_t dir, uint16_t pwm);
+void Wave_Test_Direct_Stop(void);
+void Wave_Test_Hardware_Diagnose(uint8_t test_type);
 
 #endif
-

@@ -1,0 +1,203 @@
+#include "can_app.h"
+#include <string.h>
+#include "strains.h"
+#include "kth7823.h"
+#include "temperature.h"
+#include "tmc_contrl.h"
+// 如果这里需要包含电机的头文件，可以自行添加，比如 #include "motor.h"
+
+// CAN 滤波器配置和启动
+void CAN_App_Init(void)
+{
+    FDCAN_FilterTypeDef sFilterConfig;
+
+    // 配置标准 ID 过滤器 (接收所有主控发给本机的报文)
+    sFilterConfig.IdType = FDCAN_STANDARD_ID;
+    sFilterConfig.FilterIndex = 0;
+    sFilterConfig.FilterType = FDCAN_FILTER_MASK;
+    sFilterConfig.FilterConfig = FDCAN_FILTER_TO_RXFIFO0;
+    
+    // 只匹配方向位(Bit 10 必须为 0, 即 Host to Board) 和 设备ID位 (Bit 0~4 必须匹配本机ID)
+    sFilterConfig.FilterID1 = (CAN_DIR_HOST_TO_BOARD << CAN_ID_DIR_SHIFT) | CAN_DEVICE_ID;
+    sFilterConfig.FilterID2 = (1 << CAN_ID_DIR_SHIFT) | 0x1F; 
+
+    if (HAL_FDCAN_ConfigFilter(&hfdcan1, &sFilterConfig) != HAL_OK)
+    {
+        Error_Handler();
+    }
+    
+    // 拒绝其他不匹配的报文
+    HAL_FDCAN_ConfigGlobalFilter(&hfdcan1, FDCAN_REJECT, FDCAN_REJECT, FDCAN_REJECT_REMOTE, FDCAN_REJECT_REMOTE);
+//HAL_FDCAN_ConfigGlobalFilter(&hfdcan1, FDCAN_ACCEPT_IN_RX_FIFO0, FDCAN_ACCEPT_IN_RX_FIFO0, FDCAN_REJECT_REMOTE, FDCAN_REJECT_REMOTE);
+    // =======================================================
+    // 非常关键：开启 TDC (发送延迟补偿)，应对高波特率下的 CAN-FD
+    // =======================================================
+    HAL_FDCAN_ConfigTxDelayCompensation(&hfdcan1, hfdcan1.Init.DataTimeSeg1 * hfdcan1.Init.DataPrescaler, 0);
+    HAL_FDCAN_EnableTxDelayCompensation(&hfdcan1);
+
+    // 启动 FDCAN
+    if (HAL_FDCAN_Start(&hfdcan1) != HAL_OK)
+    {
+        Error_Handler();
+    }
+
+    // 激活 RX FIFO0 收到新数据时的中断
+    if (HAL_FDCAN_ActivateNotification(&hfdcan1, FDCAN_IT_RX_FIFO0_NEW_MESSAGE, 0) != HAL_OK)
+    {
+        Error_Handler();
+    }
+}
+// FDCAN 接收中断回调函数
+void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
+{
+    if ((RxFifo0ITs & FDCAN_IT_RX_FIFO0_NEW_MESSAGE) != RESET)
+    {
+        FDCAN_RxHeaderTypeDef RxHeader;
+        static uint8_t RxData[64];
+
+        if (HAL_FDCAN_GetRxMessage(hfdcan, FDCAN_RX_FIFO0, &RxHeader, RxData) == HAL_OK)
+        {
+            if (RxHeader.IdType == FDCAN_STANDARD_ID)
+            {
+                uint32_t id = RxHeader.Identifier;
+                uint8_t msg_type = (id >> CAN_ID_MSG_TYPE_SHIFT) & 0x07;
+
+                // ========== 处理电机控制指令 ==========
+                if (msg_type == MSG_TYPE_MOTOR_CTRL)
+                {
+                    // 判断是否为 livelybot 协议的控制包头 0x01
+                    if (RxData[0] == 0x01) 
+                    {
+                        float target_value = 0.0f;
+
+                        // 1. 【停止指令】 (按键松开时下发)
+                        if (RxData[2] == 0x00) 
+                        {
+                            TMC_Set_Motor_Cmd(MOTOR_MODE_STOP, 0.0f);
+                        }
+                        // 2. 【力矩指令】 (按键按下时下发)
+                        else if (RxData[2] == 0x0A && RxData[3] == 0x0C) 
+                        {
+                            uint8_t *p_target = (uint8_t *)&target_value;
+                            p_target[0] = RxData[14];
+                            p_target[1] = RxData[15];
+                            p_target[2] = RxData[16];
+                            p_target[3] = RxData[17];
+                            TMC_Set_Motor_Cmd(MOTOR_MODE_TORQUE, target_value);
+                        }
+                        // 3. 【速度指令】
+                        else if (RxData[2] == 0x0A && RxData[3] == 0x0E) 
+                        {
+                            uint8_t *p_target = (uint8_t *)&target_value;
+                            p_target[0] = RxData[9];
+                            p_target[1] = RxData[10];
+                            p_target[2] = RxData[11];
+                            p_target[3] = RxData[12];
+                            TMC_Set_Motor_Cmd(MOTOR_MODE_VELOCITY, target_value);
+                        }
+                        // 4. 【位置指令】
+                        else if (RxData[2] == 0x0A && RxData[3] == 0x0D) 
+                        {
+                            uint8_t *p_target = (uint8_t *)&target_value;
+                            p_target[0] = RxData[5];
+                            p_target[1] = RxData[6];
+                            p_target[2] = RxData[7];
+                            p_target[3] = RxData[8];
+                            TMC_Set_Motor_Cmd(MOTOR_MODE_POSITION, target_value);
+                        }
+                    }
+                }
+                // ========== 处理独立置零指令 ==========
+                else if (msg_type == MSG_TYPE_ZEROING)
+                {
+                    // 收到置零报文，下发置零模式命令
+                    TMC_Set_Motor_Cmd(MOTOR_MODE_ZEROING, 0.0f);
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// 发送传感器状态反馈 (应变片、角度、温度)
+// ============================================================================
+void CAN_Send_Sensor_FB(void)
+{
+    FDCAN_TxHeaderTypeDef TxHeader;
+    uint8_t TxData[8] = {0};
+
+    // 构建 ID，方向位为 CAN_DIR_BOARD_TO_HOST
+    TxHeader.Identifier = MAKE_CAN_ID(CAN_DIR_BOARD_TO_HOST, MSG_TYPE_SENSOR_FB, 0, 0, CAN_DEVICE_ID);
+    TxHeader.IdType = FDCAN_STANDARD_ID;
+    TxHeader.TxFrameType = FDCAN_DATA_FRAME;
+    TxHeader.DataLength = FDCAN_DLC_BYTES_8; 
+    TxHeader.ErrorStateIndicator = FDCAN_ESI_ACTIVE;
+    TxHeader.BitRateSwitch = FDCAN_BRS_OFF;
+    TxHeader.FDFormat = FDCAN_FD_CAN;
+    TxHeader.TxEventFifoControl = FDCAN_NO_TX_EVENTS;
+    TxHeader.MessageMarker = 0;
+
+    // 获取传感器数据并强制转换为 16 位整型
+    int16_t strain1 = (int16_t)Strains_GetFilteredValue(&hstrains1);
+    int16_t strain2 = (int16_t)Strains_GetFilteredValue(&hstrains2);
+    int16_t angle = (int16_t)g_hall_angle;
+    int16_t temp = (int16_t)Temperature_GetFiltered();
+
+    // 存入 TxData (小端模式存储)
+    TxData[0] = strain1 & 0xFF;
+    TxData[1] = (strain1 >> 8) & 0xFF;
+    
+    TxData[2] = strain2 & 0xFF;
+    TxData[3] = (strain2 >> 8) & 0xFF;
+    
+    TxData[4] = angle & 0xFF;
+    TxData[5] = (angle >> 8) & 0xFF;
+    
+    TxData[6] = temp & 0xFF;
+    TxData[7] = (temp >> 8) & 0xFF;
+
+    HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan1, &TxHeader, TxData);
+}
+
+// ============================================================================
+// 发送电机状态反馈 (位置、速度、力矩)
+// ============================================================================
+void CAN_Send_Motor_State_FB(void)
+{
+    FDCAN_TxHeaderTypeDef TxHeader;
+    uint8_t TxData[24] = {0}; 
+
+    TxHeader.Identifier = MAKE_CAN_ID(CAN_DIR_BOARD_TO_HOST, MSG_TYPE_MOTOR_CTRL, 0, 0, CAN_DEVICE_ID);
+    TxHeader.IdType = FDCAN_STANDARD_ID;
+    TxHeader.TxFrameType = FDCAN_DATA_FRAME;
+    TxHeader.DataLength = FDCAN_DLC_BYTES_24; 
+    TxHeader.ErrorStateIndicator = FDCAN_ESI_ACTIVE;
+    TxHeader.BitRateSwitch = FDCAN_BRS_ON;
+    TxHeader.FDFormat = FDCAN_FD_CAN;
+    TxHeader.TxEventFifoControl = FDCAN_NO_TX_EVENTS;
+    TxHeader.MessageMarker = 0;
+
+    TxData[0] = 0x28; // TINT32 特征头
+
+    int32_t motor_pos = 0;
+    int32_t motor_vel = 0;
+    int32_t motor_tqe = 0;
+
+    // 从 TMC6460 中安全读取原始 32 位状态值 (内部会处理好 SPI 极性切换)
+    TMC_Get_Motor_State(&motor_pos, &motor_vel, &motor_tqe);
+    
+    // 直接按 4 字节存入数组的指定偏移量
+    uint8_t *p_pos = (uint8_t *)&motor_pos;
+    TxData[7] = p_pos[0]; TxData[8] = p_pos[1]; TxData[9] = p_pos[2]; TxData[10] = p_pos[3];
+    
+    uint8_t *p_vel = (uint8_t *)&motor_vel;
+    TxData[11] = p_vel[0]; TxData[12] = p_vel[1]; TxData[13] = p_vel[2]; TxData[14] = p_vel[3];
+    
+    uint8_t *p_tqe = (uint8_t *)&motor_tqe;
+    TxData[15] = p_tqe[0]; TxData[16] = p_tqe[1]; TxData[17] = p_tqe[2]; TxData[18] = p_tqe[3];
+
+    // 故障码暂填 0
+    TxData[21] = 0; 
+
+    HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan1, &TxHeader, TxData);
+}

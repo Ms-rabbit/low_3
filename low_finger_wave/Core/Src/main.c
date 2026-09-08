@@ -54,6 +54,15 @@ uint16_t temperature;
 volatile uint8_t can_motor_enable = 0;
 volatile uint8_t can_motor_dir = 0;
 volatile uint8_t can_motor_pwm = 0;
+
+// SPI 监视与调试变量 (供 Keil Watch 窗口观察)
+volatile HAL_StatusTypeDef g_spi_status = HAL_OK;
+volatile uint8_t  g_spi_rx_buf[2] = {0, 0};
+volatile uint16_t g_spi_raw_angle = 0;
+volatile uint32_t g_spi_ok_cnt = 0;
+volatile uint32_t g_spi_err_cnt = 0;
+volatile uint32_t g_spi_sr = 0;
+volatile uint32_t g_main_loop_cnt = 0; // 主循环心跳计数器，用于判断 while(1) 是否在跑
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -100,9 +109,7 @@ int main(void)
   MX_ADC2_Init();
   MX_FDCAN1_Init();
   MX_SPI1_Init();
-  MX_TIM2_Init();
   MX_TIM6_Init();
-  MX_TIM8_Init();
   MX_TIM7_Init();
   MX_TIM15_Init();
   /* USER CODE BEGIN 2 */
@@ -120,14 +127,33 @@ int main(void)
 	HAL_ADCEx_Calibration_Start(&hadc2, ADC_SINGLE_ENDED);
 	// 2. ?? ADC ? DMA ??
 	HAL_ADC_Start_DMA(&hadc2, (uint32_t*)&temperature, 1);
-	// 3. ?? TIM6,????????,?????? ADC ??
-  HAL_TIM_Base_Start(&htim6);
-	// ?? TIM2 ??3???????
-	HAL_TIM_IC_Start_IT(&htim2, TIM_CHANNEL_3);
-    // ?? TIM7 50ms ??????
-    HAL_TIM_Base_Start_IT(&htim7);
+	// 3. 启动 TIM6 定时器，用于触发 ADC 采样
+	HAL_TIM_Base_Start(&htim6);
+	// 启动 TIM15 更新中断 (用于 32 位时间戳溢出累加)
+	__HAL_TIM_ENABLE_IT(&htim15, TIM_IT_UPDATE);
+	// 启动 TIM15 通道 1 输入捕获中断 (MOTOR-FG PB14 测速)
+	HAL_TIM_IC_Start_IT(&htim15, TIM_CHANNEL_1);
+	// 启动 TIM15 通道 2 PWM 输出 (MOTOR-PWM PB15 调速)
+	HAL_TIM_PWM_Start(&htim15, TIM_CHANNEL_2);
+	// 启动 TIM7 定时中断 (50ms 测速结算周期)
+	HAL_TIM_Base_Start_IT(&htim7);
   
-  PIDController_Init(&motor_pid); // 初始化电机 PID 控制器
+  motor_cascade_pid_init(); // 初始化级联 PID (位置环+速度环)
+
+  // ====================================================================
+  // Wave 电机单项测试函数 (取消对应行的注释进行测试)
+  // ====================================================================
+  // --- 步骤 1：硬件直通诊断 (完全跳过定时器PWM，直控PB15电平，排查供电与驱动) ---
+//  Wave_Test_Hardware_Diagnose(1);   // 强行输出高电平 3.3V (NMOS全导通)
+  // Wave_Test_Hardware_Diagnose(0);   // 强行输出低电平 0.0V (NMOS全截止)
+  // Wave_Test_Hardware_Diagnose(3);   // 反向全速 dir=0, pwm=100 (排查是否卡在正向限位)
+
+  // 闭环位置控制测试 (注释掉此行，即可进入正常的 CAN 通信控制模式)
+  // 你可以在 Keil 的 Watch 窗口中添加 wave_test_target_angle 测试，或通过上位机发送 CAN 报文
+  // Wave_Test_Direct_Position(wave_test_target_angle);
+
+  // 进入主循环前先读取一次角度
+  hall_angle = hall_read_angle();
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -137,6 +163,7 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
+		g_main_loop_cnt++; // 主循环心跳累加
 		uint32_t current_tick = HAL_GetTick();
       
       /* ==================== 1ms ?? ==================== */
@@ -150,7 +177,7 @@ int main(void)
       if (current_tick - tick_2ms >= 2)
       {
           tick_2ms = current_tick;
-          motor_can_ctrl_handler(can_motor_enable, can_motor_dir, can_motor_pwm);
+          motor_can_ctrl_handler();
       }
       
       /* ==================== 10ms ?? ==================== */
@@ -158,6 +185,7 @@ int main(void)
       {
           tick_10ms = current_tick;
           motor_check_timeout(); // 检测电机是否停转
+          CAN_Send_Feedback();   // 向主控发送状态反馈报文
       }
       
       /* ==================== 30ms ?? ==================== */

@@ -3,6 +3,8 @@
 #include "hall.h"
 #include <string.h>
 
+volatile float can_motor_target_angle = 0.0f;
+
 // CAN 滤波器配置和启动
 void CAN_App_Init(void)
 {
@@ -65,10 +67,18 @@ void CAN_Send_Feedback(void)
     TxHeader.TxEventFifoControl = FDCAN_NO_TX_EVENTS;
     TxHeader.MessageMarker = 0;
 
-    // 1. 反馈角度 SPI 值 (2 字节)
-    uint16_t current_angle = hall_angle;
-    TxData[0] = (current_angle >> 8) & 0xFF;
-    TxData[1] = current_angle & 0xFF;
+    // 1. 反馈处理后的相对角度，单位为 0.01 度 (2 字节)
+    float m_angle = (float)hall_angle / 65536.0f * 360.0f;
+    float o_angle = (float)hall_offset / 65536.0f * 360.0f;
+    float rel_angle = m_angle - o_angle;
+    
+    // 跨越处理：保证显示在 -180 ~ 180 度之间
+    if (rel_angle > 180.0f) rel_angle -= 360.0f;
+    else if (rel_angle < -180.0f) rel_angle += 360.0f;
+
+    int16_t current_angle_0_01 = (int16_t)(rel_angle * 100.0f);
+    TxData[0] = (current_angle_0_01 >> 8) & 0xFF;
+    TxData[1] = current_angle_0_01 & 0xFF;
 
     // 2. 反馈温敏电阻 ADC 值 (2 字节)
     TxData[2] = (temperature >> 8) & 0xFF;
@@ -97,23 +107,25 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
                 // ========== 1. 处理电机控制指令 ==========
                 if (RxHeader.Identifier == CAN_ID_RX_MOTOR_CTRL)
                 {
-
-
+                    // 若当前处于板载单项测试模式，忽略外部CAN控制指令，防止测试被覆盖
+                    if (wave_test_mode != 0)
+                    {
+                        return;
+                    }
 
                     // 解析控制指令 RxData 直接存入全局 volatile 变量，供 main 循环调用
                     can_motor_enable = (RxData[0] & 0x01) ? 1 : 0;      // Bit 0: 使能位
-                    can_motor_dir    = (RxData[0] & 0x02) ? 1 : 0;      // Bit 1: 方向位
-                    can_motor_pwm    = RxData[1];                       // Byte 1: PWM 值 (0~100)
-                    
-                    // 收到控制指令后，马上反馈所有状态
-                    //CAN_Send_Feedback();
+                    if (can_motor_enable) {
+                        // 提取主控发来的浮点数目标角度
+                        memcpy((void*)&can_motor_target_angle, &RxData[1], sizeof(float));
+                    }
                 }
                 // ========== 2. 处理独立置零指令 ==========
                 else if (RxHeader.Identifier == CAN_ID_RX_ZEROING)
                 {
                     // 收到置零报文，执行置零逻辑
-                    //hall_offset = hall_read_angle();
-                    //Write_Flash_Raw(hall_offset);
+                    hall_offset = hall_read_angle();
+                    Write_Flash_Raw(hall_offset);
                 }
             }
         }

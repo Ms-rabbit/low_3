@@ -86,6 +86,7 @@ extern FDCAN_HandleTypeDef hfdcan2; // 假设使用 hfdcan2 与下位机通信
 
 void CAN_App_Host_Init(void);
 void CAN_Send_Motor_Ctrl(uint8_t node_id, uint8_t enable, uint8_t direction, uint8_t pwm_val);
+void CAN_Send_WaveMotor_Position(uint8_t node_id, float position);
 void CAN_Send_Zeroing(uint8_t node_id);
 // can_app.h
 void CAN_Send_BendMotor_Stop(uint8_t node_id);
