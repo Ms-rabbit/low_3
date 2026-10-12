@@ -103,7 +103,10 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
                             p_target[1] = RxData[6];
                             p_target[2] = RxData[7];
                             p_target[3] = RxData[8];
-                            TMC_Set_Motor_Cmd(MOTOR_MODE_POSITION, target_value);
+                            // 固件内置弯曲关节软件限位 [-45.0°, +45.0°]，超限拒绝执行运动指令
+                            if (target_value >= -45.0f && target_value <= 45.0f) {
+                                TMC_Set_Motor_Cmd(MOTOR_MODE_POSITION, target_value);
+                            }
                         }
                     }
                 }

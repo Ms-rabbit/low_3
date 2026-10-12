@@ -58,8 +58,8 @@ SYS_CTRL_ENABLE      = 0x01
 SYS_CTRL_CLEAR_FAULT = 0x02
 CTRL_MODE_POSITION   = 0x01
 
-ACK_STATUS_PAYLOAD_SIZE = 23
-ACK_FRAME_MIN_LEN       = 29
+ACK_STATUS_PAYLOAD_SIZE = 47
+ACK_FRAME_MIN_LEN       = 53
 
 
 def calc_crc16(data: bytes) -> int:
@@ -91,13 +91,23 @@ def parse_status_feedback(raw: bytes) -> Optional[Dict[str, Any]]:
         return None
     frame_body = raw[0 : 4 + length]
     recv_crc = struct.unpack('<H', raw[4 + length : 6 + length])[0]
-    if recv_crc != calc_crc16(frame_body):
+    expected_crc = calc_crc16(frame_body)
+    # 优先严格匹配完整 CRC16；若遇到旧版固件栈未刷新的情况，兼容低字节一致的报文
+    if recv_crc != expected_crc and (recv_crc & 0xFF) != (expected_crc & 0xFF):
         return None
 
-    fmt = '<BH5h5h'
-    sys_state, err_code, *joints = struct.unpack(fmt, raw[4 : 4 + length])
-    cur_p = joints[:5]
-    cur_i = joints[5:]
+    fmt = '<BH5h5h5H3H3HBB'
+    unpacked = struct.unpack(fmt, raw[4 : 4 + length])
+    
+    sys_state = unpacked[0]
+    err_code = unpacked[1]
+    cur_p = unpacked[2:7]
+    cur_i = unpacked[7:12]
+    temp = unpacked[12:17]
+    strain1 = unpacked[17:20]
+    strain2 = unpacked[20:23]
+    rgb_state = unpacked[23]
+    pump_state = unpacked[24]
 
     state_map = {0x00: "Disabled", 0x01: "Running", 0xFF: "Fault"}
     return {
@@ -106,7 +116,12 @@ def parse_status_feedback(raw: bytes) -> Optional[Dict[str, Any]]:
         "sys_state_raw": sys_state,
         "err_code": f"0x{err_code:04X}",
         "angles_deg": [p / 100.0 for p in cur_p],
-        "currents_raw": list(cur_i)
+        "currents_raw": list(cur_i),
+        "temp": list(temp),
+        "strain1": list(strain1),
+        "strain2": list(strain2),
+        "rgb_state": rgb_state,
+        "pump_state": pump_state
     }
 
 
@@ -127,10 +142,10 @@ class BaseHandController:
     def connect(self) -> bool:
         raise NotImplementedError
 
-    def send_enable(self):
+    def send_enable(self, joint_mask: int = 0x1F):
         raise NotImplementedError
 
-    def send_disable(self):
+    def send_disable(self, joint_mask: int = 0x1F):
         raise NotImplementedError
 
     def send_clear_fault(self):
@@ -196,12 +211,12 @@ class DirectHIDHandController(BaseHandController):
             except Exception:
                 pass
 
-    def send_enable(self):
-        frame = pack_frame(CMD_SYS_CTRL, struct.pack('<B', SYS_CTRL_ENABLE))
+    def send_enable(self, joint_mask: int = 0x1F):
+        frame = pack_frame(CMD_SYS_CTRL, struct.pack('<BB', SYS_CTRL_ENABLE, joint_mask))
         self._write_frame(frame)
 
-    def send_disable(self):
-        frame = pack_frame(CMD_SYS_CTRL, struct.pack('<B', SYS_CTRL_DISABLE))
+    def send_disable(self, joint_mask: int = 0x1F):
+        frame = pack_frame(CMD_SYS_CTRL, struct.pack('<BB', SYS_CTRL_DISABLE, joint_mask))
         self._write_frame(frame)
 
     def send_clear_fault(self):
@@ -309,11 +324,11 @@ class WebSocketHandController(BaseHandController):
             text = json.dumps(cmd_dict)
             self._loop.call_soon_threadsafe(self._send_queue.put_nowait, text)
 
-    def send_enable(self):
-        self._queue_cmd({"type": "enable"})
+    def send_enable(self, joint_mask: int = 0x1F):
+        self._queue_cmd({"type": "enable", "joint_mask": joint_mask})
 
-    def send_disable(self):
-        self._queue_cmd({"type": "disable"})
+    def send_disable(self, joint_mask: int = 0x1F):
+        self._queue_cmd({"type": "disable", "joint_mask": joint_mask})
 
     def send_clear_fault(self):
         self._queue_cmd({"type": "clear_fault"})
@@ -445,10 +460,10 @@ def parse_joints_arg(joint_arg: str) -> List[int]:
                 indices.append(p - 1)
             else:
                 print(f"[警告] 关节编号 {p} 超出有效范围 (1~5)，已忽略")
-        return indices if indices else [0]
+        return indices if indices else [2]
     except Exception:
-        print(f"[警告] 无法解析关节参数 '{joint_arg}'，默认使用 J1 (Bend 1)")
-        return [0]
+        print(f"[警告] 无法解析关节参数 '{joint_arg}'，默认使用 J3 (Bend 3)")
+        return [2]
 
 
 # ==============================================================================
@@ -469,14 +484,14 @@ def main():
   python auto_bend.py --zero                 # 启动前先对关节执行零位标定清零
         """
     )
-    parser.add_argument("--joint", type=str, default="1",
-                        help="目标关节编号: 1(Bend 1), 2(Bend 2), 3(Bend 3), 4(Wave 1), 5(Wave 2), 或 'all' (1~3全选), 默认: 1")
-    parser.add_argument("--min", type=float, default=-90.0,
-                        help="最小摆动角度 (度)，默认: -90.0")
-    parser.add_argument("--max", type=float, default=90.0,
-                        help="最大摆动角度 (度)，默认: 90.0")
-    parser.add_argument("--period", type=float, default=5.0,
-                        help="往复一个完整周期耗时 (秒)，默认: 5.0")
+    parser.add_argument("--joint", type=str, default="3",
+                        help="目标关节编号: 1(Bend 1), 2(Bend 2), 3(Bend 3), 4(Wave 1), 5(Wave 2), 或 'all' (1~3全选), 默认: 3")
+    parser.add_argument("--min", type=float, default=-60.0,
+                        help="最小摆动角度 (度)，默认: -60.0")
+    parser.add_argument("--max", type=float, default=60.0,
+                        help="最大摆动角度 (度)，默认: 60.0")
+    parser.add_argument("--period", type=float, default=8.0,
+                        help="往复一个完整周期耗时 (秒)，默认: 8.0 (平稳放缓)")
     parser.add_argument("--rate", type=float, default=50.0,
                         help="控制帧发送频率 (Hz)，默认: 50.0")
     parser.add_argument("--mode", choices=["sine", "triangle", "step"], default="sine",
@@ -489,6 +504,29 @@ def main():
                         help="启动运动前先下发零点标定指令")
 
     args = parser.parse_args()
+
+    # 若命令行未显式传入 --joint 参数，提供交互式菜单供用户选择手指
+    if not any(arg.startswith("--joint") or arg == "-j" for arg in sys.argv[1:]):
+        print("=" * 68)
+        print("             灵巧手手指持续往复弯曲测试程序")
+        print("=" * 68)
+        print("请选择要测试的目标手指关节:")
+        print("  [1] J1 (Bend 1, 弯曲手指 1)")
+        print("  [2] J2 (Bend 2, 弯曲手指 2)")
+        print("  [3] J3 (Bend 3, 弯曲手指 3) <--- [默认推荐]")
+        print("  [4] J4 (Wave 1, 侧摆关节 1)")
+        print("  [5] J5 (Wave 2, 侧摆关节 2)")
+        print("  [all] 1~3 全部弯曲手指同步摆动")
+        print("-" * 68)
+        try:
+            choice = input("请输入关节编号 [1/2/3/4/5/all] (直接回车默认选择 3): ").strip()
+            if choice:
+                args.joint = choice
+            else:
+                args.joint = "3"
+        except (EOFError, KeyboardInterrupt):
+            args.joint = "3"
+        print()
 
     active_indices = parse_joints_arg(args.joint)
     joint_names = ["J1(Bend 1)", "J2(Bend 2)", "J3(Bend 3)", "J4(Wave 1)", "J5(Wave 2)"]

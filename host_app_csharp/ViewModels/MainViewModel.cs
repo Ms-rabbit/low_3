@@ -1,0 +1,949 @@
+using System;
+using System.Collections.ObjectModel;
+using System.IO;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Diagnostics;
+using System.Windows;
+using Microsoft.Win32;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using HandHostApp.Communication;
+using HandHostApp.Models;
+using HandHostApp.Protocols;
+using HandHostApp.Protocols.Models;
+
+namespace HandHostApp.ViewModels;
+
+public partial class MainViewModel : ObservableObject, IDisposable
+{
+    private readonly HandCommunicationWorker _worker;
+    private long _lastUiUpdateTimestamp = 0;
+    private int _isUiUpdating = 0;
+    private CancellationTokenSource? _autoBendCts;
+    private CancellationTokenSource? _sequenceCts;
+
+    // 通信包统计
+    private long _rxCount = 0;
+    private long _txCount = 0;
+
+    [ObservableProperty]
+    private bool _isConnected;
+
+    [ObservableProperty]
+    private string _connectionStatusText = "未连接 (正在搜索...)";
+
+    [ObservableProperty]
+    private string _sysStateText = "未连接";
+
+    [ObservableProperty]
+    private byte _sysStateRaw;
+
+    [ObservableProperty]
+    private string _errCodeHex = "0x0000";
+
+    [ObservableProperty]
+    private bool _hasFault;
+
+    [ObservableProperty]
+    private string _faultDetail = "无故障";
+
+    [ObservableProperty]
+    private string _rgbStateText = "0 (待机模式)";
+
+    [ObservableProperty]
+    private string _pumpStateText = "关闭";
+
+    [ObservableProperty]
+    private string _logStatusText = "系统启动就绪";
+
+    [ObservableProperty]
+    private int _selectedTabIndex = 0;
+
+    [RelayCommand]
+    private void SelectTab(int index)
+    {
+        SelectedTabIndex = index;
+    }
+
+    [ObservableProperty]
+    private long _totalRxPackets;
+
+    [ObservableProperty]
+    private long _totalTxPackets;
+
+    [ObservableProperty]
+    private double _commFreqHz = 40.0;
+
+    [ObservableProperty]
+    private string _activeChannelName = "自动探测中...";
+
+    [ObservableProperty]
+    private string _backendPort = "5000";
+
+    [ObservableProperty]
+    private bool _autoEnableOnTargetChange = false;
+
+    [ObservableProperty]
+    private byte _controlMode = ProtocolConstants.CtrlModePosition; // 1: 位置, 2: 柔顺
+
+    // 波形示波器控制
+    [ObservableProperty]
+    private bool _isWaveformPaused;
+
+    // 自动化往复弯曲测试参数 (auto_bend.py 移植)
+    [ObservableProperty]
+    private bool _isAutoBending;
+
+    [ObservableProperty]
+    private string _autoBendMode = "硬件S型端点往复 (推荐 - 丝滑无卡顿)"; // 硬件端点往复, Sine, Triangle
+
+    [ObservableProperty]
+    private double _autoBendAmplitude = 35.0; // 默认幅值 ±35° (适配弯曲限位 -45°~+45°)
+
+    [ObservableProperty]
+    private double _autoBendPeriodSec = 3.0; // 默认周期 3.0 秒
+
+    [ObservableProperty]
+    private int _autoBendFingerTarget = 0; // 0: 所有弯曲, 1: J1, 2: J2, 3: J3
+
+    // 动作序列测试状态
+    [ObservableProperty]
+    private bool _isRunningSequence;
+
+    [ObservableProperty]
+    private int _currentSequenceStepIndex = 0;
+
+    public ObservableCollection<JointState> Joints { get; } = new();
+    public ObservableCollection<ActionStep> SequenceSteps { get; } = new();
+
+    // 运行日志集合与过滤
+    private readonly DateTime _startTime = DateTime.Now;
+    public string UptimeText => (DateTime.Now - _startTime).ToString(@"hh\:mm\:ss");
+
+    public ObservableCollection<LogEntry> AllLogs { get; } = new();
+    public ObservableCollection<LogEntry> FilteredLogs { get; } = new();
+
+    [ObservableProperty]
+    private string _selectedLogLevelFilter = "全部";
+
+    [ObservableProperty]
+    private string _logSearchKeyword = string.Empty;
+
+    partial void OnSelectedLogLevelFilterChanged(string value) => RefreshFilteredLogs();
+    partial void OnLogSearchKeywordChanged(string value) => RefreshFilteredLogs();
+
+    // 最新反馈快照供图表与手势刷新直接读取
+    public HandStatusFeedback? LatestFeedback { get; private set; }
+    private bool _prevHadFault = false;
+
+    public MainViewModel()
+    {
+        // 1. 初始化 5 关节模型 (0..2 弯曲, 3..4 侧摆)
+        Joints.Add(new JointState { Index = 0, Name = "J1 弯曲手指 1", IsWaveJoint = false, TargetAngleDeg = 0 });
+        Joints.Add(new JointState { Index = 1, Name = "J2 弯曲手指 2", IsWaveJoint = false, TargetAngleDeg = 0 });
+        Joints.Add(new JointState { Index = 2, Name = "J3 弯曲手指 3", IsWaveJoint = false, TargetAngleDeg = 0 });
+        Joints.Add(new JointState { Index = 3, Name = "J4 侧摆手指 4", IsWaveJoint = true, TargetAngleDeg = 0 });
+        Joints.Add(new JointState { Index = 4, Name = "J5 侧摆手指 5", IsWaveJoint = true, TargetAngleDeg = 0 });
+
+        // 2. 初始化底层通信定频工作线程
+        _worker = new HandCommunicationWorker();
+        _worker.ConnectionChanged += OnConnectionChanged;
+        _worker.FeedbackReceived += OnFeedbackReceived;
+        _worker.LogMessage += msg =>
+        {
+            AddLog("INFO", "底层通信", msg);
+        };
+
+        foreach (var joint in Joints)
+        {
+            joint.PropertyChanged += (s, e) =>
+            {
+                if (e.PropertyName == nameof(JointState.TargetAngleDeg) && !IsAutoBending && !IsRunningSequence)
+                {
+                    // 若关节处于未使能/卸力状态，用户手动拖拽滑块设定新目标时自动使能该关节切入位置闭环
+                    if (!joint.IsJointEnabled && IsConnected)
+                    {
+                        joint.IsJointEnabled = true;
+                        byte mask = (byte)(1 << joint.Index);
+                        _worker.PostSysCtrl(ProtocolConstants.SysCtrlEnable, mask);
+                    }
+                    SyncTargetsToWorker();
+                }
+            };
+        }
+
+        // 3. 初始化 8 步动作序列表格 (默认配置常用手势过渡，35° 适配当前 -45°~+45° 弯曲限位)
+        for (int i = 1; i <= 8; i++)
+        {
+            double initAngle = (i % 2 == 1) ? 35.0 : 0.0;
+            SequenceSteps.Add(new ActionStep
+            {
+                StepIndex = i,
+                AngleJ1 = initAngle,
+                AngleJ2 = initAngle,
+                AngleJ3 = initAngle,
+                AngleJ4 = 0,
+                AngleJ5 = 0,
+                Speed = 100,
+                DelayMs = 1200
+            });
+        }
+
+        _worker.Start();
+
+        ActiveChannelName = _worker.ActiveChannel == CommunicationChannel.WebSocket 
+            ? $"后端中继 (端口 5000)" 
+            : "原生 USB 直连";
+
+        AddLog("INFO", "上位机", $"三指五自由度灵巧手控制台就绪，通信引擎 [{ActiveChannelName}] 已启动");
+    }
+
+    public void AddLog(string level, string source, string message)
+    {
+        Application.Current?.Dispatcher?.InvokeAsync(() =>
+        {
+            var entry = new LogEntry
+            {
+                Level = level,
+                Source = source,
+                Message = message
+            };
+
+            AllLogs.Insert(0, entry);
+            if (AllLogs.Count > 2000)
+            {
+                AllLogs.RemoveAt(AllLogs.Count - 1);
+            }
+
+            if (IsLogMatchFilter(entry))
+            {
+                FilteredLogs.Insert(0, entry);
+                if (FilteredLogs.Count > 2000)
+                {
+                    FilteredLogs.RemoveAt(FilteredLogs.Count - 1);
+                }
+            }
+
+            LogStatusText = $"[{entry.TimeString}] {message}";
+        });
+    }
+
+    private bool IsLogMatchFilter(LogEntry entry)
+    {
+        if (SelectedLogLevelFilter != "全部" && !entry.Level.Equals(SelectedLogLevelFilter, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (!string.IsNullOrWhiteSpace(LogSearchKeyword))
+        {
+            if (!entry.Message.Contains(LogSearchKeyword, StringComparison.OrdinalIgnoreCase) &&
+                !entry.Source.Contains(LogSearchKeyword, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private void RefreshFilteredLogs()
+    {
+        FilteredLogs.Clear();
+        foreach (var entry in AllLogs)
+        {
+            if (IsLogMatchFilter(entry))
+            {
+                FilteredLogs.Add(entry);
+            }
+        }
+    }
+
+    private void OnConnectionChanged(bool connected)
+    {
+        Application.Current?.Dispatcher?.InvokeAsync(() =>
+        {
+            IsConnected = connected;
+            ConnectionStatusText = connected ? "已连接 (HID 40Hz)" : "未连接 (正在搜索...)";
+            if (connected)
+            {
+                SysStateText = "已连接 (握手就绪)";
+                FaultDetail = "正常无故障";
+            }
+            else
+            {
+                SysStateText = "未连接";
+                HasFault = false;
+                FaultDetail = "设备已断开";
+            }
+        });
+
+        AddLog(connected ? "INFO" : "WARN", "USB HID", connected 
+            ? "检测到三指灵巧手主控硬件已连接 (VID:0x0483 PID:0x5750，协商周期 25ms)" 
+            : "三指灵巧手主控硬件连接已断开，正在持续尝试重新枚举...");
+    }
+
+    private void OnFeedbackReceived(HandStatusFeedback fb)
+    {
+        LatestFeedback = fb;
+        Interlocked.Increment(ref _rxCount);
+        Interlocked.Increment(ref _txCount);
+
+        long now = Environment.TickCount64;
+        if (now - _lastUiUpdateTimestamp < 33) // ~30Hz 节拍
+        {
+            return;
+        }
+        _lastUiUpdateTimestamp = now;
+
+        // 若上一帧 UI 渲染仍在调度中，跳过本次调度，杜绝 WPF 消息泵队列积压导致卡顿
+        if (Interlocked.CompareExchange(ref _isUiUpdating, 1, 0) != 0)
+        {
+            return;
+        }
+
+        Application.Current?.Dispatcher?.InvokeAsync(() =>
+        {
+            try
+            {
+                TotalRxPackets = _rxCount;
+                TotalTxPackets = _txCount;
+
+                SysStateRaw = fb.SysStateRaw;
+                SysStateText = fb.SysStateText;
+                ErrCodeHex = fb.ErrCodeHex;
+                HasFault = fb.HasFault;
+                FaultDetail = ParseFaultSummary(fb);
+
+                if (fb.SysStateRaw == 0 || fb.SysStateRaw == 0xFF)
+                {
+                    for (int i = 0; i < Joints.Count; i++)
+                    {
+                        if (Joints[i].IsJointEnabled) Joints[i].IsJointEnabled = false;
+                    }
+                }
+
+                if (fb.HasFault && !_prevHadFault)
+                {
+                    _prevHadFault = true;
+                    AddLog("ERROR", "硬件故障", $"触发灵巧手故障保护: {FaultDetail} (ErrCode: {ErrCodeHex})");
+                }
+                else if (!fb.HasFault && _prevHadFault)
+                {
+                    _prevHadFault = false;
+                    AddLog("INFO", "硬件恢复", "灵巧手硬件故障状态已恢复正常");
+                }
+                RgbStateText = fb.RgbState switch
+                {
+                    0 => "0 (待机模式)",
+                    1 => "1 (正常运行)",
+                    2 => "2 (告警快闪)",
+                    _ => fb.RgbState.ToString()
+                };
+                PumpStateText = fb.PumpState == 1 ? "开启 (工作运行)" : "关闭 (待机停机)";
+
+                for (int i = 0; i < 5; i++)
+                {
+                    if (i < Joints.Count)
+                    {
+                        Joints[i].CurrentAngleDeg = fb.AnglesDeg[i];
+                        Joints[i].CurrentMa = fb.CurrentsMa[i];
+                        Joints[i].TemperatureDegC = fb.TemperaturesDegC[i];
+
+                        if (i < 3)
+                        {
+                            Joints[i].Strain1 = fb.Strain1[i];
+                            Joints[i].Strain2 = fb.Strain2[i];
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _isUiUpdating, 0);
+            }
+        });
+    }
+
+    private string ParseFaultSummary(HandStatusFeedback fb)
+    {
+        if (!fb.HasFault) return "正常无故障";
+
+        var sb = new StringBuilder();
+        if (fb.IsBusOverVoltage) sb.Append("母线过压(>28V) ");
+        if (fb.IsBusUnderVoltage) sb.Append("母线欠压(<20V) ");
+        if (fb.IsOverTemperature) sb.Append("腔体超温(>65℃) ");
+        if (fb.IsUsbTimeout) sb.Append("USB离线超时 ");
+        if (fb.IsJoint0OverCurrent) sb.Append("J1堵转过流 ");
+        if (fb.IsJoint1OverCurrent) sb.Append("J2堵转过流 ");
+        if (fb.IsJoint2OverCurrent) sb.Append("J3堵转过流 ");
+        if (fb.IsJoint3OverCurrent) sb.Append("J4堵转过流 ");
+        if (fb.IsJoint4OverCurrent) sb.Append("J5堵转过流 ");
+        if (sb.Length == 0 && fb.SysStateRaw == 0xFF) sb.Append("系统保护锁死");
+
+        return sb.ToString().Trim();
+    }
+
+    private int _isSyncingTargets = 0;
+
+    public void SyncTargetsToWorker()
+    {
+        if (Interlocked.CompareExchange(ref _isSyncingTargets, 1, 0) != 0)
+        {
+            return;
+        }
+
+        try
+        {
+            short[] targets = new short[5];
+            for (int i = 0; i < 5; i++)
+            {
+                if (i < Joints.Count)
+                {
+                    targets[i] = (short)Math.Round(Joints[i].TargetAngleDeg * 100.0);
+                }
+            }
+            _worker.SetTargets(targets, ControlMode);
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _isSyncingTargets, 0);
+        }
+    }
+
+    [RelayCommand]
+    private void SwitchToWebSocket()
+    {
+        string portStr = string.IsNullOrWhiteSpace(BackendPort) ? "5000" : BackendPort.Trim();
+        string url = $"ws://127.0.0.1:{portStr}/ws";
+        _worker.SwitchChannel(CommunicationChannel.WebSocket, url);
+        ActiveChannelName = $"后端中继 (端口 {portStr})";
+        AddLog("INFO", "通信通道", $"【通信模式切换】已切换至后端 WebSocket 通道: {url}");
+    }
+
+    [RelayCommand]
+    private void SwitchToUsbDirect()
+    {
+        _worker.SwitchChannel(CommunicationChannel.DirectUsb);
+        ActiveChannelName = "原生免驱 USB 直连";
+        AddLog("INFO", "通信通道", "【通信模式切换】已切换至原生 USB HID 直连通道 (VID:0x0483, PID:0x5750)");
+    }
+
+    [RelayCommand]
+    private void ReconnectComm()
+    {
+        string portStr = string.IsNullOrWhiteSpace(BackendPort) ? "5000" : BackendPort.Trim();
+        string url = $"ws://127.0.0.1:{portStr}/ws";
+        _worker.SwitchChannel(_worker.ChannelMode, url);
+        ActiveChannelName = _worker.ActiveChannel == CommunicationChannel.WebSocket
+            ? $"后端中继 (端口 {portStr})"
+            : "原生免驱 USB 直连";
+        AddLog("INFO", "通信通道", $"【通信刷新】已触发通信通道重新自检与连接 ({ActiveChannelName})");
+    }
+
+    [RelayCommand]
+    private void KillPythonBackend()
+    {
+        try
+        {
+            var processes = System.Diagnostics.Process.GetProcessesByName("python");
+            int count = 0;
+            foreach (var p in processes)
+            {
+                try
+                {
+                    p.Kill();
+                    count++;
+                }
+                catch { }
+            }
+            AddLog("WARN", "进程管理", $"已终止 {count} 个 Python 进程，后台 USB/端口占用已完全释放！正在切换至 USB 原生直连...");
+            SwitchToUsbDirect();
+        }
+        catch (Exception ex)
+        {
+            AddLog("ERROR", "进程管理", $"终止 Python 进程失败: {ex.Message}");
+        }
+    }
+
+    public void PostJointEnable(byte mask)
+    {
+        _worker.PostSysCtrl(ProtocolConstants.SysCtrlEnable, mask);
+    }
+
+    [RelayCommand]
+    private void StartPositionControl()
+    {
+        ControlMode = ProtocolConstants.CtrlModePosition;
+
+        // 1. 无缝接管：将此前未使能/卸力的关节目标角度同步为当前物理实测角度，防止切入闭环时突跳
+        Interlocked.Exchange(ref _isSyncingTargets, 1);
+        try
+        {
+            foreach (var joint in Joints)
+            {
+                if (!joint.IsJointEnabled)
+                {
+                    joint.TargetAngleDeg = joint.CurrentAngleDeg;
+                    joint.IsJointEnabled = true;
+                }
+            }
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _isSyncingTargets, 0);
+        }
+
+        // 2. 下发整机使能与位置控制模式指令
+        _worker.PostSysCtrl(ProtocolConstants.SysCtrlEnable, ProtocolConstants.JointMaskAll);
+
+        // 3. 立即下发 5 自由度目标控制报文
+        SyncTargetsToWorker();
+
+        LogStatusText = "已切入【位置控制模式 (Position)】，全手 5 关节进入闭环位置跟踪状态";
+        AddLog("CMD", "控制模式", "下发【位置控制 (Position Mode)】命令 (ctrlMode=0x01, SysState=0x01, 全部关节闭环位置跟踪)");
+    }
+
+    [RelayCommand]
+    private void Enable()
+    {
+        // 标记正在同步，避免 TargetAngleDeg 赋值触发 PropertyChanged 时二次进入
+        Interlocked.Exchange(ref _isSyncingTargets, 1);
+        try
+        {
+            // 无缝接管：使能前，将所有关节的目标角度同步为当前实测物理角度，杜绝使能瞬间突跳打齿
+            foreach (var joint in Joints)
+            {
+                joint.TargetAngleDeg = joint.CurrentAngleDeg;
+                joint.IsJointEnabled = true;
+            }
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _isSyncingTargets, 0);
+        }
+        SyncTargetsToWorker();
+
+        _worker.PostSysCtrl(ProtocolConstants.SysCtrlEnable, ProtocolConstants.JointMaskAll);
+        AddLog("CMD", "控制指令", "下发【整机伺服使能 (All Enable)】命令 (SysState=0x01, 全部 5 关节无缝进入位置闭环控制)");
+    }
+
+    [RelayCommand]
+    private void Disable()
+    {
+        foreach (var joint in Joints)
+        {
+            joint.IsJointEnabled = false;
+        }
+        _worker.PostSysCtrl(ProtocolConstants.SysCtrlDisable, ProtocolConstants.JointMaskAll);
+        AddLog("WARN", "控制指令", "下发【整机失能卸力 (All Disable)】命令 (SysState=0x00, 电机进入高阻态卸力，全部关节可被外力自由拨动)");
+    }
+
+    [RelayCommand]
+    private void EnableJoint(JointState? joint)
+    {
+        if (joint == null) return;
+        byte mask = (byte)(1 << joint.Index);
+
+        // 无缝接管：使能瞬间将目标角度对齐到当前实测物理角度
+        Interlocked.Exchange(ref _isSyncingTargets, 1);
+        try
+        {
+            joint.TargetAngleDeg = joint.CurrentAngleDeg;
+            joint.IsJointEnabled = true;
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _isSyncingTargets, 0);
+        }
+        SyncTargetsToWorker();
+
+        _worker.PostSysCtrl(ProtocolConstants.SysCtrlEnable, mask);
+        AddLog("CMD", "控制指令", $"下发【{joint.Name} 独立闭环使能】命令 (mask=0x{mask:X2})，当前角度 {joint.CurrentAngleDeg:F1}° 无缝切入位置闭环控制");
+    }
+
+    [RelayCommand]
+    private void DisableJoint(JointState? joint)
+    {
+        if (joint == null) return;
+        byte mask = (byte)(1 << joint.Index);
+
+        joint.IsJointEnabled = false;
+        _worker.PostSysCtrl(ProtocolConstants.SysCtrlDisable, mask);
+        AddLog("WARN", "控制指令", $"下发【{joint.Name} 独立失能卸力】命令 (mask=0x{mask:X2})，电机卸力进入高阻态，关节可被外力手动自由拨动");
+    }
+
+    [RelayCommand]
+    private void ToggleJointEnable(JointState? joint)
+    {
+        if (joint == null) return;
+        if (joint.IsJointEnabled)
+        {
+            DisableJoint(joint);
+        }
+        else
+        {
+            EnableJoint(joint);
+        }
+    }
+
+    [RelayCommand]
+    private void ClearFault()
+    {
+        _worker.PostSysCtrl(ProtocolConstants.SysCtrlClearFault);
+        AddLog("CMD", "控制指令", "下发【清除系统故障 (Clear Fault)】命令 (SysState=0x02)");
+    }
+
+    [RelayCommand]
+    private void EmergencyStop()
+    {
+        StopAutoBend();
+        StopSequence();
+        foreach (var j in Joints)
+        {
+            j.IsJointEnabled = false;
+        }
+        _worker.EmergencyStop();
+        AddLog("ERROR", "系统急停", "🚨 触发用户软件急停 (E-STOP)！已强制切断驱动动力并停止所有运行测试！");
+    }
+
+    [RelayCommand]
+    private void ZeroCalibAll()
+    {
+        _worker.PostZeroCalib(0);
+        AddLog("CMD", "标定指令", "下发【全手广播绝对零位标定 (0x00)】命令");
+    }
+
+    [RelayCommand]
+    private void ZeroCalibJoint(int index)
+    {
+        byte nodeId = (byte)(index + 1);
+        _worker.PostZeroCalib(nodeId);
+        AddLog("CMD", "标定指令", $"下发【关节 J{nodeId} 独立绝对零位标定】命令");
+    }
+
+    [RelayCommand]
+    private void ResetAllTargetsToZero()
+    {
+        StopAutoBend();
+        StopSequence();
+        foreach (var joint in Joints)
+        {
+            joint.TargetAngleDeg = 0;
+        }
+        SyncTargetsToWorker();
+        AddLog("CMD", "目标复位", "操作: 所有 5 关节目标角度归零 (0°)");
+    }
+
+    [RelayCommand]
+    private void ToggleWaveformPause()
+    {
+        IsWaveformPaused = !IsWaveformPaused;
+        LogStatusText = IsWaveformPaused ? "示波器波形采样已冻结/暂停" : "示波器波形采样已恢复实时刷新";
+    }
+
+    // =========================================================================
+    // 自动化往复弯曲测试 (移植 auto_bend.py)
+    // =========================================================================
+    [RelayCommand]
+    private void StartAutoBend()
+    {
+        if (IsAutoBending) return;
+        IsAutoBending = true;
+        _autoBendCts = new CancellationTokenSource();
+        var token = _autoBendCts.Token;
+
+        LogStatusText = $"启动自动化往复测试: 模式={AutoBendMode}, 幅值=±{AutoBendAmplitude}°, 周期={AutoBendPeriodSec}s";
+
+        Task.Run(async () =>
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            double lastSentAngle = -9999.0;
+
+            while (!token.IsCancellationRequested)
+            {
+                double t = sw.Elapsed.TotalSeconds;
+                double period = Math.Max(0.5, AutoBendPeriodSec);
+                double angle = 0;
+
+                if (AutoBendMode.Contains("Sine"))
+                {
+                    // 正弦平滑往复：在极限角度平滑减速，保护机械指节
+                    angle = AutoBendAmplitude * Math.Sin(2 * Math.PI * t / period);
+                }
+                else if (AutoBendMode.Contains("Triangle"))
+                {
+                    // 匀速三角波
+                    double cycleT = (t % period) / period;
+                    angle = (cycleT < 0.5) 
+                        ? -AutoBendAmplitude + 4 * AutoBendAmplitude * cycleT 
+                        : AutoBendAmplitude - 4 * AutoBendAmplitude * (cycleT - 0.5);
+                }
+                else
+                {
+                    // 硬件S型端点往复 (利用 TMC6460 内部 8 点硬件加减速轨迹发生器，端点间丝滑自适应运行，绝无微抖卡顿)
+                    double halfPeriod = period / 2.0;
+                    angle = ((t % period) < halfPeriod) ? AutoBendAmplitude : -AutoBendAmplitude;
+                }
+
+                // 仅当目标角度发生有效变动时才下发通信 (端点往复模式下每个半周期仅单次写入目标，完全依托硬件 Ramper 平滑规划)
+                double roundedAngle = Math.Round(angle, 1);
+                if (Math.Abs(roundedAngle - lastSentAngle) >= 0.05)
+                {
+                    lastSentAngle = roundedAngle;
+
+                    _ = Application.Current?.Dispatcher?.InvokeAsync(() =>
+                    {
+                        for (int i = 0; i < 3; i++) // J1~J3 弯曲
+                        {
+                            if (AutoBendFingerTarget == 0 || AutoBendFingerTarget == (i + 1))
+                            {
+                                Joints[i].TargetAngleDeg = roundedAngle;
+                            }
+                        }
+                    });
+
+                    SyncTargetsToWorker();
+                }
+
+                await Task.Delay(25, token).ConfigureAwait(false); // 40Hz 控制更新节拍
+            }
+
+            // 平滑回零保护
+            _ = Application.Current?.Dispatcher?.InvokeAsync(() =>
+            {
+                foreach (var joint in Joints) joint.TargetAngleDeg = 0;
+            });
+            SyncTargetsToWorker();
+        }, token);
+    }
+
+    [RelayCommand]
+    private void StopAutoBend()
+    {
+        if (!IsAutoBending) return;
+        _autoBendCts?.Cancel();
+        IsAutoBending = false;
+        LogStatusText = "自动化往复测试已停止，关节目标平滑归零";
+    }
+
+    // =========================================================================
+    // 动作序列编排与执行 (参考因时灵巧手动作序列)
+    // =========================================================================
+    [RelayCommand]
+    private void RunSequence()
+    {
+        if (IsRunningSequence) return;
+        IsRunningSequence = true;
+        _sequenceCts = new CancellationTokenSource();
+        var token = _sequenceCts.Token;
+
+        LogStatusText = "开始执行动作序列...";
+
+        Task.Run(async () =>
+        {
+            while (!token.IsCancellationRequested)
+            {
+                for (int s = 0; s < SequenceSteps.Count; s++)
+                {
+                    if (token.IsCancellationRequested) break;
+                    var step = SequenceSteps[s];
+
+                    _ = Application.Current?.Dispatcher?.InvokeAsync(() =>
+                    {
+                        CurrentSequenceStepIndex = step.StepIndex;
+                        Joints[0].TargetAngleDeg = step.AngleJ1;
+                        Joints[1].TargetAngleDeg = step.AngleJ2;
+                        Joints[2].TargetAngleDeg = step.AngleJ3;
+                        Joints[3].TargetAngleDeg = step.AngleJ4;
+                        Joints[4].TargetAngleDeg = step.AngleJ5;
+                    });
+
+                    SyncTargetsToWorker();
+                    LogStatusText = $"执行序列 Step {step.StepIndex}: J1={step.AngleJ1}°, 延时={step.DelayMs}ms";
+
+                    await Task.Delay(Math.Max(50, step.DelayMs), token).ConfigureAwait(false);
+                }
+            }
+        }, token);
+    }
+
+    [RelayCommand]
+    private void StopSequence()
+    {
+        if (!IsRunningSequence) return;
+        _sequenceCts?.Cancel();
+        IsRunningSequence = false;
+        LogStatusText = "动作序列已终止";
+    }
+
+    [ObservableProperty]
+    private string _lastProjectPath = string.Empty;
+
+    [RelayCommand]
+    private void SaveSequence()
+    {
+        try
+        {
+            var dlg = new SaveFileDialog
+            {
+                Title = "保存灵巧手离线动作序列工程",
+                Filter = "动作序列工程 (*.json)|*.json|所有文件 (*.*)|*.*",
+                DefaultExt = ".json",
+                FileName = $"hand_sequence_{DateTime.Now:yyyyMMdd_HHmmss}.json",
+                InitialDirectory = !string.IsNullOrEmpty(LastProjectPath) && Directory.Exists(Path.GetDirectoryName(LastProjectPath))
+                    ? Path.GetDirectoryName(LastProjectPath)
+                    : AppDomain.CurrentDomain.BaseDirectory
+            };
+
+            if (dlg.ShowDialog() == true)
+            {
+                string json = JsonSerializer.Serialize(SequenceSteps, new JsonSerializerOptions { WriteIndented = true });
+                File.WriteAllText(dlg.FileName, json, Encoding.UTF8);
+                LastProjectPath = dlg.FileName;
+                LogStatusText = $"动作序列已成功保存至工程文件: {dlg.FileName}";
+            }
+        }
+        catch (Exception ex)
+        {
+            LogStatusText = $"保存动作序列工程失败: {ex.Message}";
+        }
+    }
+
+    [RelayCommand]
+    private void LoadSequence()
+    {
+        try
+        {
+            var dlg = new OpenFileDialog
+            {
+                Title = "打开灵巧手离线动作序列工程文件",
+                Filter = "动作序列工程 (*.json)|*.json|所有文件 (*.*)|*.*",
+                DefaultExt = ".json",
+                InitialDirectory = !string.IsNullOrEmpty(LastProjectPath) && Directory.Exists(Path.GetDirectoryName(LastProjectPath))
+                    ? Path.GetDirectoryName(LastProjectPath)
+                    : AppDomain.CurrentDomain.BaseDirectory
+            };
+
+            if (dlg.ShowDialog() == true)
+            {
+                string json = File.ReadAllText(dlg.FileName, Encoding.UTF8);
+                var steps = JsonSerializer.Deserialize<ObservableCollection<ActionStep>>(json);
+                if (steps != null && steps.Count > 0)
+                {
+                    SequenceSteps.Clear();
+                    foreach (var st in steps) SequenceSteps.Add(st);
+                    LastProjectPath = dlg.FileName;
+                    LogStatusText = $"已成功从工程文件恢复 {steps.Count} 步动作序列: {dlg.FileName}";
+                }
+                else
+                {
+                    LogStatusText = "工程文件解析为空或格式不匹配";
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            LogStatusText = $"载入动作序列失败: {ex.Message}";
+        }
+    }
+
+    [RelayCommand]
+    private void OpenProjectFolder()
+    {
+        try
+        {
+            string folder = !string.IsNullOrEmpty(LastProjectPath) && File.Exists(LastProjectPath)
+                ? Path.GetDirectoryName(LastProjectPath)!
+                : AppDomain.CurrentDomain.BaseDirectory;
+
+            if (Directory.Exists(folder))
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = folder,
+                    UseShellExecute = true
+                });
+                LogStatusText = $"已打开工程目录: {folder}";
+            }
+        }
+        catch (Exception ex)
+        {
+            LogStatusText = $"打开工程目录失败: {ex.Message}";
+        }
+    }
+
+    [RelayCommand]
+    private void ClearLogs()
+    {
+        AllLogs.Clear();
+        FilteredLogs.Clear();
+        AddLog("INFO", "日志系统", "已清空工作与运行历史日志");
+    }
+
+    [RelayCommand]
+    private void CopyLogs()
+    {
+        try
+        {
+            var sb = new StringBuilder();
+            foreach (var log in FilteredLogs)
+            {
+                sb.AppendLine($"[{log.TimeString}] [{log.Level}] [{log.Source}] {log.Message}");
+            }
+            Clipboard.SetText(sb.ToString());
+            LogStatusText = "已成功复制当前筛选日志至剪贴板";
+        }
+        catch (Exception ex)
+        {
+            LogStatusText = $"复制失败: {ex.Message}";
+        }
+    }
+
+    [RelayCommand]
+    private void ExportLogs()
+    {
+        try
+        {
+            var dlg = new SaveFileDialog
+            {
+                Title = "导出灵巧手工作运行日志",
+                Filter = "日志文本文件 (*.txt)|*.txt|日志文件 (*.log)|*.log|所有文件 (*.*)|*.*",
+                DefaultExt = ".txt",
+                FileName = $"hand_log_{DateTime.Now:yyyyMMdd_HHmmss}.txt"
+            };
+
+            if (dlg.ShowDialog() == true)
+            {
+                var sb = new StringBuilder();
+                sb.AppendLine("================================================================================");
+                sb.AppendLine("三指五自由度便携上位机 工作与系统运行日志");
+                sb.AppendLine($"导出时间: {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
+                sb.AppendLine($"设备状态: {(IsConnected ? "已连接" : "未连接")}, RX: {TotalRxPackets}, TX: {TotalTxPackets}");
+                sb.AppendLine("================================================================================\n");
+
+                foreach (var log in FilteredLogs)
+                {
+                    sb.AppendLine($"[{log.TimeString}] [{log.Level,-5}] [{log.Source,-6}] {log.Message}");
+                }
+
+                File.WriteAllText(dlg.FileName, sb.ToString(), Encoding.UTF8);
+                AddLog("INFO", "日志系统", $"工作日志已成功导出至: {dlg.FileName}");
+            }
+        }
+        catch (Exception ex)
+        {
+            LogStatusText = $"导出日志失败: {ex.Message}";
+        }
+    }
+
+    public void Dispose()
+    {
+        StopAutoBend();
+        StopSequence();
+        _worker.Dispose();
+    }
+}

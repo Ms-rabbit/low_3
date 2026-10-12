@@ -4,16 +4,10 @@
     <meta charset="UTF-8">
     <title>Bionic Hand Visualizer</title>
     <link rel="stylesheet" href="style.css?v=20260903_3">
-    <script type="importmap">
-        {
-            "imports": {
-                "three": "https://esm.sh/three@0.160.0",
-                "three/addons/": "https://esm.sh/three@0.160.0/examples/jsm/",
-                "three/examples/": "https://esm.sh/three@0.160.0/examples/",
-                "urdf-loader": "https://esm.sh/urdf-loader@0.12.1?external=three"
-            }
-        }
-    </script>
+    <!-- 本地离线 3D 依赖库，毫秒级本地加载，彻底摆脱外部 CDN 延迟与断网影响 -->
+    <script src="libs/three.min.js"></script>
+    <script src="libs/OrbitControls.js"></script>
+    <script src="libs/URDFLoader.js"></script>
 </head>
 <body>
     <div id="ui-container">
@@ -109,6 +103,39 @@
                 </div>
             </div>
         </div>
+
+        <!-- NEW SENSORS PANEL -->
+        <div class="panel">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; border-bottom: 1px solid rgba(255, 255, 255, 0.1); padding-bottom: 6px;">
+                <h2 style="margin: 0; border: none; padding: 0;">System Sensors (传感器状态)</h2>
+            </div>
+            <div class="feedback-grid" style="font-size: 0.8rem;">
+                <div class="feedback-item">
+                    <span class="fb-label">Master:</span>
+                    <span class="mono" style="color:#aaa;">RGB: <span id="fb-rgb">0</span> | Pump: <span id="fb-pump">0</span></span>
+                </div>
+                <div class="feedback-item">
+                    <span class="fb-label">J1 (Bend 1):</span>
+                    <span class="mono" style="color:#aaa;">Tmp: <span id="fb-t0">0</span>°C | Str: <span id="fb-s1-0">0</span>, <span id="fb-s2-0">0</span></span>
+                </div>
+                <div class="feedback-item">
+                    <span class="fb-label">J2 (Bend 2):</span>
+                    <span class="mono" style="color:#aaa;">Tmp: <span id="fb-t1">0</span>°C | Str: <span id="fb-s1-1">0</span>, <span id="fb-s2-1">0</span></span>
+                </div>
+                <div class="feedback-item">
+                    <span class="fb-label">J3 (Bend 3):</span>
+                    <span class="mono" style="color:#aaa;">Tmp: <span id="fb-t2">0</span>°C | Str: <span id="fb-s1-2">0</span>, <span id="fb-s2-2">0</span></span>
+                </div>
+                <div class="feedback-item">
+                    <span class="fb-label">J4 (Wave 1):</span>
+                    <span class="mono" style="color:#aaa;">Tmp: <span id="fb-t3">0</span>°C</span>
+                </div>
+                <div class="feedback-item">
+                    <span class="fb-label">J5 (Wave 2):</span>
+                    <span class="mono" style="color:#aaa;">Tmp: <span id="fb-t4">0</span>°C</span>
+                </div>
+            </div>
+        </div>
     </div>
 
     <!-- 实时角度曲线示波器 (默认初始化在最右下角，最高层级防遮挡) -->
@@ -149,15 +176,16 @@
         <div class="canvas-wrapper">
             <canvas id="angle-canvas" width="628" height="260"></canvas>
         </div>
+        <div style="margin-top: 10px;" class="canvas-wrapper">
+            <div style="font-size: 0.75rem; color: #778899; text-align: center; margin-bottom: 5px;">传感器曲线 (实线:温度 | 虚线:弯曲应变1)</div>
+            <canvas id="sensor-canvas" width="628" height="150"></canvas>
+        </div>
     </div>
     
     <div id="3d-container"></div>
 
-    <script type="module">
-        import * as THREE from 'three';
-        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-        import URDFLoader from 'urdf-loader';
-        
+    <script>
+        // 3D 机械手模型渲染模块
         const container = document.getElementById('3d-container');
         const scene = new THREE.Scene();
         scene.background = new THREE.Color(0x0f0f13);
@@ -168,7 +196,7 @@
         renderer.setSize(window.innerWidth, window.innerHeight);
         container.appendChild(renderer.domElement);
 
-        const controls = new OrbitControls(camera, renderer.domElement);
+        const controls = new THREE.OrbitControls(camera, renderer.domElement);
         controls.target.set(0, 0.05, 0);
         controls.update();
 
@@ -214,7 +242,12 @@
         const sysState = document.getElementById('sys-state');
         const errCode = document.getElementById('err-code');
 
-        ws.onopen = () => console.log("WS Connected");
+        ws.onopen = () => {
+            console.log("WS Connected");
+            // 连接建立瞬间立即主动下发一次目标查询指令，触发 MCU 立即回传最新状态，解决 Unknown 卡顿
+            const targets = sliders.map(s => parseInt(s.value) * 100);
+            sendCmd('target', { targets });
+        };
         ws.onmessage = (event) => {
             const data = JSON.parse(event.data);
             if (data.type === 'status') {
@@ -237,11 +270,38 @@
                         }
                     });
 
+                    // 填充额外传感器数据
+                    if (data.temp && data.temp.length >= 5) {
+                        for (let i=0; i<5; i++) {
+                            const el = document.getElementById(`fb-t${i}`);
+                            if (el) el.textContent = data.temp[i];
+                        }
+                    }
+                    if (data.strain1 && data.strain2 && data.strain1.length >= 3) {
+                        for (let i=0; i<3; i++) {
+                            const e1 = document.getElementById(`fb-s1-${i}`);
+                            const e2 = document.getElementById(`fb-s2-${i}`);
+                            if (e1) e1.textContent = data.strain1[i];
+                            if (e2) e2.textContent = data.strain2[i];
+                        }
+                    }
+                    if (data.rgb_state !== undefined) {
+                        const el = document.getElementById('fb-rgb');
+                        if (el) el.textContent = data.rgb_state;
+                    }
+                    if (data.pump_state !== undefined) {
+                        const el = document.getElementById('fb-pump');
+                        if (el) el.textContent = data.pump_state;
+                    }
+
                     // 2. 将数据推入示波器历史缓冲区进行曲线实时绘制 (包含实际反馈值与当前目标设定值)
                     if (!chartPaused) {
                         chartHistory.push({
                             time: Date.now(),
                             angles: [...data.angles_deg],
+                            currents: data.currents_raw ? [...data.currents_raw] : [0,0,0,0,0],
+                            temp: data.temp ? [...data.temp] : [0,0,0,0,0],
+                            strain1: data.strain1 ? [...data.strain1] : [0,0,0],
                             targets: sliders.map(s => parseFloat(s.value))
                         });
                         if (chartHistory.length > MAX_CHART_POINTS) {
@@ -341,11 +401,19 @@
         const btnChartClear = document.getElementById('btn-chart-clear');
         const channelTags = document.querySelectorAll('.channel-tag');
 
-        const MAX_CHART_POINTS = 200;
+        const MAX_CHART_POINTS = 300;
         const chartHistory = [];
         const channelColors = ['#00f3ff', '#00ff80', '#ffaa00', '#ff3399', '#b366ff'];
         const channelVisible = [true, true, true, true, true];
         let chartPaused = false;
+        let canvasNeedsResize = true;
+        window.addEventListener('resize', () => { canvasNeedsResize = true; });
+
+        // X轴自适应点位映射：点数较少时自动展开填满，达到上限时平滑滚动
+        function getPlotX(i, padLeft, plotW, total) {
+            const denom = Math.max(1, Math.min(MAX_CHART_POINTS - 1, Math.max(30, total - 1)));
+            return padLeft + (i / denom) * plotW;
+        }
 
         // 通道图例点击切换显示/隐藏
         channelTags.forEach(tag => {
@@ -425,6 +493,7 @@
 
             window.addEventListener('mouseup', () => {
                 isDragging = false;
+                canvasNeedsResize = true;
             });
         }
 
@@ -442,6 +511,7 @@
                     btnChartMax.textContent = '⛶ 放大';
                     chartPanel.style.width = '660px';
                 }
+                canvasNeedsResize = true;
             };
         }
 
@@ -451,6 +521,7 @@
                 chartPanel.style.bottom = 'auto';
                 chartPanel.style.right = '20px';
                 chartPanel.style.top = '20px';
+                canvasNeedsResize = true;
             };
         }
         if (btnSnapBR) {
@@ -459,6 +530,7 @@
                 chartPanel.style.top = 'auto';
                 chartPanel.style.right = '20px';
                 chartPanel.style.bottom = '20px';
+                canvasNeedsResize = true;
             };
         }
 
@@ -497,16 +569,112 @@
             });
         }
 
+        // 传感器曲线渲染 (与主曲线保持同步)
+        function renderSensors() {
+            const sensorCanvas = document.getElementById('sensor-canvas');
+            if (!sensorCanvas) return;
+            const ctx = sensorCanvas.getContext('2d');
+            const dpr = window.devicePixelRatio || 1;
+            if (canvasNeedsResize) {
+                const rect = sensorCanvas.getBoundingClientRect();
+                if (sensorCanvas.width !== Math.round(rect.width * dpr) || sensorCanvas.height !== Math.round(rect.height * dpr)) {
+                    sensorCanvas.width = Math.round(rect.width * dpr);
+                    sensorCanvas.height = Math.round(rect.height * dpr);
+                }
+            }
+            const w = sensorCanvas.width;
+            const h = sensorCanvas.height;
+            ctx.clearRect(0, 0, w, h);
+
+            const padLeft = 38 * dpr;
+            const padRight = 12 * dpr;
+            const padTop = 16 * dpr;
+            const padBottom = 16 * dpr;
+            const plotW = w - padLeft - padRight;
+            const plotH = h - padTop - padBottom;
+
+            // 动态极值计算 (为传感器数据，比如 0~2000 等，先给个默认范围)
+            let minY = 0;
+            let maxY = 1000;
+            for (let i = 0; i < chartHistory.length; i++) {
+                for (let ch = 0; ch < 5; ch++) {
+                    if (channelVisible[ch]) {
+                        if (chartHistory[i].temp && chartHistory[i].temp[ch] > maxY) maxY = chartHistory[i].temp[ch];
+                        if (chartHistory[i].strain1 && ch < 3 && chartHistory[i].strain1[ch] > maxY) maxY = chartHistory[i].strain1[ch];
+                    }
+                }
+            }
+            maxY = Math.ceil(maxY * 1.2); // 留点余量
+            if (maxY < 100) maxY = 100;
+            
+            const getY = (val) => padTop + plotH - ((val - minY) / (maxY - minY)) * plotH;
+
+            // 背景网格线
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+            ctx.lineWidth = 1 * dpr;
+            ctx.fillStyle = '#666';
+            ctx.font = `${9 * dpr}px sans-serif`;
+            ctx.textAlign = 'right';
+            ctx.textBaseline = 'middle';
+            const ticks = [minY, maxY/2, maxY];
+            ticks.forEach(val => {
+                const y = getY(val);
+                ctx.beginPath();
+                ctx.moveTo(padLeft, y);
+                ctx.lineTo(w - padRight, y);
+                ctx.stroke();
+                ctx.fillText(Math.round(val), padLeft - 6 * dpr, y);
+            });
+
+            // 绘制
+            if (chartHistory.length > 1) {
+                for (let ch = 0; ch < 5; ch++) {
+                    if (!channelVisible[ch]) continue;
+                    
+                    // 温度曲线 (实线)
+                    ctx.strokeStyle = channelColors[ch];
+                    ctx.lineWidth = 1.2 * dpr;
+                    ctx.setLineDash([]);
+                    ctx.beginPath();
+                    for (let i = 0; i < chartHistory.length; i++) {
+                        const x = getPlotX(i, padLeft, plotW, chartHistory.length);
+                        const v = chartHistory[i].temp ? chartHistory[i].temp[ch] : 0;
+                        if (i === 0) ctx.moveTo(x, getY(v));
+                        else ctx.lineTo(x, getY(v));
+                    }
+                    ctx.stroke();
+                    
+                    // 应变片曲线 (虚线，只有前三个有)
+                    if (ch < 3) {
+                        ctx.setLineDash([4 * dpr, 4 * dpr]);
+                        ctx.beginPath();
+                        for (let i = 0; i < chartHistory.length; i++) {
+                            const x = getPlotX(i, padLeft, plotW, chartHistory.length);
+                            const v = chartHistory[i].strain1 ? chartHistory[i].strain1[ch] : 0;
+                            if (i === 0) ctx.moveTo(x, getY(v));
+                            else ctx.lineTo(x, getY(v));
+                        }
+                        ctx.stroke();
+                        ctx.setLineDash([]);
+                    }
+                }
+            }
+        }
+
         // 曲线渲染主循环 (60FPS Canvas 平滑绘制)
         function renderChart() {
             requestAnimationFrame(renderChart);
+            renderSensors();
             if (!chartCtx || !angleCanvas) return;
 
             const dpr = window.devicePixelRatio || 1;
-            const rect = angleCanvas.getBoundingClientRect();
-            if (angleCanvas.width !== Math.round(rect.width * dpr) || angleCanvas.height !== Math.round(rect.height * dpr)) {
-                angleCanvas.width = Math.round(rect.width * dpr);
-                angleCanvas.height = Math.round(rect.height * dpr);
+            if (canvasNeedsResize) {
+                const rect = angleCanvas.getBoundingClientRect();
+                if (angleCanvas.width !== Math.round(rect.width * dpr) || angleCanvas.height !== Math.round(rect.height * dpr)) {
+                    angleCanvas.width = Math.round(rect.width * dpr);
+                    angleCanvas.height = Math.round(rect.height * dpr);
+                }
+                canvasNeedsResize = false;
             }
 
             const w = angleCanvas.width;
@@ -578,7 +746,7 @@
                         chartCtx.lineWidth = 1.3 * dpr;
                         chartCtx.beginPath();
                         for (let i = 0; i < chartHistory.length; i++) {
-                            const x = padLeft + (i / (MAX_CHART_POINTS - 1)) * plotW;
+                            const x = getPlotX(i, padLeft, plotW, chartHistory.length);
                             const targetVal = chartHistory[i].targets ? chartHistory[i].targets[ch] : 0;
                             const y = getY(targetVal);
                             if (i === 0) chartCtx.moveTo(x, y);
@@ -596,7 +764,7 @@
                     chartCtx.beginPath();
 
                     for (let i = 0; i < chartHistory.length; i++) {
-                        const x = padLeft + (i / (MAX_CHART_POINTS - 1)) * plotW;
+                        const x = getPlotX(i, padLeft, plotW, chartHistory.length);
                         const y = getY(chartHistory[i].angles[ch]);
 
                         if (i === 0) {
@@ -609,7 +777,7 @@
 
                     // 最新点发光圆点 (Head Dot)
                     const lastIdx = chartHistory.length - 1;
-                    const lastX = padLeft + (lastIdx / (MAX_CHART_POINTS - 1)) * plotW;
+                    const lastX = getPlotX(lastIdx, padLeft, plotW, chartHistory.length);
                     const lastY = getY(chartHistory[lastIdx].angles[ch]);
 
                     chartCtx.fillStyle = channelColors[ch];
@@ -623,12 +791,13 @@
             if (hoverMouseX !== null && chartHistory.length > 0) {
                 const clampX = Math.max(padLeft, Math.min(padLeft + plotW, hoverMouseX));
                 const ratio = (clampX - padLeft) / plotW;
-                const targetIdx = Math.round(ratio * (MAX_CHART_POINTS - 1));
+                const denom = Math.max(1, Math.min(MAX_CHART_POINTS - 1, Math.max(30, chartHistory.length - 1)));
+                const targetIdx = Math.round(ratio * denom);
                 const sampleIdx = Math.max(0, Math.min(chartHistory.length - 1, targetIdx));
                 const sample = chartHistory[sampleIdx];
 
                 if (sample) {
-                    const snapX = padLeft + (sampleIdx / (MAX_CHART_POINTS - 1)) * plotW;
+                    const snapX = getPlotX(sampleIdx, padLeft, plotW, chartHistory.length);
 
                     // 绘制竖向对准虚线
                     chartCtx.save();
@@ -783,13 +952,13 @@
 
         sliders.forEach(s => s.addEventListener('input', onSliderChange));
 
-        // 添加心跳包：每 500ms 自动发送一次当前的指令，防止底层单片机触发 0x8000 (USB Timeout) 通信中断保护
+        // 保活心跳：每 100ms 向后端同步一次滑块当前设定 (后端 hid_worker 已以 33Hz 自主高频轮询)
         setInterval(() => {
             if (ws.readyState === WebSocket.OPEN) {
                 const targets = sliders.map(s => parseInt(s.value) * 100);
                 sendCmd('target', { targets });
             }
-        }, 500);
+        }, 100);
     </script>
 </body>
 </html>

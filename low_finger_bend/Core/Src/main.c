@@ -62,6 +62,11 @@ int32_t motor_vel = 0;
 int32_t motor_tqe = 0;
 int16_t real_torque=0;
 int16_t real_flux =0;
+
+/* +++ 手指3 自动摆动测试宏开关与参数配置 +++ */
+#define ENABLE_SWING_TEST         0      // 1: 开启自动摆动测试; 0: 关闭测试(恢复正常运行)
+#define SWING_ANGLE_DEG           90.0f   // 目标摆动幅度: ±90.0度
+#define SWING_INTERVAL_MS         2500    // 摆动换向周期: 2500ms (2.5秒)，确保平稳走满行程并停顿观察
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -122,6 +127,10 @@ int main(void)
   uint32_t tick_10ms = HAL_GetTick();
   uint32_t tick_20ms = HAL_GetTick();
   uint32_t tick_50ms = HAL_GetTick();
+#if ENABLE_SWING_TEST
+  uint32_t tick_swing_test = HAL_GetTick(); // 摆动测试专用计时基准
+  int8_t   swing_direction = 1;              // 1 表示下一次切换至 -90度, -1 表示切换至 +90度
+#endif
   
 	
   /* 1. ?? DAC3 Channel 1,????????? */
@@ -164,6 +173,14 @@ int main(void)
 	CAN_App_Init();
 	
   HAL_Delay(150);
+
+#if ENABLE_SWING_TEST
+  /* 手指3摆动测试初始化：将上电当前位置设为0度机械零点，并开始向 +90度 目标运动 */
+  TMC_Set_Motor_Cmd(MOTOR_MODE_ZEROING, 0.0f);
+  TMC_Motor_Execute_1ms();
+  TMC_Set_Motor_Cmd(MOTOR_MODE_POSITION, SWING_ANGLE_DEG);
+  tick_swing_test = HAL_GetTick(); // 刷新测试起始时间戳
+#endif
 
 //TMC_Test_Direct_Run(200.0f);
  //TMC_Test_Direct_Position(180.0f);
@@ -219,6 +236,26 @@ int main(void)
 			  tick_50ms = current_tick;
 
 		}
+
+#if ENABLE_SWING_TEST
+		/* +++ 手指3 自动来回摆动测试 (-90° ~ +90°) 非阻塞分时切换 +++ */
+		if (current_tick - tick_swing_test >= SWING_INTERVAL_MS)
+		{
+			  tick_swing_test = current_tick;
+			  if (swing_direction == 1)
+			  {
+				    // 当前为 +90度，切换目标为 -90度
+				    TMC_Set_Motor_Cmd(MOTOR_MODE_POSITION, -SWING_ANGLE_DEG);
+				    swing_direction = -1;
+			  }
+			  else
+			  {
+				    // 当前为 -90度，切换目标为 +90度
+				    TMC_Set_Motor_Cmd(MOTOR_MODE_POSITION, SWING_ANGLE_DEG);
+				    swing_direction = 1;
+			  }
+		}
+#endif
 
     /* USER CODE END WHILE */
 

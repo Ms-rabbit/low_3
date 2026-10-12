@@ -32,6 +32,8 @@ static volatile uint8_t g_fb_read_idx  = 0;    /* USB中断从此索引读取（
 
 volatile uint8_t g_zero_calib_trigger = 0;
 volatile uint8_t g_zero_calib_node = 0;
+volatile uint32_t g_sys_ctrl_seq = 0;
+volatile uint8_t g_target_out_of_range_err = 0;
 
 /* ============================================================
  * 解析器私有状态
@@ -73,8 +75,9 @@ void Protocol_Init(void)
 
     /* 初始化命令双缓冲区：默认失能，位置模式，目标角度全零 */
     for (int b = 0; b < 2; b++) {
-        g_cmd_buf[b].sys_ctrl  = SYS_CTRL_DISABLE;
-        g_cmd_buf[b].ctrl_mode = CTRL_MODE_POSITION;
+        g_cmd_buf[b].sys_ctrl   = SYS_CTRL_DISABLE;
+        g_cmd_buf[b].joint_mask = 0x1F;
+        g_cmd_buf[b].ctrl_mode  = CTRL_MODE_POSITION;
         for (int i = 0; i < 5; i++) {
             g_cmd_buf[b].target_val[i] = 0;
         }
@@ -94,6 +97,7 @@ void Protocol_Init(void)
 
     g_zero_calib_trigger = 0;
     g_zero_calib_node    = 0;
+    g_target_out_of_range_err = 0;
 }
 
 /* ============================================================
@@ -147,7 +151,8 @@ void Protocol_UpdateFeedback(const Fb_Snapshot_t *snapshot)
  * ============================================================ */
 void Protocol_SendStatusFeedback(void)
 {
-    uint8_t  tx_buf[64] = {0};
+    static uint8_t  tx_buf[64];
+    memset(tx_buf, 0, sizeof(tx_buf));
     uint16_t tx_len     = 0;
 
     Protocol_Header_t *header = (Protocol_Header_t *)tx_buf;
@@ -168,7 +173,14 @@ void Protocol_SendStatusFeedback(void)
     for (int i = 0; i < 5; i++) {
         payload->cur_p[i] = fb->cur_p[i];
         payload->cur_i[i] = fb->cur_i[i];
+        payload->temp[i]  = fb->temp[i];
     }
+    for (int i = 0; i < 3; i++) {
+        payload->strain1[i] = fb->strain1[i];
+        payload->strain2[i] = fb->strain2[i];
+    }
+    payload->rgb_state = fb->rgb_state;
+    payload->pump_state = fb->pump_state;
 
     tx_len = sizeof(Protocol_Header_t) + header->length;
 
@@ -193,17 +205,26 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
     switch (cmd) {
 
         case CMD_SYS_CTRL:
-            if (length == sizeof(Cmd_SysCtrl_Payload_t)) {
+            if (length >= 1) {
                 const Cmd_SysCtrl_Payload_t *p = (const Cmd_SysCtrl_Payload_t *)payload;
+                uint8_t sys_ctrl = p->sys_ctrl;
+                uint8_t joint_mask = (length >= 2 && p->joint_mask != 0) ? p->joint_mask : 0x1F;
+
+                if (sys_ctrl == SYS_CTRL_CLEAR_FAULT) {
+                    g_target_out_of_range_err = 0;
+                }
 
                 /* 写入"非读取侧"命令缓冲区 */
                 uint8_t write_idx = 1u - g_cmd_read_idx;
                 /* 先把当前读侧的内容复制过来，保持其他字段不变 */
                 g_cmd_buf[write_idx] = g_cmd_buf[g_cmd_read_idx];
                 /* 更新本次指令涉及的字段 */
-                g_cmd_buf[write_idx].sys_ctrl = p->sys_ctrl;
+                g_cmd_buf[write_idx].sys_ctrl = sys_ctrl;
+                g_cmd_buf[write_idx].joint_mask = joint_mask;
                 /* 原子发布 */
                 g_cmd_read_idx = write_idx;
+
+                g_sys_ctrl_seq++;
 
                 Protocol_SendStatusFeedback();
             }
@@ -212,6 +233,53 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
         case CMD_TARGET_CTRL:
             if (length == sizeof(Cmd_TargetCtrl_Payload_t)) {
                 const Cmd_TargetCtrl_Payload_t *p = (const Cmd_TargetCtrl_Payload_t *)payload;
+
+                /* 校验 5 个关节的目标角度是否在固件内置软件限位范围内:
+                 * J1~J3 弯曲关节: [-45.00°, +45.00°] (单位 0.01°, 即 [-4500, 4500])
+                 * J4~J5 侧摆关节: [  0.00°, +90.00°] (单位 0.01°, 即 [    0, 9000])
+                 */
+                const int16_t targets[5] = {
+                    p->target_val0,
+                    p->target_val1,
+                    p->target_val2,
+                    p->target_val3,
+                    p->target_val4
+                };
+
+                uint8_t out_of_limit = 0;
+                /* J1~J3 弯曲关节限位检查 */
+                for (int i = 0; i < 3; i++) {
+                    if (targets[i] < JOINT_BEND_MIN_LIMIT_0_01DEG || targets[i] > JOINT_BEND_MAX_LIMIT_0_01DEG) {
+                        out_of_limit = 1;
+                        break;
+                    }
+                }
+                /* J4~J5 侧摆关节限位检查 */
+                if (!out_of_limit) {
+                    for (int i = 3; i < 5; i++) {
+                        if (targets[i] < JOINT_WAVE_MIN_LIMIT_0_01DEG || targets[i] > JOINT_WAVE_MAX_LIMIT_0_01DEG) {
+                            out_of_limit = 1;
+                            break;
+                        }
+                    }
+                }
+
+                if (out_of_limit) {
+                    /* 当目标角度超出限位范围，拒绝执行运动指令，防止机构超程损伤 */
+                    g_target_out_of_range_err = 1;
+
+                    /* 在反馈中置位超限故障码并立即回包，保持当前电机运动目标不变 */
+                    uint8_t fb_idx = 1u - g_fb_read_idx;
+                    g_fb_buf[fb_idx] = g_fb_buf[g_fb_read_idx];
+                    g_fb_buf[fb_idx].err_code |= ERR_TARGET_OUT_OF_RANGE;
+                    g_fb_read_idx = fb_idx;
+
+                    Protocol_SendStatusFeedback();
+                    break;
+                }
+
+                /* 目标角度合法，清除超限标志 */
+                g_target_out_of_range_err = 0;
 
                 /* 写入"非读取侧"命令缓冲区 */
                 uint8_t write_idx = 1u - g_cmd_read_idx;

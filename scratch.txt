@@ -1,0 +1,770 @@
+=== PAGE 92 ===
+ 
+TMC6460 
+Fully-Integrated Field-Oriented Control Brushless 
+DC Driver
+ 
+www.analog.com 
+ 
+Analog Devices | 92
+ 
+The ramp generator is enabled by setting the RAMP_EN bit of the MCC_CONFIG.MOTOR_MOTION register. The ramp 
+mode is configured through the RAMP_MODE bitfield of the same register. 
+Note that a separate MOTION_MODE field in the MCC_CONFIG.MOTOR_MOTION register is available. As described 
+above, this field sets the motion mode of the MCC, which is independent from the ramp mode. Table 30 shows the 
+recommended ramp mode usage for different motion modes. Care should be taken not to use the wrong ramp mode 
+during the velocity or position motion modes, as this can result in unwanted movement of the motor. 
+Table 30. Ramp Generator Usage for Different MOTION_MODE Choices 
+MOTION_MODE CHOICE 
+RAMP GENERATOR USAGE (RAMP_MODE) 
+COMMENT 
+VOLTAGE_EXT 
+RAMP_VELOCITY or RAMP_POSITION 
+Ramp generator needed for motor rotation 
+during open-loop operation. See Open-Loop 
+Motion Modes for details. 
+TORQUE 
+RAMP_VELOCITY or RAMP_POSITION 
+Ramp generator needed for motor rotation 
+during open-loop operation. Not used for 
+closed-loop operation. 
+VELOCITY 
+RAMP_VELOCITY only 
+Velocity feedforward must be disabled. 
+POSITION 
+RAMP_POSITION only 
+Velocity feedforward can be used. 
+Figure 45 shows a block diagram representation of the controller’s input target according to the ramp mode and motion 
+mode. When the ramper generator is enabled, ramper values in the RAMPER.V_ACTUAL and RAMPER.POSITION 
+registers are used as input target values for the velocity and position controllers, respectively. 
+The user-defined target values are always set through the FOC.PID_VELOCITY_TARGET register (for motion mode 
+velocity) and FOC.PID_POSITION_TARGET register (for motion mode position) regardless of whether the ramp 
+generator is enabled or not. For example, when operating in motion mode velocity, the velocity target is defined through 
+PID_VELOCITY_TARGET. If the ramp generator is disabled, then the value in PID_VELOCITY_TARGET is taken directly 
+as an input to the velocity controller. However, if the ramp generator is enabled, the value in PID_VELOCITY_TARGET 
+is taken as input for the ramp generator, and the value in RAMPER.V_ACTUAL (the output of the ramp generator) is then 
+used as input for the velocity controller. 
+ 
+ 
+Figure 45. Ramper Controller Target Value Generation 
+As described in the Current Control Loop and Velocity Control Loop sections, the ramp generator can be used to generate 
+feedforward input for the velocity or the torque controllers. The value in the RAMPER.V_ACTUAL register can be used 
+as input for the velocity controller, while the values in the RAMPER.V_ACTUAL and RAMPER.ACCELERATION registers 
+can be used as input for the torque controller. 
+ 
+ 
+ 
+ 
+ 
+ 
+        
+          
+               
+                       
+               
+                       
+                         
+ 
+                       
+               
+                                       
+     
+                                 
+         
+                       
+       
+                       
+       
+                       
+                      
+ 
+=== PAGE 93 ===
+ 
+TMC6460 
+Fully-Integrated Field-Oriented Control Brushless 
+DC Driver
+ 
+www.analog.com 
+ 
+Analog Devices | 93
+ 
+Ramp Positioning Mode 
+The ramp generator is configured for positioning profiles when setting the field RAMP_MODE = 0b in the 
+MCC_CONFIG.MOTOR_MOTION register. When a new user-defined target position is commanded through the 
+FOC.PID_POSITION_TARGET register, the ramp generator calculates an eight-point velocity ramp that generates a 
+positioning motion profile to reach the target position. 
+The current velocity and position values from the generated profile can be read from the RAMPER.V_ACTUAL and 
+RAMPER.POSITION registers. If the ramp generator is enabled, the value in the RAMPER.POSITION register is used 
+as input for the position controller. 
+The eight-point velocity ramp is generated according to the defined ramp parameters, as described in Table 31. Up to six 
+distinct acceleration and deceleration segments plus a constant velocity segment can be differentiated for the eight-point 
+ramp profiles, as shown in Figure 46. 
+ 
+=== PAGE 94 ===
+ 
+TMC6460 
+Fully-Integrated Field-Oriented Control Brushless 
+DC Driver
+ 
+www.analog.com 
+ 
+Analog Devices | 94
+ 
+Table 31. Position Mode Ramp Parameters 
+REGISTER FIELD 
+SHORT EXPLANATION 
+POSITION 
+Current position value of the ramp generator. It is used as a target for the position controller when the 
+ramp generator is enabled. After a write access to the FOC.PID_POSITION_ACTUAL register, 
+POSITION is automatically overwritten with the new value in PID_POSITION_ACTUAL. 
+V_ACTUAL 
+Read-only current velocity value of the ramp generator. It is used as a target for the velocity controller, 
+or as feedforward input to the position controller when the ramp generator is enabled. 
+ACCELERATION 
+Read-only current acceleration value of the ramp generator. It is optionally used as feedforward input 
+to the torque controller. 
+PID_POSITION_TARGET 
+Part of the FOC.PID_POSITION_TARGET register. 
+Input target position for the ramp generator. After a write access to the 
+FOC.PID_POSITION_ACTUAL register, PID_POSITION_TARGET is overwritten with the new value 
+in PID_POSITION_ACTUAL, unless the KEEP_POS_TARGET bit of the FOC.PID_CONFIG register 
+is set. 
+V_START 
+Initial velocity of the eight-point velocity ramp. Used on motion start or when switching driving 
+direction (crossing velocity of 0). It is an unsigned value; the sign of the current velocity is determined 
+by the relative direction of the position target. 
+V1 
+Velocity value at which the ramp generator switches between A1 and A2 during the acceleration 
+phase or between D2 and D1 during the deceleration phase. It must be bigger than V_START. 
+Alternatively, it can be set to zero if the A1/D1 sections are not needed. It is an unsigned value; the 
+sign of the current velocity is determined by the relative direction of the position target. 
+V2 
+Velocity value at which the ramp generator switches between A2 and A_MAX during the acceleration 
+phase or between D_MAX and D2 during the deceleration phase. It must be bigger than V1. 
+Alternatively, it can be set equal to V1 if the A2/D2 sections are not needed. It is an unsigned value; 
+the sign of the current velocity is determined by the relative direction of the position target. 
+V_MAX 
+Maximum velocity of the eight-point velocity ramp. It must be bigger than V2. It is an unsigned value; 
+the sign of the current velocity is determined by the relative direction of the position target. 
+V_STOP 
+Velocity value right before stopping. Used when reaching the position target or when switching driving 
+direction (crossing velocity of 0). The ramp velocity is not set to V_STOP if |V_ACTUAL| is smaller 
+than V_STOP when the target position is reached. 
+A1 
+Acceleration value between V_START and V1. 
+A2 
+Acceleration value between V1 and V2. 
+A_MAX 
+Acceleration value between V2 and V_MAX. 
+D1 
+Deceleration value between V_START and V1. 
+D2 
+Deceleration value between V1 and V2. 
+D_MAX 
+Deceleration value between V2 and V_MAX. 
+T_ZEROWAIT 
+Part of the RAMPER.TIME_CONFIG register. 
+Hold the velocity at 0 for T_ZEROWAIT × 8.5µs before starting a new movement. The timer starts 
+after reaching the target position, when V_ACTUAL crosses zero, or after a hard/soft stop event. 
+T_VMAX 
+Part of the RAMPER.TIME_CONFIG register. 
+Hold a constant velocity for at least T_VMAX × 8.5µs after reaching V_MAX or before starting any 
+acceleration or deceleration due to a change in the position target, even if the acceleration sign 
+changes. 
+Unless otherwise noted, register fields shown on this table belong to the RAMPER register block. 
+ 
+=== PAGE 95 ===
+ 
+TMC6460 
+Fully-Integrated Field-Oriented Control Brushless 
+DC Driver
+ 
+www.analog.com 
+ 
+Analog Devices | 95
+ 
+Figure 46. Typical Eight-Point Velocity Ramp for Positioning Motion Profiles 
+Early ramp termination occurs when the distance needed for the constant velocity segment (set in the T_VMAX field of 
+the RAMPER.TIME_CONFIG register) and the deceleration phase of the ramp profile exceeds the remaining distance 
+given by the difference of FOC.PID_POSITION_TARGET − RAMPER.POSITION. In this case, an adapted ramp profile 
+is calculated, on which not all sections of the eight-point ramp are executed. Figure 47 examples show this. 
+Figure 47. Adapted Ramp Positioning Profile Examples 
+Changes of the target position in FOC.PID_POSITION_TARGET during an ongoing ramp positioning profile may lead to 
+early ramp termination. Figure 48 illustrates different scenarios. 
+ 
+Figure 48. Possible Adaptations of the Ramp Positioning Profile 
+due to Changes in the Target Position 
+ 
+ 
+                 
+                 
+      
+    
+      
+       
+ 
+  
+     
+          
+                 
+        
+  
+       
+ 
+ 
+                 
+                 
+      
+    
+      
+       
+ 
+  
+     
+          
+                 
+        
+  
+       
+ 
+ 
+                 
+            
+     
+      
+    
+      
+       
+ 
+  
+  
+          
+        
+      
+ 
+ 
+      
+       
+ 
+  
+          
+        
+      
+ 
+ 
+      
+       
+ 
+  
+          
+        
+ 
+ 
+                      
+         
+      
+    
+      
+       
+ 
+  
+     
+        
+  
+      
+      
+                
+                     
+                   
+                     
+                    
+         
+ 
+=== PAGE 96 ===
+ 
+TMC6460 
+Fully-Integrated Field-Oriented Control Brushless 
+DC Driver
+ 
+www.analog.com 
+ 
+Analog Devices | 96
+ 
+Ramp Velocity Mode 
+The ramp generator is configured for velocity profiles when setting the field RAMP_MODE = 1b in the 
+MCC_CONFIG.MOTOR_MOTION register. When a new user-defined target velocity is commanded through the 
+FOC.PID_VELOCITY_TARGET register, the ramp generator calculates a velocity motion profile to reach from the current 
+velocity to the set target velocity. 
+The current velocity value from the generated profile can be read from the RAMPER.V_ACTUAL register. If the ramp 
+generator is enabled, the value in the RAMPER.VELOCITY register is used as input for the velocity controller. 
+The velocity profile is generated according to the defined ramp parameters, as described in Table 32. Note that, in contrast 
+to positioning profiles, there is no distinct deceleration phase for the ramp velocity profiles. Instead, whether the profile is 
+accelerating or decelerating depends only on the magnitude of the target velocity compared to the current velocity. 
+Up to three distinct acceleration/deceleration segments plus a constant velocity segment are generated for the ramp 
+velocity profiles. The constant velocity segment represents only the one defined by the T_VMAX register field. 
+T_ZEROWAIT, V_START, V_STOP, V_MAX, D1, D2, and D_MAX are not used for the ramp velocity profiles. 
+Note that the defined ramp velocity parameters V1 and V2, and the corresponding acceleration/deceleration phases are 
+honored for both velocity signs, even during a single velocity motion profile. For instance, if the current velocity has a 
+value of +𝑣1 ≥ 𝑉2, and a new velocity target of −𝑣1 is set, the following velocity profile sequence is generated: +𝑣1 →
++𝑉2 →+𝑉1 →−𝑉1 →−𝑉2 →−𝑣1. Figure 49 shows this behavior, where two velocity ramp profiles are displayed: one 
+from a velocity of 0 to PID_VELOCITY_TARGET, and a second one from +PID_VELOCITY_TARGET 
+to -PID_VELOCITY_TARGET. It also shows the constant velocity segment defined by the T_VMAX ramp parameter. 
+Table 32. Velocity Mode Ramp Parameters 
+REGISTER FIELD 
+SHORT EXPLANATION 
+POSITION 
+Current position value of the ramp generator. It is used as a target for the position controller when the 
+ramp generator is enabled. After a write access to the FOC.PID_POSITION_ACTUAL register, 
+POSITION is automatically overwritten with the new value in PID_POSITION_ACTUAL. 
+V_ACTUAL 
+ 
+Read-only current velocity value of the ramp generator. It is used as a target for the velocity 
+controller, or as feedforward input to the position controller when the ramp generator is enabled. 
+ACCELERATION 
+Read-only current acceleration value of the ramp generator. It is optionally used as feedforward input 
+to the torque controller. 
+PID_VELOCITY_TARGET 
+Part of the FOC.PID_VELOCITY_TARGET register. 
+Input target velocity for the ramp generator. 
+V1 
+Velocity value at which the ramp generator switches between A1 and A2 during the 
+acceleration/deceleration phase. It must be bigger than V_START. Alternatively, it can be set to zero 
+if the A1 section is not needed. It is an unsigned value; the sign of the current velocity is determined 
+by the relative magnitude of the velocity target. 
+V2 
+Velocity value at which the ramp generator switches between A2 and A_MAX during the 
+acceleration/deceleration phase. It must be bigger than V1. Alternatively, it can be set equal to V1 if 
+the A2 section is not needed. It is an unsigned value; the sign of the current velocity is determined by 
+the relative magnitude of the velocity target. 
+A1 
+Acceleration value between the velocity before starting the ramp profile and V1. 
+A2 
+Acceleration value between V1 and V2. 
+A_MAX 
+Acceleration value between V2 and PID_VELOCITY_TARGET. 
+T_VMAX 
+Part of the RAMPER.TIME_CONFIG register. 
+Hold a constant velocity for at least T_VMAX × 8.5µs after reaching PID_VELOCITY_TARGET or 
+before starting any acceleration/deceleration due to a change in the velocity target, even if the 
+acceleration sign changes. 
+Unless otherwise noted, register fields shown on this table belong to the RAMPER register block. 
+ 
+=== PAGE 97 ===
+ 
+TMC6460 
+Fully-Integrated Field-Oriented Control Brushless 
+DC Driver
+ 
+www.analog.com 
+ 
+Analog Devices | 97
+ 
+ 
+Figure 49. Typical Ramp Velocity Profiles 
+Changes of the target velocity in FOC.PID_VELOCITY_TARGET during an ongoing ramp velocity profile may lead to 
+early ramp termination, as illustrated in Figure 50. Here, the constant velocity sections defined by T_VMAX are used. 
+ 
+Figure 50. Possible Adaptations of the Ramp Velocity Profile due to Changes in the Target Velocity 
+ 
+Open-Loop Real-Word Unit Conversion 
+The TMC6460 can use an internal oscillator or an external clock signal as reference for the system clock fSYS. Velocity 
+and acceleration parameters for the ramp generator are referenced to the system clock. So, it is recommended to use an 
+external quartz oscillator, or to provide an external clock signal from a microcontroller for best stability and reproducibility 
+of the ramp motion profiles. 
+The TMC6460 uses an internal scaling for the ramp generator values. This section provides formulas to convert internal 
+values into real-world units. The conversions provided here are only valid when operating in the open-loop mode, that is, 
+when the ramp generator’s phi_e is used instead of the angle of an external feedback source (when the 
+RAMP_USE_PHI_E bit of the MCC_CONFIG.MOTOR_MOTION register is set). 
+For real-world unit conversion for closed-loop operation (when an external angle feedback source is used), see the Real-
+World Unit Conversion section. 
+   
+   
+ 
+ 
+           
+     
+      
+    
+ 
+  
+                        
+  
+  
+        
+     
+  
+           
+     
+           
+     
+           
+                        
+     
+  
+  
+ 
+ 
+ 
+  
+                       
+  
+                       
+                       
+      
+      
+      
+  
+  
+  
+                 
+        
+ 
+=== PAGE 98 ===
+ 
+TMC6460 
+Fully-Integrated Field-Oriented Control Brushless 
+DC Driver
+ 
+www.analog.com 
+ 
+Analog Devices | 98
+ 
+Position Conversion 
+The position scaling for open-loop operation depends only on the number of pole pairs of the motor. The following are the 
+equations to convert from the internal position 𝑃𝑖𝑛𝑡 to the electrical and mechanical rotor revolutions 𝑃𝑒 and 𝑃𝑚. 
+𝑃𝑒[𝑒𝑟𝑒𝑣] = 𝑃𝑖𝑛𝑡
+216 
+𝑃𝑚[𝑟𝑒𝑣] =
+𝑃𝑖𝑛𝑡
+216 × 𝑁𝑝𝑜𝑙𝑒𝑝𝑎𝑖𝑟𝑠
+ 
+𝑃𝑖𝑛𝑡 refers in this case to the value of any position register used when in the open-loop mode. This includes, but is not 
+limited to: FOC.PID_POSITION_ACTUAL, FOC.PID_POSITION_TARGET, and RAMPER.POSITION. 
+Velocity Conversion 
+Use the following formula and scaling factor 𝑘𝑂𝐿 to convert internal velocity values into rotor velocities in RPM when 
+operating in the open-loop mode.  
+𝑣 [𝑟𝑝𝑚] = 𝑣𝑖𝑛𝑡
+𝑘𝑂𝐿
+ 
+The velocity scaling factor for open-loop operation 𝑘𝑂𝐿 depends only on the system clock frequency fSYS. 
+𝑘𝑂𝐿= 216 × 224
+𝑓𝑆𝑌𝑆× 60   𝑤𝑖𝑡ℎ 𝑓𝑆𝑌𝑆= 60𝑀𝐻𝑧 
+In this case, 𝑣𝑖𝑛𝑡 refers to the value of any velocity register used when in the open-loop mode. This includes, but is not 
+limited to: FOC.PID_VELOCITY_ACTUAL and FOC.PID_VELOCITY_TARGET, as well as any velocity parameter from 
+the ramp generator registers. 
+Acceleration Conversion 
+In contrast to velocity and position, acceleration values are used exclusively through the ramp generator block. 
+The acceleration conversion when operating in the open-loop mode depends only on the velocity scaling factor 𝑘𝑂𝐿 and 
+system clock frequency fSYS. Use the following to convert internal acceleration values 𝑎𝑖𝑛𝑡 into rotor accelerations in rev/s2. 
+𝑎[𝑟𝑒𝑣
+𝑠2 ] = 𝑎𝑖𝑛𝑡×
+𝑓𝑆𝑌𝑆
+𝑘𝑂𝐿× 60 × 217  𝑤𝑖𝑡ℎ 𝑓𝑆𝑌𝑆= 60𝑀𝐻𝑧 
+In this case, 𝑎𝑖𝑛𝑡 refers to the value of any of the acceleration parameters from the ramp generator registers. 
+Reference Switches 
+The TMC6460 supports the detection of reference switches, which are commonly used with linear motors or linear stages. 
+Three reference switches are supported: left, right, and home switches. Devices that can be used as the reference switch 
+input include mechanical switches, photo interrupters, and digital Hall effect sensors. The reference switch inputs can be 
+used to latch the current position or stop the ramp motion. Settings for this feature are assigned in the 
+RAMPER.SWITCH_MODE register. 
+Both normally open and closed switches can be used by setting the appropriate switch polarity and selecting the pull-up 
+or pull-down resistor configuration accordingly. Normally closed switches are failsafe with respect to an interruption of the 
+switch connection. 
+In case of long cables or noisy signals, additional RC filtering might be required near the TMC6460 reference switch 
+inputs. Adding an RC filter also reduces the danger of destroying the logic level inputs by wiring faults, but it adds a small 
+delay, which should be considered with respect to the application. Figure 51 shows an example setup with left and right 
+normally closed reference switches and an RC filter. 
+ 
+=== PAGE 99 ===
+ 
+TMC6460 
+Fully-Integrated Field-Oriented Control Brushless 
+DC Driver
+ 
+www.analog.com 
+ 
+Analog Devices | 99
+ 
++VCC_IO
+REF_L
+TRAVELER
+MOTOR
++VCC_IO
+REF_R
+NEGATIVE DIRECTION
+POSITIVE DIRECTION
+10k
+10k
+22k
+1nF
+OPTIONAL RC FILTER 
+(EXAMPLE)
+ 
+Figure 51. Example of Reference Switch Usage 
+As described in the Pin Configurations chapter, most of the input pin signals can be digitally inverted and filtered. In 
+addition to these settings, the TMC6460 allows to configure the active polarity for all functions of the ramp generator block 
+that use reference switch inputs, for instance the latching of the current position or the automatic stopping of motion. This 
+is set through the RAMP_REF_x_POL bits of the RAMPER.SWITCH_MODE register (with x = H, L, R). 
+Additionally, the left and right reference switch inputs can be swapped by setting the SWAP_RAMP_REF_LR bit on the 
+RAMPER.SWITCH_MODE register. 
+Position Latching 
+The ramp generator block provides the ability to latch the current position upon detection of any of the reference switch 
+inputs. It is also possible to configure whether the latching happens upon the active or inactive going edge of the reference 
+switch input. 
+To use and configure this feature, set either of the LATCH_REF_x_INACTIVE or LATCH_REF_x_ACTIVE bits of the 
+RAMPER.SWITCH_MODE register (with x = H, L, R), according to the reference switch input that should trigger the 
+position latching. The active/inactive edge is taken according to the configured switch polarity in the RAMP_REF_x_POL 
+bits of the same register. 
+Two position values are latched when a position latching trigger occurs: the current value of RAMPER.POSITION register 
+is written into the RAMPER.POSITION_LATCH register, and the current value of the FOC.PID_POSITION_ACTUAL 
+register is written into the RAMPER.POSITION_ACTUAL_LATCH register. 
+The LATCH_REF_x_READY bits of the RAMPER.EVENTS register (with x = H, L, R) can be used to monitor whether a 
+position is latched due to a reference switch event. 
+Stop Modes 
+Three different event types can be configured to bring the ramp motion to a stop. These are reference switch inputs, 
+position or velocity deviations, and a manually settable trigger. The stop behavior works for both the velocity and position 
+ramp modes. Note that the motion stop is performed at the output of the ramp generator. The ramp generator must, 
+therefore, be enabled for this behavior to work. 
+To enable the deviation stall stop signals to stop the ramp motion, set the STALL_STOP_EN bit of the 
+RAMPER.SWITCH_MODE register and additionally the STOP_ON_POS_DEVIATION or STOP_ON_V_DEVIATION bits 
+according to the desired behavior. To configure the deviation value at which the stall stop signals are generated, set the 
+appropriate values in the FOC.PID_POSITION_ERROR_MAX and/or FOC.PID_VELOCITY_ERROR_MAX registers. 
+The status of the deviation stall stop signals can be queried from the STALL_IN_POSITION_ERR and STALL_IN_V_ERR 
+bits of the RAMPER.STATUS register. 
+To trigger a stall stop event manually, set the FORCE_HARD_STOP bit of the RAMPER.SWITCH_MODE register. The 
+STALL_STOP_EN bit of the same register must also be set for this to work. 
+If any of the stall stop events occurred, the STALL_STOP_EVENT bit of the RAMPER.EVENTS register is set. 
+To enable a particular reference switch input to stop the ramp motion, set the corresponding RAMP_REF_x_STOP_EN 
+bits of the RAMPER.SWITCH_MODE register (with x = H, L, R). The signal is triggered according to the active switch 
+ 
+=== PAGE 100 ===
+ 
+TMC6460 
+Fully-Integrated Field-Oriented Control Brushless 
+DC Driver
+ 
+www.analog.com 
+ 
+Analog Devices | 100
+ 
+polarity, as configured in the RAMP_REF_x_POL bits of the same register. The status of the stop signal can be queried 
+from the RAMP_REF_x_STOP_STATUS bits of the RAMPER.STATUS register. 
+Hard vs. Soft Stop 
+By default, all stop signals mentioned above trigger a hard stop of the motion. This means the ramp velocity is set 
+immediately to zero. Hard stops honor the wait time set in the T_ZEROWAIT field of the RAMPER.TIME_CONFIG register 
+to release the ramp motion. Hard stops might be suitable for reference switch finding, or whenever the velocity of the 
+motion is kept relatively slow. This might, however, not be suitable for the normal operation of the system. 
+For scenarios where a hard stop might not be desirable, an additional soft-stop mode is available. To enable the soft-stop 
+behavior, set the SOFT_STOP_EN bit of the RAMPER.STATUS register. When enabled, soft-stop sequences are used 
+for the reference switch stop signals, stall on position/velocity deviation signals, as well as the manual stop trigger. 
+Soft-stop sequences make use of the deceleration ramp settings DMAX, D2, D1, V2, V1, VSTOP, and T_ZEROWAIT to 
+stop the ramp motion. 
+Care must be taken when using the soft-stop mode in combination with reference switches too close to the mechanical 
+limit of a particular system. In those cases, it is possible the rotor or linear stage hits the mechanical limit while the soft-
+stop sequence is still ongoing. In some scenarios, especially when the ramp position and the motor’s actual position are 
+not totally in sync, this might lead to the position controller to drive the motor into the mechanical limit with maximum 
+torque. To avoid this situation, it is recommended to place the reference switch at a safe distance to the mechanical limit. 
+Implementing a Homing Routine 
+Use the following sequence to implement a homing routine using the reference switch inputs and ramp position mode. 
+1. Make sure the used switch is not pressed, example, by moving away from the switch for a short distance. 
+2. Activate position latching upon the used switch event and desired polarity. 
+3. Activate the motor (soft) stop upon activation of the used switch. 
+4. Start a ramp motion into the position of the switch (move to a more negative position for a left switch, or to a more 
+positive position for a right switch). This motion may be timed out using a ramp positioning motion. 
+5. As soon as the switch is hit, the position is latched and the motor begins to stop. 
+6. Wait until the motor is in standstill by polling the V_ZERO status flag. 
+7. Calculate the difference between the latched position and actual position. 
+8. Make sure the KEEP_POS_TARGET bit is not set. 
+9. Write the calculated difference into the actual position register. 
+Homing is now finished. Moving to a position of 0 brings the motor back to the exact point where the switch is hit. 
+ 
+=== PAGE 101 ===
+ 
+TMC6460 
+Fully-Integrated Field-Oriented Control Brushless 
+DC Driver
+ 
+www.analog.com 
+ 
+Analog Devices | 101
+ 
+Switch Mode Register Overview 
+Table 33. RAMPER.SWITCH_MODE Bit Fields 
+REGISTER FIELD(S) 
+REMARKS 
+RAMP_REF_R_POL 
+RAMP_REF_L_POL 
+RAMP_REF_H_POL 
+These bit fields define the active polarity of the right, left, or home reference switches: 
+▪ 
+If set to 0, the active polarity is 1. 
+▪ 
+If set to 1, the active polarity is 0 (inverted). 
+RAMP_REF_R_STOP_EN 
+RAMP_REF_L_STOP_EN 
+RAMP_REF_H_STOP_EN 
+These enable bit fields to trigger a stop event for the ramp motion in case: 
+▪ 
+Right reference switch is active and actual velocity value is positive (V_ACTUAL > 0). 
+▪ 
+Left reference switch is active and actual velocity value is negative (V_ACTUAL < 0). 
+▪ 
+Home reference switch is active. 
+STALL_STOP_EN 
+Set this bit to enable any of FORCE_HARD_STOP, STOP_ON_POS_DEVIATION, and 
+STOP_ON_V_DEVIATION to trigger a stall stop event. 
+FORCE_HARD_STOP 
+Activating this bit triggers a stall stop event (STALL_STOP_EN must be set). 
+STOP_ON_POS_DEVIATION 
+Trigger a stall stop event in case the absolute position error of the position controller exceeds 
+FOC.PID_POSITION_ERROR_MAX. (STALL_STOP_EN must be set). 
+STOP_ON_V_DEVIATION 
+Trigger a stall stop event in case the absolute velocity error of the velocity controller exceeds 
+FOC.PID_VELOCITY_ERROR_MAX. (STALL_STOP_EN must be set). 
+SOFTSTOP_EN 
+If this bit is cleared, any triggered stop event performs a hard stop of the ramp motion, setting 
+RAMPER.V_ACTUAL immediately to 0. 
+Set this bit to enable the soft-stop behavior for any triggered stop event, for which a deceleration 
+ramp (including all defined phases RAMPER.D1, RAMPER.D2, and RAMPER.D_MAX) is 
+executed. 
+LATCH_REF_R_ACTIVE 
+LATCH_REF_L_ACTIVE 
+LATCH_REF_H_ACTIVE 
+Set any of these bits to latch the value of RAMPER.POSITION into the 
+RAMPER.POSITION_LATCH register as well as the value of FOC.PID_POSITION_ACTUAL into 
+the RAMPER.POSITION_ACTUAL_LATCH register upon an active going edge of the particular 
+reference switch input. 
+LATCH_REF_R_INACTIVE 
+LATCH_REF_L_INACTIVE 
+LATCH_REF_H_INACTIVE 
+Set any of these bits to latch the value of RAMPER.POSITION into the 
+RAMPER.POSITION_LATCH register as well as the value of FOC.PID_POSITION_ACTUAL into 
+the RAMPER.POSITION_ACTUAL_LATCH register upon an inactive going edge of the particular 
+reference switch input. 
+SWAP_RAMP_REF_LR 
+If this bit is set, the internal processing of the left and right reference switches is interchanged. It 
+might be useful to avoid external circuit changes. 
+Unless otherwise noted, register fields shown on this table belong to the RAMPER.SWITCH_MODE register. 
+ 
+=== PAGE 102 ===
+ 
+TMC6460 
+Fully-Integrated Field-Oriented Control Brushless 
+DC Driver
+ 
+www.analog.com 
+ 
+Analog Devices | 102
+ 
+Ramp Generator Status Flags and Events 
+The ramp generator block provides some status flags to indicate specific ramp conditions, including those related to the 
+reference switches. The status flags represent the current state (read-only) of a particular condition, while the events 
+signal that a certain condition occurred. An event bit stays active for as long as the particular state is active and the 
+corresponding bit is not manually cleared. Table 34 shows all status flags with their bit position. These are available in 
+the RAMPER.STATUS register. Table 35 shows the event bits, available in the RAMPER.EVENTS register. Certain status 
+bits are forwarded to the CHIP.STATUS_FLAGS register. See the Ramp Generator Status Flags and Events section for 
+more information. 
+Table 34. RAMPER.STATUS Bit Fields 
+FLAG NAME 
+BIT NO. 
+ACCESS 
+DESCRIPTION 
+RAMP_REF_L_STATUS 
+0 
+R 
+Status of left reference switch: 0 = inactive, 1 = active 
+RAMP_REF_R_STATUS 
+1 
+R 
+Status of right reference switch: 0 = inactive, 1 = active 
+RAMP_REF_H_STATUS 
+2 
+R 
+Status of home reference switch: 0 = inactive, 1 = active 
+RAMP_REF_L_STOP_STATUS 
+6 
+R 
+Signals a stop condition due to an active left stop switch.* 
+RAMP_REF_R_STOP_STATUS 
+7 
+R 
+Signals a stop condition due to an active right stop switch.* 
+RAMP_REF_H_STOP_STATUS 
+8 
+R 
+Signals a stop condition due to an active home reference switch.* 
+V_REACHED_STATUS 
+11 
+R 
+Maximum/target velocity is equal to current ramp velocity value. 
+Ramp position mode: V_ACTUAL = RAMPER.V_MAX 
+Ramp velocity mode: V_ACTUAL = FOC.PID_VELOCITY_TARGET 
+POSITION_REACHED_STATUS 
+12 
+R 
+Ramp current velocity is equal to 0 and target position is equal to ramp 
+current position: RAMPER.POSITION = FOC.PID_POSTION_TARGET. 
+This bit is forwarded to the CHIP.STATUS_FLAGS register. 
+V_ZERO 
+13 
+R 
+Current ramp velocity value RAMPER.V_ACTUAL is equal to 0. 
+T_ZEROWAIT_ACTIVE 
+14 
+R 
+T_ZEROWAIT phase is active after ramp motion is stopped. During this 
+time, the ramp motion is in standstill. 
+STALL_IN_V_ERR 
+16 
+R 
+Ramp is stopped because the maximum velocity deviation exceeds the 
+FOC.PID_VELOCITY_ERROR_MAX value. 
+STALL_IN_POSITION_ERR 
+17 
+R 
+Ramp is stopped because the maximum position deviation exceeds the 
+FOC.PID_POSITION_ERROR_MAX value. 
+*The stop condition and its interrupt can be cleared by commanding a move in the opposite direction. If the soft-stop mode 
+is enabled, the condition remains active until the motor has stopped motion into the direction of the reference switch. 
+Disabling the reference switch or its stop function also clears the interrupt, but the motor might continue its motion. 
+Table 35. RAMPER.EVENTS Bit Fields 
+FLAG NAME 
+BIT NO. 
+ACCESS 
+DESCRIPTION 
+POSITION_REACHED_EVENT 
+0 
+R/W1C 
+The ramp motion is stopped and the target position reached: 
+RAMPER.POSITION = FOC.PID_POSTION_TARGET 
+STALL_STOP_EVENT 
+1 
+R/W1C 
+Signals an active stall stop event due to velocity or position tracking 
+errors. Writing '1' into this bit field clears the stop condition and the 
+motor may restart motion. (The bit and its interrupt condition are 
+cleared upon writing '1'). 
+SECOND_MOVE_EVENT 
+2 
+R/W1C 
+Ramp generator calculated a new ramp motion moving in the 
+opposite direction, example, due to an update of the target values. 
+LATCH_REF_H_READY 
+3 
+R/W1C 
+Latching position is executed by a triggered home reference switch. 
+LATCH_REF_L_READY 
+4 
+R/W1C 
+Latching position is executed by a triggered left reference switch. 
+LATCH_REF_R_READY 
+5 
+R/W1C 
+Latching position is executed by a triggered right reference switch.  
+The bits shown on this table have W1C access, meaning a '1' must be written to clear these. 
+ 
+Programmable I/O Controller 
+The TMC6460 contains a versatile programmable I/O Controller. Its architecture and command set are optimized for the 
+specific purpose of converting serial data into parallel data and vice versa. This way, synchronous and asynchronous bit-
+streams are supported. 
+ 

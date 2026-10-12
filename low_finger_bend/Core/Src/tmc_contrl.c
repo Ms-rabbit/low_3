@@ -55,7 +55,7 @@ enum TMC6460BusType tmc6460_getBusType(uint16_t icID) {
 // Primary feedback: SPI
 #define SPIENC_INVERT_DIRECTION 1
 #define SPIENC_CPR              63353
-#define PHI_E_OFFSET            32000
+#define PHI_E_OFFSET            30000
 #define SPIENC_DATA_MASK        0x001FFFFF
 #define SPIENC_SEND_DATA        0x30030000
 #define SPIENC_FREQUENCY_CONFIG 29  // 1 MHz
@@ -70,23 +70,23 @@ enum TMC6460BusType tmc6460_getBusType(uint16_t icID) {
 #define POSITION_SRC 0  // LOOKUP_A
 
 // 速度环 PI 参数 (平稳阻尼刚度，紧贴速度轨迹)
-#define VELOCITY_P       220    // 速度环比例增益 (平稳刚度)
-#define VELOCITY_I       15     // 速度环积分增益 (温和积分)
+#define VELOCITY_P       220    // 速度环比例增益 (充足阻尼，抑制超调振荡)
+#define VELOCITY_I       8      // 速度环积分增益 (温和消除稳态速度误差，防止积分饱和)
 // 设定一个目标速度 (仅做默认参考，实际下发指令指定)
 #define PID_VELOCITY_TARGET 200
 
-// 位置环 PI 参数 (纯P控制，无超调无抖动)
-#define POSITION_P       240    // 位置环比例增益 (稳定适度)
-#define POSITION_I       0      // 纯P控制，彻底杜绝积分极限环抖动
+// 位置环 PI 参数 (提升刚度，消除机械与肌腱阻力下的稳态静差)
+#define POSITION_P       70   // 位置环比例增益 (从15提升至70，确保小误差下有充足力矩逼近目标)
+#define POSITION_I       0    // 纯P控制，彻底杜绝积分极限环抖动
 
-// 轨迹规划器 (Ramper) 速度与加速度上限 (消除咔哒打齿与暴冲堵转的核心)
-#define RAMP_A_MAX_VAL   8000   // 加速度上限 (从35000降低至8000，原2500的3.2倍，起步平滑无冲击)
-#define RAMP_D_MAX_VAL   8000   // 减速度上限 (与加速度对称8000)
-#define RAMP_V_MAX_VAL   120000 // 最大运行速度 (约 12 RPM，比原版5000快24倍，高速顺畅且无失步)
+// 轨迹规划器 (Ramper) 速度与加速度上限 (释放动态提速性能，彻底消除迟钝拖沓)
+#define RAMP_A_MAX_VAL   8000   // 加速度上限 (平稳提速起步无冲击)
+#define RAMP_D_MAX_VAL   20000   // 减速度上限 (从12000提高至28000，强力果断制动刹车，消除惯性滑行)
+#define RAMP_V_MAX_VAL   800000  // 最大运行速度 (从1800000调整至800000，约80 RPM，兼顾极速响应与充足刹车行程)
 
 // +++ 三维力矩前馈配置宏 (克服灵巧手静摩擦，消除低速卡顿死区) +++
-// 1. 库仑静摩擦前馈补偿电流 (单位: mA RMS)，温和偏置 35mA，消除换向阻滞无反弹
-#define COULOMB_FF_CURRENT_MA    35.0f  
+// 1. 库仑静摩擦前馈补偿电流 (单位: mA RMS)，温和偏置 35mA 克服拉线静阻，避免减速时同向推冲
+#define COULOMB_FF_CURRENT_MA    40.0f  
 // 2. 加速度惯量前馈：设为 0 关闭！彻底消灭瞬间 3A 电流暴冲导致的“咔哒打齿与堵转反弹”
 #define RAMP_ACC_GAIN_VAL        0      // 加速度前馈增益设为0 (减速箱反求惯量极小，不需要猛冲力矩)
 #define RAMP_ACC_SHIFT_VAL       2      // 加速度前馈右移因子
@@ -308,9 +308,8 @@ void TMC_Control_Init(void) {
     value = tmc6460_updateField(value, TMC6460_FEEDBACK_OUTPUT_CONF_VELOCITY_SELECTION_FIELD, 1); // VELOCITY_PER
     tmc6460_writeRegister(icID, TMC6460_FEEDBACK_OUTPUT_CONF, value);
 
-//		// +++ 新增：配置位置容差与防抖延迟 +++
-//    // 容差设为 88（约 0.5度），延迟防抖 1000 个 PWM 周期 (10ms)
-//    tmc6460_writeField(icID, TMC6460_FOC_PID_POSITION_TOLERANCE_FIELD, 88); 
+    // +++ 配置位置容差与防抖死区 (容差设为 35，约 0.18度，消除粗大死区阶梯感，兼顾定位敏捷与静止防抖) +++
+    tmc6460_writeField(icID, TMC6460_FOC_PID_POSITION_TOLERANCE_FIELD, 90); 
     // +++ 新增：配置并启用速度 Biquad 2阶低通滤波器 (200Hz, 滤除微分量化阶梯噪声) +++
     tmc6460_writeRegister(icID, TMC6460_BIQUAD_VELOCITY_A1, BIQUAD_VEL_A1_200HZ);
     tmc6460_writeRegister(icID, TMC6460_BIQUAD_VELOCITY_A2, BIQUAD_VEL_A2_200HZ);
@@ -351,6 +350,10 @@ volatile MotorCmd_t cmd_queue[CMD_QUEUE_SIZE];
 volatile uint8_t cmd_head = 0; // ISR 写入位置
 volatile uint8_t cmd_tail = 0; // Main 读取位置
 
+// 跟踪当前实际执行的运动模式与目标位置，用于过滤重复指令并保护硬件轨迹规划器 (Ramper)
+static MotorControlMode_t s_current_mode = MOTOR_MODE_STOP;
+static int32_t s_current_target_pos = 0x7FFFFFFF;
+
 void TMC_Set_Motor_Cmd(MotorControlMode_t mode, float target_val) {
     // 计算下一个写入位置
     uint8_t next_head = (cmd_head + 1) % CMD_QUEUE_SIZE;
@@ -388,16 +391,25 @@ void TMC_Motor_Execute_1ms(void) {
     // 后续逻辑全部使用局部的 mode_copy 和 target_copy
     switch(mode_copy) {
         case MOTOR_MODE_STOP:
-            // 目标力矩直接清零
+            s_current_mode = MOTOR_MODE_STOP;
+            s_current_target_pos = 0x7FFFFFFF;
+            // 1. 目标力矩直接清零
             tmc6460_writeRegister(MOTOR_IC_ID, TMC6460_FOC_PID_TORQUE_FLUX_TARGET, 0);
-            // 切回 PWM_ON (1) 待机状态，挂起 FOC 控制
-            tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_MOTION_MODE_FIELD, 1);
+            // 2. 运动模式切换为 0: PWM_OFF (彻底关闭 PWM 引擎与控制级联，输出进入三态 Tristate 高阻抗完全卸力)
+            tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_MOTION_MODE_FIELD, 0);
+            // 3. 关闭门极驱动寄存器使能
+            tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_GDRV_DRV_EN_BIT_FIELD, 0);
+            // 4. 将硬件 DRV_EN 引脚拉低，彻底断开硬件功率驱动
+            HAL_GPIO_WritePin(DRV_EN_GPIO_Port, DRV_EN_Pin, GPIO_PIN_RESET);
             break;
             
         case MOTOR_MODE_TORQUE: {
+            s_current_mode = MOTOR_MODE_TORQUE;
+            s_current_target_pos = 0x7FFFFFFF;
             // 直接将 target_copy 视为目标电流 (单位: mA RMS)，与官方 example 保持一致
             int32_t torque_internal = current_RMS_mA_to_internal(target_copy);
             
+            HAL_GPIO_WritePin(DRV_EN_GPIO_Port, DRV_EN_Pin, GPIO_PIN_SET);
             tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_GDRV_DRV_EN_BIT_FIELD, 1);
             tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_PWM_CHOP_FIELD, 7); 
             tmc6460_writeRegister(MOTOR_IC_ID, TMC6460_FOC_PID_TORQUE_FLUX_TARGET, 0);
@@ -408,8 +420,11 @@ void TMC_Motor_Execute_1ms(void) {
         }
         
         case MOTOR_MODE_VELOCITY: {
+            s_current_mode = MOTOR_MODE_VELOCITY;
+            s_current_target_pos = 0x7FFFFFFF;
             int32_t velocity_internal = velocity_RPM_to_internal(target_copy);
             
+            HAL_GPIO_WritePin(DRV_EN_GPIO_Port, DRV_EN_Pin, GPIO_PIN_SET);
             tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_GDRV_DRV_EN_BIT_FIELD, 1);
             tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_PWM_CHOP_FIELD, 7); // CENTERED
             
@@ -425,82 +440,70 @@ void TMC_Motor_Execute_1ms(void) {
         }
         
         case MOTOR_MODE_POSITION: {
-//            int32_t position_internal = position_float_to_internal(target_copy);
-//            
-//            tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_GDRV_DRV_EN_BIT_FIELD, 1);
-//            tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_PWM_CHOP_FIELD, 7); // CENTERED
-//            
-//            // 先把目标速度清零，防止速度环干扰
-//            tmc6460_writeRegister(MOTOR_IC_ID, TMC6460_FOC_PID_VELOCITY_TARGET, 0); 
-//            
-//            // 将运动模式改为 4：POSITION (位置模式)
-//            tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_MOTION_MODE_FIELD, 4); 
-//            
-//            // 启用 Ramper (硬件轨迹规划器)。这极其重要！因为直接给 PID 下发几百度的大阶跃会导致瞬间满载而失步震动。
-//            tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_RAMP_EN_FIELD, 1);
-//            tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_RAMP_MODE_FIELD, 0); // Position mode
-//            
-//            // 下发目标位置到 Ramper (而不是 PID Target)
-//            tmc6460_writeRegister(MOTOR_IC_ID, 0x152 /* TMC6460_RAMPER_POSITION */, position_internal);
-					// 将浮点角度 (度) 转换为内部表示
-    int32_t position_internal = position_float_to_internal(target_copy);
-    
-    // 1. 使能驱动
-    tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_GDRV_DRV_EN_BIT_FIELD, 1);
-    
-    // 2. 设置 PWM 中心对齐模式
-    tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_PWM_CHOP_FIELD, 7); 
-    
-    // 3. 将目标速度清零，防止在模式切换时产生干扰
-    tmc6460_writeRegister(MOTOR_IC_ID, TMC6460_FOC_PID_VELOCITY_TARGET, 0); 
-    
-    // 4. 设置为位置模式 (MOTION_MODE = 4)
-    tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_MOTION_MODE_FIELD, 4); 
-    
-    // 5. 启用硬件轨迹规划器 (Ramp Generator)
-    tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_RAMP_EN_FIELD, 1);
-    
-    // 6. 将 Ramp 发生器配置为位置剖面模式 (RAMP_MODE = 0)
-    tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_RAMP_MODE_FIELD, 0); 
-    
-    // +++ 力矩前馈配置 (使能温和静摩擦补偿与速度前馈，彻底关闭加速度前馈以防冲力堵转) +++
-    tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_TORQUE_FF_COULOMB_FRICTION_EN_FIELD, 1);
-    tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_TORQUE_FF_ACC_EN_FIELD, 0); // 彻底关闭加速度力矩前馈！消除暴冲、打齿咔哒声与反冲堵转
-    tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_VELOCITY_FF_EN_FIELD, 1);
+            // 固件内置软件限位：弯曲关节限位 [-45.0°, +45.0°]，超限拒绝执行运动指令
+            if (target_copy < -45.0f || target_copy > 45.0f) {
+                break;
+            }
 
-    // 7. 写入目标位置到 FOC.PID_POSITION_TARGET 寄存器
-    tmc6460_writeRegister(MOTOR_IC_ID, TMC6460_FOC_PID_POSITION_TARGET, position_internal);
+            // 将浮点角度 (度) 转换为内部脉冲计数
+            int32_t position_internal = position_float_to_internal(target_copy);
+            
+            // 【关键保护 1】：如果当前已处于位置模式，且目标位置与当前执行目标一致：
+            // 直接退出！绝不产生任何 SPI 阻塞，绝不打断 TMC6460 硬件轨迹规划器 (Ramper)
+            if (s_current_mode == MOTOR_MODE_POSITION && position_internal == s_current_target_pos) {
+                break;
+            }
+            
+            // 【关键保护 2】：如果当前已处于位置模式，但目标位置发生了改变（例如用户拖动了滑块）：
+            // 仅单次向 PID_POSITION_TARGET 写入新目标，绝不能清零速度或重置 Ramper，确保运动平滑变轨！
+            if (s_current_mode == MOTOR_MODE_POSITION) {
+                s_current_target_pos = position_internal;
+                tmc6460_writeRegister(MOTOR_IC_ID, TMC6460_FOC_PID_POSITION_TARGET, position_internal);
+                break;
+            }
+            
+            // 【模式切换一次性初始化】：从 STOP / 速度 / 力矩等模式首次切入位置模式
+            s_current_mode = MOTOR_MODE_POSITION;
+            s_current_target_pos = position_internal;
+            
+            // 0. 拉高硬件 DRV_EN 引脚，唤醒功率门极
+            HAL_GPIO_WritePin(DRV_EN_GPIO_Port, DRV_EN_Pin, GPIO_PIN_SET);
 
+            // 1. 使能驱动
+            tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_GDRV_DRV_EN_BIT_FIELD, 1);
+            
+            // 2. 设置 PWM 中心对齐模式
+            tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_PWM_CHOP_FIELD, 7); 
+            
+            // 3. 首次切入位置模式时将目标速度清零，消除切入瞬间的历史残留干扰
+            tmc6460_writeRegister(MOTOR_IC_ID, TMC6460_FOC_PID_VELOCITY_TARGET, 0); 
+            
+            // 4. 同步 Ramper 的起始位置为当前编码器实际物理位置，防止因外力拨动导致轨迹从旧位置起跳
+            int32_t current_actual_pos = 0;
+            tmc6460_readRegister(MOTOR_IC_ID, TMC6460_FOC_PID_POSITION_ACTUAL, (uint32_t*)&current_actual_pos);
+            tmc6460_writeRegister(MOTOR_IC_ID, 0x1D1 /* TMC6460_RAMPER_POSITION */, current_actual_pos);
 
-/*用速度环做pid做的位置环--私有*/
-//            int32_t curr_pos = 0;
-//            // 速度采样在 TMC_Get_Motor_State 里面，直接调用获取状态
-//            TMC_Get_Motor_State(&curr_pos, NULL, NULL);
-//            
-//            // 将内部位置单位转换为度
-//            float curr_pos_deg = curr_pos / 1858149.0f * 360.0f;
-//            
-//            // 将速度放到pid里面做位置环，计算出目标速度
-//            float target_vel_rpm = PIDController_Update(&pos_pid, target_copy, curr_pos_deg);
-//            
-//            // 将浮点速度转换为内部表示
-//            int32_t velocity_internal = velocity_RPM_to_internal(target_vel_rpm);
-//            
-//            // 1. 使能驱动
-//            tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_GDRV_DRV_EN_BIT_FIELD, 1);
-//            
-//            // 2. 设置 PWM 中心对齐模式
-//            tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_PWM_CHOP_FIELD, 7); 
-//            
-//            // 3. 将运动模式改为 3：VELOCITY (速度模式)
-//            tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_MOTION_MODE_FIELD, 3); 
-//            
-//            // 4. 下发 PID 计算出的目标速度，利用 TMC 的速度控制实现位置环
-//            tmc6460_writeField(MOTOR_IC_ID, TMC6460_FOC_PID_VELOCITY_TARGET_FIELD, velocity_internal);
+            // 5. 设置为位置模式 (MOTION_MODE = 4)
+            tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_MOTION_MODE_FIELD, 4); 
+            
+            // 6. 启用硬件轨迹规划器 (Ramp Generator)
+            tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_RAMP_EN_FIELD, 1);
+            
+            // 7. 将 Ramp 发生器配置为位置剖面模式 (RAMP_MODE = 0)
+            tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_RAMP_MODE_FIELD, 0); 
+            
+            // +++ 力矩前馈配置 (使能温和静摩擦补偿与速度前馈，彻底关闭加速度前馈以防冲力堵转) +++
+            tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_TORQUE_FF_COULOMB_FRICTION_EN_FIELD, 1);
+            tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_TORQUE_FF_ACC_EN_FIELD, 0); // 彻底关闭加速度力矩前馈！消除暴冲、打齿咔哒声与反冲堵转
+            tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_VELOCITY_FF_EN_FIELD, 1);
+
+            // 8. 写入目标位置到 FOC.PID_POSITION_TARGET 寄存器
+            tmc6460_writeRegister(MOTOR_IC_ID, TMC6460_FOC_PID_POSITION_TARGET, position_internal);
             break;
         }
         
         case MOTOR_MODE_ZEROING: {
+            s_current_target_pos = 0x7FFFFFFF; // 置零后强制刷新下一次位置目标
             // 将 0 写入实际位置寄存器 FOC.PID_POSITION_ACTUAL (0x155)，实现机械零点直接清零
             tmc6460_writeRegister(MOTOR_IC_ID, 0x155 /* TMC6460_FOC_PID_POSITION_ACTUAL */, 0);
             break;

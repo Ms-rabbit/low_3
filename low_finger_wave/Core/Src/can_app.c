@@ -117,7 +117,12 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
                     can_motor_enable = (RxData[0] & 0x01) ? 1 : 0;      // Bit 0: 使能位
                     if (can_motor_enable) {
                         // 提取主控发来的浮点数目标角度
-                        memcpy((void*)&can_motor_target_angle, &RxData[1], sizeof(float));
+                        float rx_target_angle = 0.0f;
+                        memcpy((void*)&rx_target_angle, &RxData[1], sizeof(float));
+                        // 固件内置侧摆关节软件限位 [0.0°, 90.0°]，超限拒绝执行运动指令
+                        if (rx_target_angle >= 0.0f && rx_target_angle <= 90.0f) {
+                            can_motor_target_angle = rx_target_angle;
+                        }
                     }
                 }
                 // ========== 2. 处理独立置零指令 ==========

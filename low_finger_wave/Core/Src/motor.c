@@ -25,10 +25,18 @@ void motor_enable(void)
     HAL_TIM_PWM_Start(&htim15, TIM_CHANNEL_2);
 }
 
-// 0. 失能电机 (关闭 PWM)
+// 0. 失能电机 (关闭 PWM，彻底卸力)
 void motor_disable(void)
 {
     HAL_TIM_PWM_Stop(&htim15, TIM_CHANNEL_2);
+    // 强制将 PB15 配置为普通推挽输出低电平，确保外部驱动 NMOS 彻底可靠关断
+    GPIO_InitTypeDef GPIO_InitStruct = {0};
+    GPIO_InitStruct.Pin = GPIO_PIN_15;
+    GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+    GPIO_InitStruct.Pull = GPIO_NOPULL;
+    GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
+    HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_15, GPIO_PIN_RESET);
 }
 
 // 1. 设置电机 PWM 速度
@@ -165,6 +173,10 @@ void motor_cascade_pid_init(void)
 
 void Wave_Test_Direct_Position(float target_angle_deg)
 {
+    // 固件内置侧摆关节软件限位：[0.0°, 90.0°]，超限拒绝执行运动指令
+    if (target_angle_deg < 0.0f || target_angle_deg > 90.0f) {
+        return;
+    }
     wave_test_mode = 1;
     wave_test_target_angle = target_angle_deg;
     can_motor_enable = 1;
@@ -264,9 +276,17 @@ void motor_can_ctrl_handler(void)
     }
 
     if (can_motor_enable == 0) {
+        motor_set_pwm(0);
         motor_disable();
         PIDController_Init(&pos_pid);
         PIDController_Init(&speed_pid);
+        return;
+    }
+
+    // 固件内置侧摆关节软件限位：[0.0°, 90.0°]，超限拒绝执行运动指令
+    if (can_motor_target_angle < 0.0f || can_motor_target_angle > 90.0f) {
+        motor_set_pwm(0);
+        motor_disable();
         return;
     }
 
@@ -291,15 +311,15 @@ void motor_can_ctrl_handler(void)
     float abs_pwm = (pwm_out >= 0.0f) ? pwm_out : -pwm_out;
     uint8_t last_dir = (pwm_out >= 0.0f) ? 1 : 0;
 
-    // 4. 死区与静摩擦补偿
-    if (pos_error > -3.0f && pos_error < 3.0f) {
-        // 在目标 ±3度 以内，直接停车
+    // 4. 死区与静摩擦补偿 (将死区从 ±3.0° 缩窄至 ±0.5°，大幅提升定位精度)
+    if (pos_error > -0.5f && pos_error < 0.5f) {
+        // 在目标 ±0.5度 以内，精度达标，停机保持
         abs_pwm = 0.0f;
         pos_pid.integrator = 0.0f; // 清除积分
     } else {
         // 还没到死区时，给一个保底起步动力克服静摩擦
-        if (abs_pwm > 0.0f && abs_pwm < 15.0f) {
-            abs_pwm = 15.0f;
+        if (abs_pwm > 0.0f && abs_pwm < 12.0f) {
+            abs_pwm = 12.0f;
         }
     }
 

@@ -1,0 +1,96 @@
+using System;
+
+namespace HandHostApp.Protocols.Models;
+
+/// <summary>
+/// 灵巧手 47 字节高频综合状态遥测快照 (CMD_STATUS_FEEDBACK = 0x12)
+/// </summary>
+public sealed class HandStatusFeedback
+{
+    /// <summary>
+    /// 接收时间戳
+    /// </summary>
+    public DateTime Timestamp { get; init; } = DateTime.Now;
+
+    /// <summary>
+    /// 系统运行状态 (0x00: 待机失能; 0x01: 正常运行; 0xFF: 保护故障锁死)
+    /// </summary>
+    public byte SysStateRaw { get; init; }
+
+    /// <summary>
+    /// 系统状态文本描述
+    /// </summary>
+    public string SysStateText => SysStateRaw switch
+    {
+        0x00 => "待机失能 (Disabled)",
+        0x01 => "正常运行 (Running)",
+        0xFF => "故障锁死 (Fault)",
+        _ => $"未知 (0x{SysStateRaw:X2})"
+    };
+
+    /// <summary>
+    /// 16 位系统故障码
+    /// </summary>
+    public ushort ErrCode { get; init; }
+
+    public string ErrCodeHex => $"0x{ErrCode:X4}";
+
+    // 故障标志解析
+    public bool HasFault => ErrCode != 0 || SysStateRaw == 0xFF;
+    public bool IsBusOverVoltage => (ErrCode & ProtocolConstants.ErrBusOverVoltage) != 0;
+    public bool IsBusUnderVoltage => (ErrCode & ProtocolConstants.ErrBusUnderVoltage) != 0;
+    public bool IsOverTemperature => (ErrCode & ProtocolConstants.ErrOverTemperature) != 0;
+    public bool IsUsbTimeout => (ErrCode & ProtocolConstants.ErrUsbTimeout) != 0;
+    public bool IsJoint0OverCurrent => (ErrCode & ProtocolConstants.ErrJoint0OverCurrent) != 0;
+    public bool IsJoint1OverCurrent => (ErrCode & ProtocolConstants.ErrJoint1OverCurrent) != 0;
+    public bool IsJoint2OverCurrent => (ErrCode & ProtocolConstants.ErrJoint2OverCurrent) != 0;
+    public bool IsJoint3OverCurrent => (ErrCode & ProtocolConstants.ErrJoint3OverCurrent) != 0;
+    public bool IsJoint4OverCurrent => (ErrCode & ProtocolConstants.ErrJoint4OverCurrent) != 0;
+
+    /// <summary>
+    /// 5 关节实时物理角度 (单位: 角度 °, 转换自 raw / 100.0)
+    /// 索引 0..2: 弯曲 1~3 (J1~J3)
+    /// 索引 3..4: 侧摆 4~5 (J4~J5)
+    /// </summary>
+    public double[] AnglesDeg { get; init; } = new double[5];
+
+    /// <summary>
+    /// 5 关节原始角度 (单位: 0.01°)
+    /// </summary>
+    public short[] AnglesRaw { get; init; } = new short[5];
+
+    /// <summary>
+    /// 5 关节实时相电流 / 转矩 (单位: mA)
+    /// </summary>
+    public short[] CurrentsMa { get; init; } = new short[5];
+
+    /// <summary>
+    /// 5 关节驱动温度 (单位: 摄氏度 °C, 转换自 raw / 10.0)
+    /// </summary>
+    public double[] TemperaturesDegC { get; init; } = new double[5];
+
+    /// <summary>
+    /// 5 关节原始驱动温度 (单位: 0.1°C)
+    /// </summary>
+    public ushort[] TemperaturesRaw { get; init; } = new ushort[5];
+
+    /// <summary>
+    /// 3 弯曲指尖应变片 1 滤波值 (Node 1~3, 主拉压载荷)
+    /// </summary>
+    public ushort[] Strain1 { get; init; } = new ushort[3];
+
+    /// <summary>
+    /// 3 弯曲指尖应变片 2 滤波值 (Node 1~3, 侧偏分向载荷)
+    /// </summary>
+    public ushort[] Strain2 { get; init; } = new ushort[3];
+
+    /// <summary>
+    /// 主控板 RGB 状态指示模式
+    /// </summary>
+    public byte RgbState { get; init; }
+
+    /// <summary>
+    /// 主控板散热风扇 / 气泵工作状态
+    /// </summary>
+    public byte PumpState { get; init; }
+}

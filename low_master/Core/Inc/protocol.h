@@ -35,8 +35,21 @@ extern "C" {
 #define ERR_JOINT2_OVERCURRENT  (1 << 4)
 #define ERR_JOINT3_OVERCURRENT  (1 << 5)
 #define ERR_JOINT4_OVERCURRENT  (1 << 6)
+#define ERR_TARGET_OUT_OF_RANGE (1 << 7) /* 目标角度超出软件限位 */
 #define ERR_TEMP_PROTECT        (1 << 14)
 #define ERR_USB_TIMEOUT         (1 << 15)
+
+/* 关节角度软件限位 (单位: 0.01度) */
+#define JOINT_BEND_MIN_LIMIT_0_01DEG   (-4500) /* J1~J3 弯曲关节最小角度: -45.00° */
+#define JOINT_BEND_MAX_LIMIT_0_01DEG   ( 4500) /* J1~J3 弯曲关节最大角度: +45.00° */
+#define JOINT_WAVE_MIN_LIMIT_0_01DEG   (    0) /* J4~J5 侧摆关节最小角度:   0.00° */
+#define JOINT_WAVE_MAX_LIMIT_0_01DEG   ( 9000) /* J4~J5 侧摆关节最大角度: +90.00° */
+
+/* 关节角度软件限位 (单位: 度, float) */
+#define JOINT_BEND_MIN_LIMIT_DEG       (-45.0f)
+#define JOINT_BEND_MAX_LIMIT_DEG       ( 45.0f)
+#define JOINT_WAVE_MIN_LIMIT_DEG       (  0.0f)
+#define JOINT_WAVE_MAX_LIMIT_DEG       ( 90.0f)
 
 #pragma pack(push, 1)
 
@@ -47,7 +60,8 @@ typedef struct {
 } Protocol_Header_t;
 
 typedef struct {
-    uint8_t sys_ctrl;
+    uint8_t sys_ctrl;    /* SYS_CTRL_DISABLE / SYS_CTRL_ENABLE / SYS_CTRL_CLEAR_FAULT */
+    uint8_t joint_mask;  /* 0x00或0x1F: 全部关节; Bit 0~4: 独立控制 J1~J5 (1:目标控制, 0:保持原状) */
 } Cmd_SysCtrl_Payload_t;
 
 typedef struct {
@@ -68,6 +82,11 @@ typedef struct {
     uint16_t err_code;
     int16_t  cur_p[5];
     int16_t  cur_i[5];
+    uint16_t temp[5];     /* 温度 */
+    uint16_t strain1[3];  /* 弯曲应变片1 */
+    uint16_t strain2[3];  /* 弯曲应变片2 */
+    uint8_t  rgb_state;   /* 主控RGB状态 */
+    uint8_t  pump_state;  /* 主控水泵状态 */
 } Ack_Status_Payload_t;
 
 #pragma pack(pop)
@@ -113,6 +132,7 @@ typedef enum {
  */
 typedef struct {
     uint8_t  sys_ctrl;      /* SYS_CTRL_DISABLE / SYS_CTRL_ENABLE / SYS_CTRL_CLEAR_FAULT */
+    uint8_t  joint_mask;    /* 关节掩码 (Bit 0..4 对应 J1..J5, 0x1F 为全部) */
     uint8_t  ctrl_mode;     /* CTRL_MODE_POSITION / CTRL_MODE_COMPLIANT */
     int16_t  target_val[5]; /* 目标值（可能是角度0.01°或力矩mA，具体由控制模式/应用决定） */
 } Cmd_Snapshot_t;
@@ -126,6 +146,11 @@ typedef struct {
     uint16_t err_code;     /* 故障码，各位含义见 ERR_xxx 宏定义 */
     int16_t  cur_p[5];    /* 实际关节角度，单位 0.01° */
     int16_t  cur_i[5];    /* 实际关节电流，单位 mA */
+    uint16_t temp[5];     /* 温度 */
+    uint16_t strain1[3];  /* 弯曲应变片1 */
+    uint16_t strain2[3];  /* 弯曲应变片2 */
+    uint8_t  rgb_state;   /* 主控RGB状态 */
+    uint8_t  pump_state;  /* 主控水泵状态 */
 } Fb_Snapshot_t;
 
 /* ============================================================
@@ -164,6 +189,13 @@ void Protocol_SendStatusFeedback(void);
 /** 置零指令触发标志与目标节点 (由USB接收置位，主循环/运动规划任务读取并清零) */
 extern volatile uint8_t g_zero_calib_trigger;
 extern volatile uint8_t g_zero_calib_node;
+
+/** 使能控制序列与独立关节使能状态 */
+extern volatile uint32_t g_sys_ctrl_seq;
+extern volatile uint8_t  g_joint_enable[5];
+
+/** 目标角度超出软件限位故障标志 */
+extern volatile uint8_t  g_target_out_of_range_err;
 
 #ifdef __cplusplus
 }

@@ -52,6 +52,9 @@
 // 全局反馈状态，CAN接收任务负责更新它，其它任务可以读取它
 Fb_Snapshot_t g_sys_feedback;
 
+// 5 关节独立使能状态 (0: 失能卸力, 1: 伺服使能)
+volatile uint8_t g_joint_enable[5] = {0, 0, 0, 0, 0};
+
 // ==========================================
 // Protection Logic States
 // ==========================================
@@ -75,11 +78,10 @@ volatile float g_SysVoltage = 24.0f;
 #define TEMP_THRESHOLD 65
 #define TEMP_RESET_THRESHOLD 60
 
-#define CURRENT_THRESHOLD_STALL 3000 // 假设阈值 3000
-#define OVERCURRENT_DURATION_MS 1000 // 持续时间 1000ms
+#define CURRENT_THRESHOLD_STALL_MA 1500 // 堵转过流阈值 1500mA
+#define OVERCURRENT_DURATION_MS 2000    // 持续超过 2000ms 触发过载保护
 
 uint32_t over_current_start[5] = {0};
-float g_power_scale[5] = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f}; // 降功率系数
 
 // ==========================================
 // ST-Link 实时调试专用的变量
@@ -237,17 +239,32 @@ void StartCANRouterTask(void *argument)
         // 向上位机反馈的是 0.01 度单位
         g_sys_feedback.cur_p[i] = (int16_t)(real_angle * 100.0f);
         
-        // 真实的力矩/电流直接赋给 cur_i
+        // 真实的力矩电流直接赋给 cur_i
         g_sys_feedback.cur_i[i] = (int16_t)g_BendNodes[i].MotorTqe;
+        
+        // 弯曲温度和应变片
+        g_sys_feedback.temp[i] = g_BendNodes[i].Temperature;
+        g_sys_feedback.strain1[i] = g_BendNodes[i].Strain1;
+        g_sys_feedback.strain2[i] = g_BendNodes[i].Strain2;
     }
     for (int i = 0; i < 2; i++) {
         g_sys_feedback.cur_p[3+i] = g_WaveNodes[i].Angle; 
         // g_WaveNodes 没有电流，默认0或做其他处理
         g_sys_feedback.cur_i[3+i] = 0; 
+        
+        // 侧摆温度
+        g_sys_feedback.temp[3+i] = g_WaveNodes[i].Temperature;
     }
+    
+    // 主控状态 (先给默认值，如果后续有专门任务更新可被覆盖)
+    g_sys_feedback.rgb_state = 0;
+    g_sys_feedback.pump_state = 0;
 
     // 3. 安全处理机制 (故障检测)
     g_sys_feedback.err_code = 0; // 重置错误码
+    if (g_target_out_of_range_err) {
+        g_sys_feedback.err_code |= ERR_TARGET_OUT_OF_RANGE;
+    }
     uint32_t current_tick = HAL_GetTick();
 
     // 保护优先级检测 (高优先级优先响应)
@@ -301,27 +318,20 @@ void StartCANRouterTask(void *argument)
         // 对于 WaveNodes 类似，如果有关联的霍尔故障
     }
 
-    // (1) 电机堵转 / 过载: 单轴电流持续高于阈值
+    // (1) 电机堵转 / 过载保护: 单轴电流持续高于安全阈值
     if (new_state == PROTECT_NONE || new_state == PROTECT_OVERLIMIT) {
         uint8_t is_stall = 0;
-        for (int i = 0; i < 5; i++) {
-            int32_t current = g_sys_feedback.cur_i[i];
-            if (current > CURRENT_THRESHOLD_STALL || current < -CURRENT_THRESHOLD_STALL) {
+        for (int i = 0; i < 3; i++) { // 弯曲关节力矩电流检测
+            int32_t current_ma = (int32_t)((float)g_sys_feedback.cur_i[i] / 27.5944f);
+            if (current_ma > CURRENT_THRESHOLD_STALL_MA || current_ma < -CURRENT_THRESHOLD_STALL_MA) {
                 if (over_current_start[i] == 0) {
                     over_current_start[i] = current_tick;
                 } else if (current_tick - over_current_start[i] > OVERCURRENT_DURATION_MS) {
-                    // 持续高于阈值，逐级降低功率
-                    g_power_scale[i] -= 0.1f;
-                    if (g_power_scale[i] <= 0.0f) {
-                        g_power_scale[i] = 0.0f;
-                        is_stall = 1; // 彻底超限
-                    }
+                    is_stall = 1;
+                    g_sys_feedback.err_code |= (1 << (4 + i)); // 标记单轴过流故障 (J1~J3)
                 }
             } else {
                 over_current_start[i] = 0;
-                // 缓慢恢复或保持
-                if (g_power_scale[i] < 1.0f) g_power_scale[i] += 0.01f;
-                if (g_power_scale[i] > 1.0f) g_power_scale[i] = 1.0f;
             }
         }
         if (is_stall) {
@@ -421,31 +431,129 @@ void StartMotionPlanTask(void *argument)
           CAN_Send_WaveMotor_Position(5, 0);
       }
       else {
-          // 正常运行态: 根据系统使能状态决定是否驱动电机
-          if (cmd.sys_ctrl == SYS_CTRL_ENABLE) {
-              g_sys_feedback.sys_state = 0x01; // 更新状态为 Running
-              // 1, 2, 3 号是 Bend 电机 (对应 target_val[0], [1], [2])
-              // 结合降功率系数 g_power_scale
-              CAN_Send_BendMotor_Position(1, cmd.target_val[0] * g_power_scale[0]/100);
-              CAN_Send_BendMotor_Position(2, cmd.target_val[1] * g_power_scale[1]/100);
-              CAN_Send_BendMotor_Position(3, cmd.target_val[2] * g_power_scale[2]/100);
+          // 正常运行态: 根据 5 关节独立使能状态与无缝接管逻辑驱动电机
+          static float s_last_sent_bend[3] = {-9999.0f, -9999.0f, -9999.0f};
+          static float s_last_sent_wave[2] = {-9999.0f, -9999.0f};
+          static uint32_t s_last_bend_tick[3] = {0, 0, 0};
+          static uint32_t s_last_wave_tick[2] = {0, 0};
+          static uint32_t s_last_sys_ctrl_seq = 0;
 
-              // 4 号是 Wave 电机 (对应 target_val[3])，协议单位为 0.01 度，转换成度
-              float target4 = ((float)cmd.target_val[3] / 100.0f) * g_power_scale[3];
-              CAN_Send_WaveMotor_Position(4, target4);
+          uint32_t current_tick = osKernelGetTickCount();
 
-              // 5 号是 Wave 电机 (对应 target_val[4])
-              float target5 = ((float)cmd.target_val[4] / 100.0f) * g_power_scale[4];
-              CAN_Send_WaveMotor_Position(5, target5);
+          // 1. 响应新接收到的使能 / 失能 / 清错命令
+          if (g_sys_ctrl_seq != s_last_sys_ctrl_seq) {
+              s_last_sys_ctrl_seq = g_sys_ctrl_seq;
+              uint8_t ctrl = cmd.sys_ctrl;
+              uint8_t mask = cmd.joint_mask;
+              if (mask == 0) mask = 0x1F; // 默认全部关节
 
-          } else {
-              g_sys_feedback.sys_state = 0x00; // 更新状态为 Disabled
-              // 停机态
-              CAN_Send_BendMotor_Stop(1);
-              CAN_Send_BendMotor_Stop(2);
-              CAN_Send_BendMotor_Stop(3);
-              CAN_Send_Motor_Ctrl(4, 0, 0, 0);
-              CAN_Send_Motor_Ctrl(5, 0, 0, 0);
+              if (ctrl == SYS_CTRL_ENABLE) {
+                  for (int i = 0; i < 5; i++) {
+                      if (mask & (1 << i)) {
+                          if (g_joint_enable[i] == 0) {
+                              // 【安全核心：使能无缝接管 Bumpless Transfer】
+                              // 关节在失能卸力期间可能被外力自由拨动到了新位置
+                              // 必须先读取编码器当前实际物理角度，将目标值同步为当前角度，再进入闭环
+                              if (i < 3) {
+                                  float cur_ang = (float)g_sys_feedback.cur_p[i] / 100.0f;
+                                  if (cur_ang < JOINT_BEND_MIN_LIMIT_DEG) cur_ang = JOINT_BEND_MIN_LIMIT_DEG;
+                                  if (cur_ang > JOINT_BEND_MAX_LIMIT_DEG) cur_ang = JOINT_BEND_MAX_LIMIT_DEG;
+                                  s_last_sent_bend[i] = cur_ang;
+                                  s_last_bend_tick[i] = current_tick;
+                                  CAN_Send_BendMotor_Position(i + 1, cur_ang);
+                              } else {
+                                  float cur_ang = (float)g_sys_feedback.cur_p[i] / 100.0f;
+                                  if (cur_ang < JOINT_WAVE_MIN_LIMIT_DEG) cur_ang = JOINT_WAVE_MIN_LIMIT_DEG;
+                                  if (cur_ang > JOINT_WAVE_MAX_LIMIT_DEG) cur_ang = JOINT_WAVE_MAX_LIMIT_DEG;
+                                  s_last_sent_wave[i - 3] = cur_ang;
+                                  s_last_wave_tick[i - 3] = current_tick;
+                                  CAN_Send_WaveMotor_Position(i + 1, cur_ang);
+                              }
+                              g_joint_enable[i] = 1;
+                          }
+                      }
+                  }
+              } else if (ctrl == SYS_CTRL_DISABLE) {
+                  for (int i = 0; i < 5; i++) {
+                      if (mask & (1 << i)) {
+                          g_joint_enable[i] = 0;
+                          // 立即发送停止指令卸力
+                          if (i < 3) {
+                              s_last_sent_bend[i] = -9999.0f;
+                              s_last_bend_tick[i] = current_tick;
+                              CAN_Send_BendMotor_Stop(i + 1);
+                          } else {
+                              s_last_sent_wave[i - 3] = -9999.0f;
+                              s_last_wave_tick[i - 3] = current_tick;
+                              CAN_Send_Motor_Ctrl(i + 1, 0, 0, 0);
+                          }
+                      }
+                  }
+              } else if (ctrl == SYS_CTRL_CLEAR_FAULT) {
+                  g_protect_state = PROTECT_NONE;
+                  g_sys_feedback.err_code = 0;
+                  g_target_out_of_range_err = 0;
+              }
+          }
+
+          // 2. 更新整机反馈运行状态
+          uint8_t any_enabled = 0;
+          for (int i = 0; i < 5; i++) {
+              if (g_joint_enable[i]) any_enabled = 1;
+          }
+          g_sys_feedback.sys_state = any_enabled ? 0x01 : 0x00;
+
+          // 3. 驱动 1, 2, 3 号 Bend 弯曲电机
+          for (int i = 0; i < 3; i++) {
+              if (g_joint_enable[i]) {
+                  float target_bend = (float)cmd.target_val[i] / 100.0f;
+                  // 软件限位防线：超限拒绝执行运动指令 [-45.0°, +45.0°]
+                  if (target_bend < JOINT_BEND_MIN_LIMIT_DEG || target_bend > JOINT_BEND_MAX_LIMIT_DEG) {
+                      continue;
+                  }
+                  float delta = target_bend - s_last_sent_bend[i];
+                  if (delta < 0.0f) delta = -delta;
+                  uint32_t elapsed = current_tick - s_last_bend_tick[i];
+
+                  // 触发条件：目标角度变动 >= 0.05° (且防爆轰间隔 >= 10ms，即上限 100Hz)，或 50ms 心跳超时
+                  if ((delta >= 0.05f && elapsed >= 10) || elapsed >= 50) {
+                      CAN_Send_BendMotor_Position(i + 1, target_bend);
+                      s_last_sent_bend[i] = target_bend;
+                      s_last_bend_tick[i] = current_tick;
+                  }
+              } else {
+                  // 失能态：每 200ms 下发一次卸力停机保持
+                  if (current_tick - s_last_bend_tick[i] >= 200) {
+                      s_last_bend_tick[i] = current_tick;
+                      CAN_Send_BendMotor_Stop(i + 1);
+                  }
+              }
+          }
+
+          // 4. 驱动 4, 5 号 Wave 侧摆电机
+          for (int i = 0; i < 2; i++) {
+              if (g_joint_enable[3 + i]) {
+                  float target_wave = (float)cmd.target_val[3 + i] / 100.0f;
+                  // 软件限位防线：超限拒绝执行运动指令 [0.0°, +90.0°]
+                  if (target_wave < JOINT_WAVE_MIN_LIMIT_DEG || target_wave > JOINT_WAVE_MAX_LIMIT_DEG) {
+                      continue;
+                  }
+                  float delta = target_wave - s_last_sent_wave[i];
+                  if (delta < 0.0f) delta = -delta;
+                  uint32_t elapsed = current_tick - s_last_wave_tick[i];
+
+                  if ((delta >= 0.05f && elapsed >= 10) || elapsed >= 50) {
+                      CAN_Send_WaveMotor_Position(4 + i, target_wave);
+                      s_last_sent_wave[i] = target_wave;
+                      s_last_wave_tick[i] = current_tick;
+                  }
+              } else {
+                  // 失能态：每 200ms 下发一次卸力停机保持
+                  if (current_tick - s_last_wave_tick[i] >= 200) {
+                      s_last_wave_tick[i] = current_tick;
+                      CAN_Send_Motor_Ctrl(4 + i, 0, 0, 0);
+                  }
+              }
           }
       }
 
