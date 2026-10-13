@@ -1,0 +1,38 @@
+#ifndef _CAN_APP_H_
+#define _CAN_APP_H_
+
+#include "main.h"
+#include "fdcan.h"
+
+/* 自定义设备配置 */
+#define CAN_DEVICE_ID 0x02 // 可以根据拨码开关等动态修改
+
+/* CAN ID 位域宏定义 */
+#define CAN_ID_DIR_SHIFT       10
+#define CAN_ID_MSG_TYPE_SHIFT  7
+#define CAN_ID_UPGRADE_SHIFT   6
+#define CAN_ID_QUERY_SHIFT     5
+#define CAN_ID_DEV_ID_SHIFT    0
+
+#define CAN_DIR_HOST_TO_BOARD  1
+#define CAN_DIR_BOARD_TO_HOST  0
+
+/* 报文类型 */
+#define MSG_TYPE_MOTOR_CTRL    1  // 控制电机转速
+#define MSG_TYPE_SENSOR_FB     2  // 反馈传感器状态
+#define MSG_TYPE_ZEROING       3  // 独立置零指令
+
+/* 组装 CAN ID 宏 */
+#define MAKE_CAN_ID(dir, msg_type, upgrade, query, dev_id) \
+    (((dir) << CAN_ID_DIR_SHIFT) | \
+     ((msg_type) << CAN_ID_MSG_TYPE_SHIFT) | \
+     ((upgrade) << CAN_ID_UPGRADE_SHIFT) | \
+     ((query) << CAN_ID_QUERY_SHIFT) | \
+     ((dev_id) << CAN_ID_DEV_ID_SHIFT))
+
+/* API 接口 */
+void CAN_App_Init(void);
+void CAN_Send_Sensor_FB(void);
+void CAN_Send_Motor_State_FB(void);
+
+#endif /* _CAN_APP_H_ */

@@ -36,7 +36,6 @@ public sealed class HandStatusFeedback
     public string ErrCodeHex => $"0x{ErrCode:X4}";
 
     // 故障标志解析
-    public bool HasFault => ErrCode != 0 || SysStateRaw == 0xFF;
     public bool IsBusOverVoltage => (ErrCode & ProtocolConstants.ErrBusOverVoltage) != 0;
     public bool IsBusUnderVoltage => (ErrCode & ProtocolConstants.ErrBusUnderVoltage) != 0;
     public bool IsOverTemperature => (ErrCode & ProtocolConstants.ErrOverTemperature) != 0;
@@ -46,6 +45,16 @@ public sealed class HandStatusFeedback
     public bool IsJoint2OverCurrent => (ErrCode & ProtocolConstants.ErrJoint2OverCurrent) != 0;
     public bool IsJoint3OverCurrent => (ErrCode & ProtocolConstants.ErrJoint3OverCurrent) != 0;
     public bool IsJoint4OverCurrent => (ErrCode & ProtocolConstants.ErrJoint4OverCurrent) != 0;
+    public bool IsTargetOutOfRange => (ErrCode & ProtocolConstants.ErrTargetOutOfRange) != 0;
+
+    /// <summary>
+    /// 是否存在严重致命停机故障 (过压、欠压、超温、超时、堵转过流，或系统保护锁死 0xFF)
+    /// 注意：0x0080 为目标限位提示，不属于系统致命停机故障
+    /// </summary>
+    public bool HasFatalFault => SysStateRaw == 0xFF || 
+                                 (ErrCode & ~ProtocolConstants.ErrTargetOutOfRange) != 0;
+
+    public bool HasFault => HasFatalFault;
 
     /// <summary>
     /// 5 关节实时物理角度 (单位: 角度 °, 转换自 raw / 100.0)

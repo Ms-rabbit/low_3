@@ -366,7 +366,7 @@
 
                                     <DockPanel Grid.Row="0" Margin="0,0,0,12">
                                         <TextBlock DockPanel.Dock="Left" Text="🎮 5 自由度目标控制与实时传感读数" FontSize="14" FontWeight="Bold" Foreground="{StaticResource TextPrimary}"/>
-                                        <TextBlock DockPanel.Dock="Right" Text="J1~J3 弯曲(-45°~+45°) | J4~J5 侧摆(0°~90°)" Foreground="{StaticResource TextSecondary}" FontSize="12" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                        <TextBlock DockPanel.Dock="Right" Text="J1~J3 弯曲(-45°~+45°) | J4~J5 侧摆(-40°~90°)" Foreground="{StaticResource TextSecondary}" FontSize="12" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                                     </DockPanel>
 
                                     <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
@@ -460,14 +460,18 @@
                                                                     <ColumnDefinition Width="36"/>  <!-- 快速复位 0° 按键 -->
                                                                 </Grid.ColumnDefinitions>
 
-                                                                <!-- 滑块：支持直接点击定位、大滑道拖拽、双向实时同步 -->
+                                                                <!-- 滑块：支持直接点击定位、大滑道拖拽、双向实时同步 (带使能与连接状态前置鉴权与失效保护) -->
                                                                 <Slider Grid.Column="0" 
                                                                         Minimum="{Binding MinAngle}" 
                                                                         Maximum="{Binding MaxAngle}" 
                                                                         Value="{Binding TargetAngleDeg, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" 
                                                                         IsMoveToPointEnabled="True"
                                                                         SmallChange="1" LargeChange="5"
-                                                                        VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                                                        VerticalAlignment="Center" Margin="0,0,10,0"
+                                                                        PreviewMouseLeftButtonDown="OnJointSliderPreviewMouseDown"
+                                                                        PreviewMouseWheel="OnJointSliderPreviewMouseWheel"
+                                                                        PreviewKeyDown="OnJointSliderPreviewKeyDown"
+                                                                        PreviewTouchDown="OnJointSliderPreviewTouchDown"/>
 
                                                                 <!-- 目标设定值 -->
                                                                 <TextBlock Grid.Column="1" Text="{Binding TargetAngleDeg, StringFormat='{}{0:F1}°'}" 

@@ -55,7 +55,7 @@ enum TMC6460BusType tmc6460_getBusType(uint16_t icID) {
 // Primary feedback: SPI
 #define SPIENC_INVERT_DIRECTION 1
 #define SPIENC_CPR              63353
-#define PHI_E_OFFSET            30000
+#define PHI_E_OFFSET            16000
 #define SPIENC_DATA_MASK        0x001FFFFF
 #define SPIENC_SEND_DATA        0x30030000
 #define SPIENC_FREQUENCY_CONFIG 29  // 1 MHz
@@ -112,9 +112,8 @@ static int32_t velocity_RPM_to_internal(double rpm) {
 }
 
 static int32_t position_float_to_internal(double pos) {
-    // 根据 TMC6460 设定，1 机械圈 = 360 度 = 65536 内部位置计数值
-    // (因为 CPR_INV 已经将物理 CPR 标准化为了 2^16 = 65536)
-    return (int32_t)(pos * 1858149.0 / 360.0);
+    // 根据 TMC6460 设定，电机转 1 圈 (360度 = 1858149 内部位置计数值) 对应手指转 9 度 (传动比 40:1)
+    return (int32_t)(pos * 40.0 * 1858149.0 / 360.0);
 }
 
 // ============================================================================
@@ -520,7 +519,7 @@ void TMC_Motor_Execute_1ms(void) {
 void TMC_Get_Motor_State(int32_t *pos, int32_t *vel, int32_t *tqe) {
     if (pos) {
         tmc6460_readRegister(MOTOR_IC_ID, TMC6460_FOC_PID_POSITION_ACTUAL, (uint32_t*)pos);
-        debug_tmc_current_angle = (*pos) / 1858149.0 * 360.0; // 实时更新角度，方便 Debug 观察
+        debug_tmc_current_angle = (*pos) / 1858149.0 * 360.0 / 40.0; // 实时更新手指角度(传动比40:1)，方便 Debug 观察
     }
     if (vel) {
 			tmc6460_readRegister(MOTOR_IC_ID, TMC6460_FOC_PID_VELOCITY_ACTUAL, (uint32_t*)vel);

@@ -1,6 +1,7 @@
 using System;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Threading;
 using HandHostApp.Models;
 using HandHostApp.Protocols;
@@ -400,7 +401,7 @@ public partial class MainWindow : Window
     {
         if (ViewModel != null)
         {
-            ViewModel.StartPositionControlCommand.Execute(null);
+            ViewModel.ControlMode = ProtocolConstants.CtrlModePosition;
         }
     }
 
@@ -409,7 +410,133 @@ public partial class MainWindow : Window
         if (ViewModel != null)
         {
             ViewModel.ControlMode = ProtocolConstants.CtrlModeCompliance;
-            ViewModel.SyncTargetsToWorker();
+        }
+    }
+
+    // =========================================================================
+    // 关节角度滑块与目标控制状态鉴权与失效保护 (泄力/未使能/未连接时失效并弹窗提示)
+    // =========================================================================
+
+    private long _lastTipTimestamp = 0;
+    private bool _isShowingTip = false;
+
+    /// <summary>
+    /// 校验当前关节是否满足角度控制条件 (必须满足：设备已连接、设备无故障、关节已使能非泄力状态)
+    /// </summary>
+    private bool IsJointControlAllowed(JointState? joint, out string errorTitle, out string errorMsg)
+    {
+        errorTitle = "操作提示";
+        errorMsg = string.Empty;
+
+        var vm = ViewModel;
+        if (vm == null)
+        {
+            errorMsg = "未找到有效设备！";
+            return false;
+        }
+
+        // 1. 检查上位机与灵巧手硬件连接状态
+        if (!vm.IsConnected)
+        {
+            errorMsg = "未找到有效设备！\r\n当前灵巧手尚未与上位机建立有效连接，请先连接设备后再进行角度控制。";
+            return false;
+        }
+
+        // 2. 检查设备是否存在致命故障锁死 (仅在硬件明确处于保护锁死 0xFF 状态时拦截)
+        if (vm.SysStateRaw == 0xFF)
+        {
+            string detail = string.IsNullOrWhiteSpace(vm.FaultDetail) || vm.FaultDetail == "正常无故障" || vm.FaultDetail == "无故障"
+                ? "系统故障保护锁死" 
+                : vm.FaultDetail;
+            errorMsg = $"请先排除故障并使能电机！\r\n当前灵巧手处于故障保护状态（{detail}，错误码：{vm.ErrCodeHex}）。";
+            return false;
+        }
+
+        // 3. 检查当前关节是否使能 (若处于泄力或未使能状态则禁止控制滑块)
+        if (joint == null || !joint.IsJointEnabled || vm.SysStateRaw == 0x00)
+        {
+            errorMsg = "请先使能电机！\r\n当前关节处于失能/泄力状态，请先点击【使能】按钮后再滑动控制角度。";
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// 弹出防抖警告提示弹窗，防止用户连续拖动时弹窗重叠
+    /// </summary>
+    private void ShowWarningMessageBox(string title, string message)
+    {
+        long now = Environment.TickCount64;
+        if (_isShowingTip || (now - _lastTipTimestamp < 800))
+        {
+            return;
+        }
+
+        _isShowingTip = true;
+        try
+        {
+            _lastTipTimestamp = Environment.TickCount64;
+            MessageBox.Show(this, message, title, MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        finally
+        {
+            _isShowingTip = false;
+            _lastTipTimestamp = Environment.TickCount64;
+        }
+    }
+
+    private void OnJointSliderPreviewMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton != MouseButton.Left) return;
+
+        if (sender is FrameworkElement fe && fe.DataContext is JointState joint)
+        {
+            if (!IsJointControlAllowed(joint, out string errorTitle, out string errorMsg))
+            {
+                e.Handled = true;
+                (sender as IInputElement)?.ReleaseMouseCapture();
+                ShowWarningMessageBox(errorTitle, errorMsg);
+            }
+        }
+    }
+
+    private void OnJointSliderPreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (sender is FrameworkElement fe && fe.DataContext is JointState joint)
+        {
+            if (!IsJointControlAllowed(joint, out string errorTitle, out string errorMsg))
+            {
+                e.Handled = true;
+                ShowWarningMessageBox(errorTitle, errorMsg);
+            }
+        }
+    }
+
+    private void OnJointSliderPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key is Key.Left or Key.Right or Key.Up or Key.Down or Key.PageDown or Key.PageUp or Key.Home or Key.End)
+        {
+            if (sender is FrameworkElement fe && fe.DataContext is JointState joint)
+            {
+                if (!IsJointControlAllowed(joint, out string errorTitle, out string errorMsg))
+                {
+                    e.Handled = true;
+                    ShowWarningMessageBox(errorTitle, errorMsg);
+                }
+            }
+        }
+    }
+
+    private void OnJointSliderPreviewTouchDown(object sender, TouchEventArgs e)
+    {
+        if (sender is FrameworkElement fe && fe.DataContext is JointState joint)
+        {
+            if (!IsJointControlAllowed(joint, out string errorTitle, out string errorMsg))
+            {
+                e.Handled = true;
+                ShowWarningMessageBox(errorTitle, errorMsg);
+            }
         }
     }
 
@@ -417,6 +544,11 @@ public partial class MainWindow : Window
     {
         if (sender is Button btn && btn.Tag is JointState joint)
         {
+            if (!IsJointControlAllowed(joint, out string errorTitle, out string errorMsg))
+            {
+                ShowWarningMessageBox(errorTitle, errorMsg);
+                return;
+            }
             joint.TargetAngleDeg = 0;
         }
     }

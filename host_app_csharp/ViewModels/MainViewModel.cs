@@ -139,6 +139,46 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public HandStatusFeedback? LatestFeedback { get; private set; }
     private bool _prevHadFault = false;
 
+    // 断点姿态记忆与首次硬件姿态无缝对齐
+    private readonly string _lastPoseFilePath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "last_pose.json");
+    private bool _hasSyncedHardwarePoseOnConnect = false;
+    private long _lastEnableCommandTimestamp = 0;
+
+    public void SaveLastPoseToFile()
+    {
+        try
+        {
+            var angles = new double[Joints.Count];
+            for (int i = 0; i < Joints.Count; i++)
+            {
+                angles[i] = Joints[i].TargetAngleDeg;
+            }
+            string json = JsonSerializer.Serialize(angles);
+            File.WriteAllText(_lastPoseFilePath, json);
+        }
+        catch { }
+    }
+
+    private void LoadLastPoseFromFile()
+    {
+        try
+        {
+            if (File.Exists(_lastPoseFilePath))
+            {
+                string json = File.ReadAllText(_lastPoseFilePath);
+                var angles = JsonSerializer.Deserialize<double[]>(json);
+                if (angles != null && angles.Length == Joints.Count)
+                {
+                    for (int i = 0; i < Joints.Count; i++)
+                    {
+                        Joints[i].TargetAngleDeg = angles[i];
+                    }
+                }
+            }
+        }
+        catch { }
+    }
+
     public MainViewModel()
     {
         // 1. 初始化 5 关节模型 (0..2 弯曲, 3..4 侧摆)
@@ -163,13 +203,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
             {
                 if (e.PropertyName == nameof(JointState.TargetAngleDeg) && !IsAutoBending && !IsRunningSequence)
                 {
-                    // 若关节处于未使能/卸力状态，用户手动拖拽滑块设定新目标时自动使能该关节切入位置闭环
-                    if (!joint.IsJointEnabled && IsConnected)
+                    // 仅在连接正常、设备无故障且当前关节处于闭环使能状态时才向底层硬件同步目标
+                    if (!IsConnected || !joint.IsJointEnabled || HasFault || SysStateRaw == 0x00 || SysStateRaw == 0xFF)
                     {
-                        joint.IsJointEnabled = true;
-                        byte mask = (byte)(1 << joint.Index);
-                        _worker.PostSysCtrl(ProtocolConstants.SysCtrlEnable, mask);
+                        return;
                     }
+
                     SyncTargetsToWorker();
                 }
             };
@@ -193,6 +232,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
 
         _worker.Start();
+
+        LoadLastPoseFromFile();
 
         ActiveChannelName = _worker.ActiveChannel == CommunicationChannel.WebSocket 
             ? $"后端中继 (端口 5000)" 
@@ -264,6 +305,17 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     private void OnConnectionChanged(bool connected)
     {
+        if (!connected)
+        {
+            _hasSyncedHardwarePoseOnConnect = false;
+            SaveLastPoseToFile();
+        }
+        else
+        {
+            // 刚连接上硬件时，主动向底层下发失能指令，确保硬件维持卸力停机，并触发下位机立即回传当前真实姿态
+            _worker.PostSysCtrl(ProtocolConstants.SysCtrlDisable, ProtocolConstants.JointMaskAll);
+        }
+
         Application.Current?.Dispatcher?.InvokeAsync(() =>
         {
             IsConnected = connected;
@@ -318,7 +370,16 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 HasFault = fb.HasFault;
                 FaultDetail = ParseFaultSummary(fb);
 
-                if (fb.SysStateRaw == 0 || fb.SysStateRaw == 0xFF)
+                // 故障保护锁死时，强制切断使能；若处于待机失能且非最近使能过渡期，同步关节为失能
+                bool isRecentEnable = (Environment.TickCount64 - _lastEnableCommandTimestamp < 600);
+                if (fb.SysStateRaw == 0xFF)
+                {
+                    for (int i = 0; i < Joints.Count; i++)
+                    {
+                        if (Joints[i].IsJointEnabled) Joints[i].IsJointEnabled = false;
+                    }
+                }
+                else if (fb.SysStateRaw == 0 && !isRecentEnable)
                 {
                     for (int i = 0; i < Joints.Count; i++)
                     {
@@ -345,6 +406,31 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 };
                 PumpStateText = fb.PumpState == 1 ? "开启 (工作运行)" : "关闭 (待机停机)";
 
+                // 开机上电或重连后首次收到硬件遥测：自动无缝对齐断点物理姿态，电机保持静止不动
+                if (!_hasSyncedHardwarePoseOnConnect)
+                {
+                    _hasSyncedHardwarePoseOnConnect = true;
+
+                    Interlocked.Exchange(ref _isSyncingTargets, 1);
+                    try
+                    {
+                        for (int i = 0; i < 5 && i < Joints.Count; i++)
+                        {
+                            Joints[i].CurrentAngleDeg = fb.AnglesDeg[i];
+                            Joints[i].TargetAngleDeg = fb.AnglesDeg[i];
+                        }
+                    }
+                    finally
+                    {
+                        Interlocked.Exchange(ref _isSyncingTargets, 0);
+                    }
+
+                    SyncTargetsToWorker();
+                    SaveLastPoseToFile();
+
+                    AddLog("INFO", "姿态对齐", $"【开机姿态保持】已自动对齐硬件当前实测断点角度 (J1={fb.AnglesDeg[0]:F1}°, J2={fb.AnglesDeg[1]:F1}°, J3={fb.AnglesDeg[2]:F1}°, J4={fb.AnglesDeg[3]:F1}°, J5={fb.AnglesDeg[4]:F1}°)，电机开机保持静止");
+                }
+
                 for (int i = 0; i < 5; i++)
                 {
                     if (i < Joints.Count)
@@ -370,7 +456,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     private string ParseFaultSummary(HandStatusFeedback fb)
     {
-        if (!fb.HasFault) return "正常无故障";
+        if (fb.SysStateRaw != 0xFF && fb.ErrCode == 0) return "正常无故障";
 
         var sb = new StringBuilder();
         if (fb.IsBusOverVoltage) sb.Append("母线过压(>28V) ");
@@ -382,9 +468,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
         if (fb.IsJoint2OverCurrent) sb.Append("J3堵转过流 ");
         if (fb.IsJoint3OverCurrent) sb.Append("J4堵转过流 ");
         if (fb.IsJoint4OverCurrent) sb.Append("J5堵转过流 ");
+        if (fb.IsTargetOutOfRange) sb.Append("目标超出限位 ");
         if (sb.Length == 0 && fb.SysStateRaw == 0xFF) sb.Append("系统保护锁死");
 
-        return sb.ToString().Trim();
+        string res = sb.ToString().Trim();
+        return string.IsNullOrEmpty(res) ? "正常运行" : res;
     }
 
     private int _isSyncingTargets = 0;
@@ -477,6 +565,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void StartPositionControl()
     {
+        if (!IsConnected || HasFault || SysStateRaw == 0xFF)
+        {
+            AddLog("WARN", "控制模式", "设备未连接或处于故障状态，无法切换模式");
+            return;
+        }
+
         ControlMode = ProtocolConstants.CtrlModePosition;
 
         // 1. 无缝接管：将此前未使能/卸力的关节目标角度同步为当前物理实测角度，防止切入闭环时突跳
@@ -497,6 +591,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
             Interlocked.Exchange(ref _isSyncingTargets, 0);
         }
 
+        _lastEnableCommandTimestamp = Environment.TickCount64;
+
         // 2. 下发整机使能与位置控制模式指令
         _worker.PostSysCtrl(ProtocolConstants.SysCtrlEnable, ProtocolConstants.JointMaskAll);
 
@@ -510,6 +606,14 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void Enable()
     {
+        if (!IsConnected || HasFault || SysStateRaw == 0xFF)
+        {
+            AddLog("WARN", "控制指令", "灵巧手未连接或处于故障状态，无法执行使能操作");
+            return;
+        }
+
+        _lastEnableCommandTimestamp = Environment.TickCount64;
+
         // 标记正在同步，避免 TargetAngleDeg 赋值触发 PropertyChanged 时二次进入
         Interlocked.Exchange(ref _isSyncingTargets, 1);
         try
@@ -534,6 +638,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void Disable()
     {
+        _lastEnableCommandTimestamp = 0;
+
         foreach (var joint in Joints)
         {
             joint.IsJointEnabled = false;
@@ -545,8 +651,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void EnableJoint(JointState? joint)
     {
-        if (joint == null) return;
+        if (joint == null || !IsConnected || HasFault || SysStateRaw == 0xFF) return;
         byte mask = (byte)(1 << joint.Index);
+        _lastEnableCommandTimestamp = Environment.TickCount64;
 
         // 无缝接管：使能瞬间将目标角度对齐到当前实测物理角度
         Interlocked.Exchange(ref _isSyncingTargets, 1);
@@ -570,6 +677,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     {
         if (joint == null) return;
         byte mask = (byte)(1 << joint.Index);
+        _lastEnableCommandTimestamp = 0;
 
         joint.IsJointEnabled = false;
         _worker.PostSysCtrl(ProtocolConstants.SysCtrlDisable, mask);
@@ -628,6 +736,37 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void ResetAllTargetsToZero()
     {
+        if (!IsConnected)
+        {
+            MessageBox.Show(Application.Current?.MainWindow, "未找到有效设备！\r\n当前灵巧手尚未与上位机建立有效连接，请先连接设备。", "操作提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        if (SysStateRaw == 0xFF)
+        {
+            string detail = string.IsNullOrWhiteSpace(FaultDetail) || FaultDetail == "正常无故障" || FaultDetail == "无故障"
+                ? "系统故障保护锁死" 
+                : FaultDetail;
+            MessageBox.Show(Application.Current?.MainWindow, $"请先清除故障并使能电机！\r\n当前灵巧手处于故障保护状态（{detail}，错误码：{ErrCodeHex}）。", "操作提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        bool hasDisabledJoint = false;
+        foreach (var j in Joints)
+        {
+            if (!j.IsJointEnabled)
+            {
+                hasDisabledJoint = true;
+                break;
+            }
+        }
+
+        if (hasDisabledJoint || SysStateRaw == 0x00)
+        {
+            MessageBox.Show(Application.Current?.MainWindow, "请先使能电机！\r\n当前存在处于失能/泄力状态的关节，请先使能后再复位目标。", "操作提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
         StopAutoBend();
         StopSequence();
         foreach (var joint in Joints)
@@ -635,6 +774,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             joint.TargetAngleDeg = 0;
         }
         SyncTargetsToWorker();
+        SaveLastPoseToFile();
         AddLog("CMD", "目标复位", "操作: 所有 5 关节目标角度归零 (0°)");
     }
 
@@ -942,8 +1082,19 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     public void Dispose()
     {
+        SaveLastPoseToFile();
         StopAutoBend();
         StopSequence();
+        try
+        {
+            if (IsConnected && SysStateRaw == 0x01)
+            {
+                // 上位机退出关闭时，若处于使能状态，主动下发一次卸力停机帧，确保硬件平稳卸力静止
+                _worker.PostSysCtrl(ProtocolConstants.SysCtrlDisable, ProtocolConstants.JointMaskAll);
+                Thread.Sleep(50);
+            }
+        }
+        catch { }
         _worker.Dispose();
     }
 }

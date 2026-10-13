@@ -52,7 +52,7 @@ extern "C" {
 // Wave 节点反馈数据 (对应先前的解析逻辑)
 // ============================================
 typedef struct {
-    uint16_t Angle;          // 当前角度 (大端传递)
+    int16_t  Angle;          // 当前角度 (0.01度有符号, 大端传递)
     uint16_t Temperature;    // 温度 (大端传递)
     float    RPM;            // 转速 (float)
     uint32_t LastUpdateTick; // 超时看门狗

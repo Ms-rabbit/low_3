@@ -42,13 +42,13 @@ extern "C" {
 /* 关节角度软件限位 (单位: 0.01度) */
 #define JOINT_BEND_MIN_LIMIT_0_01DEG   (-4500) /* J1~J3 弯曲关节最小角度: -45.00° */
 #define JOINT_BEND_MAX_LIMIT_0_01DEG   ( 4500) /* J1~J3 弯曲关节最大角度: +45.00° */
-#define JOINT_WAVE_MIN_LIMIT_0_01DEG   (    0) /* J4~J5 侧摆关节最小角度:   0.00° */
+#define JOINT_WAVE_MIN_LIMIT_0_01DEG   (-4000) /* J4~J5 侧摆关节最小角度: -40.00° */
 #define JOINT_WAVE_MAX_LIMIT_0_01DEG   ( 9000) /* J4~J5 侧摆关节最大角度: +90.00° */
 
 /* 关节角度软件限位 (单位: 度, float) */
 #define JOINT_BEND_MIN_LIMIT_DEG       (-45.0f)
 #define JOINT_BEND_MAX_LIMIT_DEG       ( 45.0f)
-#define JOINT_WAVE_MIN_LIMIT_DEG       (  0.0f)
+#define JOINT_WAVE_MIN_LIMIT_DEG       (-40.0f)
 #define JOINT_WAVE_MAX_LIMIT_DEG       ( 90.0f)
 
 #pragma pack(push, 1)

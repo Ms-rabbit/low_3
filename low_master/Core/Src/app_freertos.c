@@ -224,7 +224,8 @@ void StartDefaultTask(void *argument)
 void StartCANRouterTask(void *argument)
 {
   /* USER CODE BEGIN StartCANRouterTask */
-  // 1. 初始化反馈数据
+  // 1. 初始化协议缓冲区与反馈数据
+  Protocol_Init();
   g_sys_feedback.sys_state = 0x00; // 默认停机
   g_sys_feedback.err_code = 0;
   
@@ -234,8 +235,8 @@ void StartCANRouterTask(void *argument)
     // 2. 从外设获取真实的反馈状态
     // 将 g_BendNodes 和 g_WaveNodes 数据同步到 g_sys_feedback
     for (int i = 0; i < 3; i++) {
-        // 将 TMC6460 的原始 32 位位置转换为真实角度 (度)
-        float real_angle = (float)g_BendNodes[i].MotorPos / 1858149.0f * 360.0f;
+        // 将 TMC6460 的原始 32 位电机位置按 40:1 传动比转换为手指真实角度 (电机转360度=手指转9度)
+        float real_angle = ((float)g_BendNodes[i].MotorPos / 1858149.0f * 360.0f) / 40.0f;
         // 向上位机反馈的是 0.01 度单位
         g_sys_feedback.cur_p[i] = (int16_t)(real_angle * 100.0f);
         
@@ -371,6 +372,7 @@ void StartMotionPlanTask(void *argument)
   for(;;)
   {
       Protocol_GetCmd(&cmd);
+      uint32_t current_tick = osKernelGetTickCount();
 
       // ==========================================
       // 处理 USB 下发的绝对角度置零指令
@@ -406,29 +408,21 @@ void StartMotionPlanTask(void *argument)
       }
 
       // 根据安全状态覆盖指令或执行保护动作
-      if (g_protect_state == PROTECT_VOLTAGE || g_protect_state == PROTECT_OVERHEAT || g_protect_state == PROTECT_STALL) {
-          // 断电保护 / 锁死 / 超限切断
-          CAN_Send_BendMotor_Stop(1);
-          CAN_Send_BendMotor_Stop(2);
-          CAN_Send_BendMotor_Stop(3);
-          CAN_Send_Motor_Ctrl(4, 0, 0, 0); // 这个是停机，只读 enable=0，没问题
-          CAN_Send_Motor_Ctrl(5, 0, 0, 0);
-      } 
-      else if (g_protect_state == PROTECT_COMM_LOSS) {
-          // 通信中断: 手指缓慢张开，退回安全待机位
-          CAN_Send_BendMotor_Position(1, 0); 
-          CAN_Send_BendMotor_Position(2, 0);
-          CAN_Send_BendMotor_Position(3, 0);
-          CAN_Send_WaveMotor_Position(4, 0); // 退回0度
-          CAN_Send_WaveMotor_Position(5, 0);
-      }
-      else if (g_protect_state == PROTECT_OVERLIMIT) {
-          // 行程超限: 电机反向回缩限位区间
-          CAN_Send_BendMotor_Torque(1, -500);
-          CAN_Send_BendMotor_Torque(2, -500);
-          CAN_Send_BendMotor_Torque(3, -500);
-          CAN_Send_WaveMotor_Position(4, 0); // 退回0度
-          CAN_Send_WaveMotor_Position(5, 0);
+      if (g_protect_state != PROTECT_NONE) {
+          // 任何故障/保护/失联/超限状态：一律强制失能卸力停机保持，绝不自主驱动或回零
+          for (int i = 0; i < 5; i++) {
+              g_joint_enable[i] = 0;
+          }
+          // 节拍下发停机保持（每 200ms 下发一次，避免 CAN 总线高频拥堵）
+          static uint32_t s_last_protect_tick = 0;
+          if (current_tick - s_last_protect_tick >= 200) {
+              s_last_protect_tick = current_tick;
+              CAN_Send_BendMotor_Stop(1);
+              CAN_Send_BendMotor_Stop(2);
+              CAN_Send_BendMotor_Stop(3);
+              CAN_Send_Motor_Ctrl(4, 0, 0, 0);
+              CAN_Send_Motor_Ctrl(5, 0, 0, 0);
+          }
       }
       else {
           // 正常运行态: 根据 5 关节独立使能状态与无缝接管逻辑驱动电机
@@ -437,8 +431,6 @@ void StartMotionPlanTask(void *argument)
           static uint32_t s_last_bend_tick[3] = {0, 0, 0};
           static uint32_t s_last_wave_tick[2] = {0, 0};
           static uint32_t s_last_sys_ctrl_seq = 0;
-
-          uint32_t current_tick = osKernelGetTickCount();
 
           // 1. 响应新接收到的使能 / 失能 / 清错命令
           if (g_sys_ctrl_seq != s_last_sys_ctrl_seq) {
@@ -534,7 +526,7 @@ void StartMotionPlanTask(void *argument)
           for (int i = 0; i < 2; i++) {
               if (g_joint_enable[3 + i]) {
                   float target_wave = (float)cmd.target_val[3 + i] / 100.0f;
-                  // 软件限位防线：超限拒绝执行运动指令 [0.0°, +90.0°]
+                  // 软件限位防线：超限拒绝执行运动指令 [-40.0°, +90.0°]
                   if (target_wave < JOINT_WAVE_MIN_LIMIT_DEG || target_wave > JOINT_WAVE_MAX_LIMIT_DEG) {
                       continue;
                   }

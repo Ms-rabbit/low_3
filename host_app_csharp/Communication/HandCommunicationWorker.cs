@@ -33,6 +33,7 @@ public sealed class HandCommunicationWorker : IDisposable
     // 最新目标角度缓存 (5 关节: 0..2 弯曲, 3..4 侧摆)
     private readonly short[] _latestTargets = new short[5];
     private readonly object _targetsLock = new();
+    private volatile bool _hasValidTargets = false;
 
     // 控制模式 (默认位置模式 0x01)
     private volatile byte _ctrlMode = ProtocolConstants.CtrlModePosition;
@@ -165,6 +166,7 @@ public sealed class HandCommunicationWorker : IDisposable
     /// </summary>
     public void SetTargets(short[] targets, byte? ctrlMode = null)
     {
+        _hasValidTargets = true;
         if (ctrlMode.HasValue)
         {
             _ctrlMode = ctrlMode.Value;
@@ -206,6 +208,11 @@ public sealed class HandCommunicationWorker : IDisposable
         {
             byte[] frame = ProtocolCodec.BuildSysCtrlFrame(sysCtrl, jointMask);
             _priorityCommandQueue.Enqueue(frame);
+            // 使能、失能与清错控制指令连续入队 2 帧 (跨度约 50ms)，确保 40Hz 节拍下 100% 稳妥送达下位机，杜绝单包偶发漏收
+            if (sysCtrl == ProtocolConstants.SysCtrlEnable || sysCtrl == ProtocolConstants.SysCtrlDisable || sysCtrl == ProtocolConstants.SysCtrlClearFault)
+            {
+                _priorityCommandQueue.Enqueue((byte[])frame.Clone());
+            }
         }
     }
 
@@ -275,12 +282,12 @@ public sealed class HandCommunicationWorker : IDisposable
             }
 
             // 2. 准备本周期下发的 64 字节报文
-            byte[] frameToSend;
+            byte[]? frameToSend = null;
             if (_priorityCommandQueue.TryDequeue(out var priorityFrame))
             {
                 frameToSend = priorityFrame;
             }
-            else
+            else if (_hasValidTargets)
             {
                 short[] currentTargets = new short[5];
                 lock (_targetsLock)
@@ -290,8 +297,11 @@ public sealed class HandCommunicationWorker : IDisposable
                 frameToSend = ProtocolCodec.BuildTargetCtrlFrame(_ctrlMode, currentTargets);
             }
 
-            // 3. 写入 USB 端点
-            _hidService.WriteReport(frameToSend);
+            // 3. 写入 USB 端点 (仅在有有效待发命令或已完成硬件姿态对齐时下发)
+            if (frameToSend != null)
+            {
+                _hidService.WriteReport(frameToSend);
+            }
 
             // 4. 读取下位机 47 字节高频遥测回包 (20ms 超时)
             byte[]? readBuffer = _hidService.ReadReport(20);

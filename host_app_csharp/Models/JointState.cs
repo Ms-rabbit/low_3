@@ -11,7 +11,7 @@ public partial class JointState : ObservableObject
     public string Name { get; init; } = string.Empty;
     public bool IsWaveJoint { get; init; } // true 为侧摆关节，false 为弯曲关节
 
-    public double MinAngle => IsWaveJoint ? 0.0 : -45.0;
+    public double MinAngle => IsWaveJoint ? -40.0 : -45.0;
     public double MaxAngle => IsWaveJoint ? 90.0 : 45.0;
 
     [ObservableProperty]
