@@ -37,10 +37,12 @@ typedef struct {
 extern Strains_HandleTypeDef hstrains1;
 extern Strains_HandleTypeDef hstrains2;
 
-/* ================= 供 STM32CubeMonitor 调参的变量 ================= */
-/* 把这它们拖进 CubeMonitor 即可实时修改滤波效果 */
+/* ================= 供 STM32CubeMonitor 调参与调试变量 ================= */
+/* 把它们拖进 CubeMonitor 即可实时观察与调试 */
 extern volatile float tune_q;
 extern volatile float tune_r;
+extern volatile uint32_t adc1_debug_cnt;
+extern volatile uint32_t adc2_debug_cnt;
 
 /* ================= 常用调用接口 ================= */
 

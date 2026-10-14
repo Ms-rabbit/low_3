@@ -169,6 +169,10 @@ void Strains_StartTare(Strains_HandleTypeDef *hs, uint16_t sample_count) {
 volatile uint16_t strain1_val = 0;
 volatile uint16_t strain2_val = 0;
 
+/* 调试计数变量: 供 STM32CubeMonitor 观察中断是否正常触发 */
+volatile uint32_t adc1_debug_cnt = 0;
+volatile uint32_t adc2_debug_cnt = 0;
+
 uint8_t  calibration_done = 0; /* 0=未校准, 1=已校准,开始动态切换 DAC */
 uint32_t dac1_value = 2048;    /* 保存 ADC1 对应的 DAC 补偿基准值 */
 uint32_t dac2_value = 2048;    /* 保存 ADC2 对应的 DAC 补偿基准值 */
@@ -183,9 +187,25 @@ void Strains_Hardware_Calibrate(void)
     uint32_t dac_lo, dac_hi, dac_mid;
     const uint32_t TARGET = 2048;
 
+    /* 必须先确保清零，防止校准循环期间后台 ADC 中断篡改 DAC 输出 */
+    calibration_done = 0;
+
     /* ------------------------------------------------------------------ */
     /* 校准: ADC1 (应变片 1)                                            */
     /* ------------------------------------------------------------------ */
+    /* 1. 自适应测试极性: 分别设置 DAC=1000 与 DAC=3000 并观察 ADC 响应 */
+    HAL_DAC_SetValue(&hdac1, DAC_CHANNEL_1, DAC_ALIGN_12B_R, 1000);
+    HAL_Delay(30);
+    uint16_t adc1_v1 = strain1_val;
+
+    HAL_DAC_SetValue(&hdac1, DAC_CHANNEL_1, DAC_ALIGN_12B_R, 3000);
+    HAL_Delay(30);
+    uint16_t adc1_v2 = strain1_val;
+
+    /* 若 DAC 增大导致 ADC 增大，则为同相特性 (polarity = 1)；反之则为反相特性 (polarity = -1) */
+    int8_t polarity1 = (adc1_v2 > adc1_v1) ? 1 : -1;
+
+    /* 2. 依据自适应极性执行 12 次二分法搜索，避免极性相反时坍塌至 0 */
     dac_lo  = 0;
     dac_hi  = 4095;
     dac_mid = 2048;
@@ -193,21 +213,42 @@ void Strains_Hardware_Calibrate(void)
     for (int i = 0; i < 12; i++)
     {
         HAL_DAC_SetValue(&hdac1, DAC_CHANNEL_1, DAC_ALIGN_12B_R, dac_mid);
-        HAL_Delay(10); 
+        HAL_Delay(30); 
 
-        // 这里必须读取 strain1_val，因为使用的是注入中断来获取硬件同步的数据
-        if (strain1_val > TARGET) dac_lo = dac_mid;
-        else dac_hi = dac_mid;
+        if (polarity1 == 1)
+        {
+            /* 同相特性: DAC 增大 -> ADC 增大。ADC 偏高时应调小 DAC */
+            if (strain1_val > TARGET) dac_hi = dac_mid;
+            else dac_lo = dac_mid;
+        }
+        else
+        {
+            /* 反相特性: DAC 增大 -> ADC 减小。ADC 偏高时应调大 DAC */
+            if (strain1_val > TARGET) dac_lo = dac_mid;
+            else dac_hi = dac_mid;
+        }
         
         dac_mid = (dac_lo + dac_hi) / 2;
     }
     dac1_value = dac_mid;
     HAL_DAC_SetValue(&hdac1, DAC_CHANNEL_1, DAC_ALIGN_12B_R, dac1_value);
-    HAL_Delay(10);
+    HAL_Delay(30);
 
     /* ------------------------------------------------------------------ */
     /* 校准: ADC2 (应变片 2)                                            */
     /* ------------------------------------------------------------------ */
+    /* 1. 自适应测试极性: 分别设置 DAC=1000 与 DAC=3000 并观察 ADC 响应 */
+    HAL_DAC_SetValue(&hdac1, DAC_CHANNEL_1, DAC_ALIGN_12B_R, 1000);
+    HAL_Delay(30);
+    uint16_t adc2_v1 = strain2_val;
+
+    HAL_DAC_SetValue(&hdac1, DAC_CHANNEL_1, DAC_ALIGN_12B_R, 3000);
+    HAL_Delay(30);
+    uint16_t adc2_v2 = strain2_val;
+
+    int8_t polarity2 = (adc2_v2 > adc2_v1) ? 1 : -1;
+
+    /* 2. 依据自适应极性执行 12 次二分法搜索 */
     dac_lo  = 0;
     dac_hi  = 4095;
     dac_mid = 2048;
@@ -215,19 +256,30 @@ void Strains_Hardware_Calibrate(void)
     for (int i = 0; i < 12; i++)
     {
         HAL_DAC_SetValue(&hdac1, DAC_CHANNEL_1, DAC_ALIGN_12B_R, dac_mid);
-        HAL_Delay(10);
+        HAL_Delay(30);
 
-        if (strain2_val > TARGET) dac_lo = dac_mid;
-        else dac_hi = dac_mid;
+        if (polarity2 == 1)
+        {
+            /* 同相特性: DAC 增大 -> ADC 增大。ADC 偏高时应调小 DAC */
+            if (strain2_val > TARGET) dac_hi = dac_mid;
+            else dac_lo = dac_mid;
+        }
+        else
+        {
+            /* 反相特性: DAC 增大 -> ADC 减小。ADC 偏高时应调大 DAC */
+            if (strain2_val > TARGET) dac_lo = dac_mid;
+            else dac_hi = dac_mid;
+        }
         
         dac_mid = (dac_lo + dac_hi) / 2;
     }
     dac2_value = dac_mid;
 
     /* ------------------------------------------------------------------ */
-    /* 校准完成，恢复初始状态为 ADC1，开启中断动态乒乓切换               */
+    /* 校准完成，预设为 ADC1 基准并开启中断动态乒乓切换                   */
     /* ------------------------------------------------------------------ */
     HAL_DAC_SetValue(&hdac1, DAC_CHANNEL_1, DAC_ALIGN_12B_R, dac1_value);
+    HAL_Delay(30);
     calibration_done = 1;
 }
 
@@ -239,6 +291,7 @@ void HAL_ADCEx_InjectedConvCpltCallback(ADC_HandleTypeDef *hadc)
 {
     if (hadc->Instance == ADC1)
     {
+        adc1_debug_cnt++;
         /* ADC1 注入: Rank1 = adc1_in12 (应变片 1) */
         strain1_val = HAL_ADCEx_InjectedGetValue(&hadc1, ADC_INJECTED_RANK_1);
 
@@ -250,6 +303,7 @@ void HAL_ADCEx_InjectedConvCpltCallback(ADC_HandleTypeDef *hadc)
     }
     else if (hadc->Instance == ADC2)
     {
+        adc2_debug_cnt++;
         /* ADC2 注入: Rank1 = adc2_in3 (应变片 2) */
         strain2_val = HAL_ADCEx_InjectedGetValue(&hadc2, ADC_INJECTED_RANK_1);
 

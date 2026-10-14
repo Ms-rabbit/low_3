@@ -43,7 +43,10 @@ void MX_TIM1_Init(void)
 
   /* USER CODE END TIM1_Init 1 */
   htim1.Instance = TIM1;
-  htim1.Init.Prescaler = 84;
+  /* 降频设置: 170MHz / (1699 + 1) = 100kHz 计数时钟 (10us/tick)
+   * 采用中央对齐计数3，周期 Period = 999 (总计2000 ticks = 20ms = 50Hz)
+   * Pulse = 500 时，上升沿与下降沿间隔 10ms，为 DAC 乒乓切换和 RC 滤波留足 10ms 建立时间 */
+  htim1.Init.Prescaler = 1699;
   htim1.Init.CounterMode = TIM_COUNTERMODE_CENTERALIGNED3;
   htim1.Init.Period = 999;
   htim1.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
