@@ -194,7 +194,6 @@ int main(void)
   /* USER CODE BEGIN WHILE */
   while (1)
   {
-	  TMC_Get_Motor_State(&motor_pos, &motor_vel, &motor_tqe);
 		uint32_t current_tick = HAL_GetTick();
 		if (current_tick - tick_1ms >= 1)
 		{
@@ -224,7 +223,7 @@ int main(void)
 		{
 			  tick_10ms = current_tick;
 			  
-//			  /* 每 10ms 向主机发送一次传感器和电机状态反馈 */
+			  /* 每 10ms 向主机发送一次传感器和电机状态反馈 (CAN_Send_Motor_State_FB 内部安全读取电机状态) */
 			  CAN_Send_Sensor_FB();
 			  CAN_Send_Motor_State_FB();
 		}

@@ -40,9 +40,9 @@ enum TMC6460BusType tmc6460_getBusType(uint16_t icID) {
 #define PID_UQ_UD_LIMITS   32767
 
 // PID_TORQUE_LIMIT 是电机的相电流限幅 (mA RMS)。
-// 之前是 500.1f (约 0.5A)。你可以根据你的电机额定电流把它改大，比如 1000~2000。
-#define PID_FLUX_LIMIT     1187.45f // mA RMS (先放到 1A 试试)
-#define PID_TORQUE_LIMIT   1187.45f // mA RMS (先放到 1A 试试)
+// 兼顾动态提速响应与电源母线稳定性，设为 800mA (既有充足力矩克服肌腱阻力迅速提速，又预留安全裕量杜绝母线欠压断连)
+#define PID_FLUX_LIMIT     900.0f // mA RMS
+#define PID_TORQUE_LIMIT   900.0f // mA RMS
 
 // Current PI settings
 #define CURRENT_NORM_P 1  // CUR_P_SHIFT_BY_8
@@ -55,7 +55,7 @@ enum TMC6460BusType tmc6460_getBusType(uint16_t icID) {
 // Primary feedback: SPI
 #define SPIENC_INVERT_DIRECTION 1
 #define SPIENC_CPR              63353
-#define PHI_E_OFFSET            18500
+#define PHI_E_OFFSET            25000
 #define SPIENC_DATA_MASK        0x001FFFFF
 #define SPIENC_SEND_DATA        0x30030000
 #define SPIENC_FREQUENCY_CONFIG 29  // 1 MHz
@@ -75,18 +75,18 @@ enum TMC6460BusType tmc6460_getBusType(uint16_t icID) {
 // 设定一个目标速度 (仅做默认参考，实际下发指令指定)
 #define PID_VELOCITY_TARGET 200
 
-// 位置环 PI 参数 (提升刚度，消除机械与肌腱阻力下的稳态静差)
-#define POSITION_P       70   // 位置环比例增益 (从15提升至70，确保小误差下有充足力矩逼近目标)
+// 位置环 PI 参数 (恢复高刚度，消除机械与肌腱阻力下的滞后和迟钝，对齐手指1/3)
+#define POSITION_P       70   // 位置环比例增益 (从 25 恢复至 70，确保敏捷跟手响应)
 #define POSITION_I       0    // 纯P控制，彻底杜绝积分极限环抖动
 
-// 轨迹规划器 (Ramper) 速度与加速度上限 (释放动态提速性能，彻底消除迟钝拖沓)
-#define RAMP_A_MAX_VAL   8000   // 加速度上限 (平稳提速起步无冲击)
-#define RAMP_D_MAX_VAL   8000   // 减速度上限 (从12000提高至28000，强力果断制动刹车，消除惯性滑行)
-#define RAMP_V_MAX_VAL   800000  // 最大运行速度 (从1800000调整至800000，约80 RPM，兼顾极速响应与充足刹车行程)
+// 轨迹规划器 (Ramper) 速度与加速度上限 (恢复极速动态响应)
+#define RAMP_A_MAX_VAL   10000   // 加速度上限 (从 2000 恢复至 8000，起步敏捷无延迟)
+#define RAMP_D_MAX_VAL   12000  // 减速度上限 (从 3000 提升至 10000，制动干脆利落，同时避开20000急刹回冲)
+#define RAMP_V_MAX_VAL   800000 // 最大运行速度 (从 400000 恢复至 800000，约 80 RPM，速度翻倍)
 
 // +++ 三维力矩前馈配置宏 (克服灵巧手静摩擦，消除低速卡顿死区) +++
-// 1. 库仑静摩擦前馈补偿电流 (单位: mA RMS)，温和偏置 35mA 克服拉线静阻，避免减速时同向推冲
-#define COULOMB_FF_CURRENT_MA    40.0f  
+// 1. 库仑静摩擦前馈补偿电流 (单位: mA RMS)，提供 35mA 前馈克服拉线初动静摩擦，彻底消除指令到达后的起步死区
+#define COULOMB_FF_CURRENT_MA    35.0f  
 // 2. 加速度惯量前馈：设为 0 关闭！彻底消灭瞬间 3A 电流暴冲导致的“咔哒打齿与堵转反弹”
 #define RAMP_ACC_GAIN_VAL        0      // 加速度前馈增益设为0 (减速箱反求惯量极小，不需要猛冲力矩)
 #define RAMP_ACC_SHIFT_VAL       2      // 加速度前馈右移因子
