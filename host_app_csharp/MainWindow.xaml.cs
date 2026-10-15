@@ -116,6 +116,13 @@ public partial class MainWindow : Window
         PlotStrain.Plot.Axes.SetLimitsX(0, 20);
         PlotStrain.Plot.Axes.SetLimitsY(1500, 2600);
 
+        // 添加 2048 静态平衡参考基准虚线
+        var baselineLine = PlotStrain.Plot.Add.HorizontalLine(2048);
+        baselineLine.Color = Color.FromHex("#94A3B8");
+        baselineLine.LinePattern = LinePattern.Dashed;
+        baselineLine.LineWidth = 1.2f;
+        baselineLine.LegendText = "2048 基准线";
+
         // 2. 初始化温度曲线 (PlotTemp) - 明亮白底主题
         SetupPlotLightStyle(PlotTemp, "5 轴电机驱动温度实时监控 (0.1℃ 精度)", "温度 (℃)");
 

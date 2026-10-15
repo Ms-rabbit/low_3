@@ -167,13 +167,15 @@ public static class ProtocolCodec
         ushort[] strain1 = new ushort[3];
         for (int i = 0; i < 3; i++)
         {
-            strain1[i] = BinaryPrimitives.ReadUInt16LittleEndian(payload.Slice(33 + i * 2, 2));
+            short raw1 = BinaryPrimitives.ReadInt16LittleEndian(payload.Slice(33 + i * 2, 2));
+            strain1[i] = NormalizeStrainToBaseline2048(raw1);
         }
 
         ushort[] strain2 = new ushort[3];
         for (int i = 0; i < 3; i++)
         {
-            strain2[i] = BinaryPrimitives.ReadUInt16LittleEndian(payload.Slice(39 + i * 2, 2));
+            short raw2 = BinaryPrimitives.ReadInt16LittleEndian(payload.Slice(39 + i * 2, 2));
+            strain2[i] = NormalizeStrainToBaseline2048(raw2);
         }
 
         byte rgbState = payload[45];
@@ -196,5 +198,29 @@ public static class ProtocolCodec
         };
 
         return true;
+    }
+
+    /// <summary>
+    /// 解码应变片数据并归一化到 2048 基准线
+    /// 下位机当前由于开机自动去皮 Tare 算法，向外发送的是以 0 为静态平衡点的相对差值 (int16)：
+    /// - 未受力静止时为 0 (±少量噪声)
+    /// - 受力按动时：strains2 为正 (>0)，还原后大于 2048；strains1 为负 (<0)，还原后小于 2048
+    /// - 同时兼容下位机直接发送未去皮的 2048 原始 ADC 绝对读数 (1200~2900)
+    /// </summary>
+    public static ushort NormalizeStrainToBaseline2048(short valSigned)
+    {
+        ushort valUnsigned = (ushort)valSigned;
+
+        // 若读数已处于正常 2048 附近的 12 位 ADC 物理范围 (1200 ~ 2900)，说明下位机已在 2048 基准下，直接采纳
+        if (valUnsigned >= 1200 && valUnsigned <= 2900)
+        {
+            return valUnsigned;
+        }
+
+        // 否则为以 0 为静态平衡点的相对形变差值 (包括负值补码 63000~65535 以及正向小值 0~1000)
+        // 将其还原到 2048 基准线：2048 + signedDelta
+        // 这样静止时稳定在 2048；受力按动时 strains2 > 2048，strains1 < 2048
+        int baselineVal = 2048 + valSigned;
+        return (ushort)Math.Clamp(baselineVal, 0, 4095);
     }
 }

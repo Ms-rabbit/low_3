@@ -5,42 +5,7 @@
 #include "fdcan.h"
 
 // --- 本机设备 ID ---
-#define CAN_DEVICE_ID 0x05
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-// 改为0x04，匹配主控的物理ID4
+#define CAN_DEVICE_ID 0x05// 改为0x04，匹配主控的物理ID4
 
 // --- CAN ID 掩码与偏移量 ---
 #define CAN_DIR_HOST_TO_BOARD (1 << 10)  // 主控发给板子

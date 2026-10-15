@@ -226,7 +226,7 @@ public sealed class WebSocketHandService : IDisposable
                     int i = 0;
                     foreach (var elem in st1Prop.EnumerateArray())
                     {
-                        if (i < 3) strain1[i++] = elem.GetUInt16();
+                        if (i < 3) strain1[i++] = Protocols.ProtocolCodec.NormalizeStrainToBaseline2048(elem.GetInt16());
                     }
                 }
 
@@ -236,7 +236,7 @@ public sealed class WebSocketHandService : IDisposable
                     int i = 0;
                     foreach (var elem in st2Prop.EnumerateArray())
                     {
-                        if (i < 3) strain2[i++] = elem.GetUInt16();
+                        if (i < 3) strain2[i++] = Protocols.ProtocolCodec.NormalizeStrainToBaseline2048(elem.GetInt16());
                     }
                 }
 
