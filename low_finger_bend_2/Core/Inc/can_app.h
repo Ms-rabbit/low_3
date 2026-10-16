@@ -21,6 +21,8 @@
 #define MSG_TYPE_MOTOR_CTRL    1  // 控制电机转速
 #define MSG_TYPE_SENSOR_FB     2  // 反馈传感器状态
 #define MSG_TYPE_ZEROING       3  // 独立置零指令
+#define MSG_TYPE_FAULT_CODE    4  // 故障码上报 (0x0101 霍尔断路等, 对应 3.14)
+#define MSG_TYPE_ERROR_CODE    5  // 全局错误码上报 (0x0401 霍尔断线等, 对应 3.12)
 
 /* 组装 CAN ID 宏 */
 #define MAKE_CAN_ID(dir, msg_type, upgrade, query, dev_id) \
@@ -34,5 +36,7 @@
 void CAN_App_Init(void);
 void CAN_Send_Sensor_FB(void);
 void CAN_Send_Motor_State_FB(void);
+void CAN_Send_Fault_Code(uint16_t fault_code, uint8_t fault_level, uint8_t sub_reason);
+void CAN_Send_Error_Code(uint16_t error_code, uint8_t fault_level, uint8_t sub_reason);
 
 #endif /* _CAN_APP_H_ */

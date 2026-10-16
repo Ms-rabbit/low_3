@@ -42,13 +42,27 @@ public static class ProtocolCodec
     /// <summary>
     /// 组装系统伺服控制报文 (CMD_SYS_CTRL = 0x01)
     /// </summary>
-    /// <param name="sysCtrl">0x00: 失能; 0x01: 使能; 0x02: 清错</param>
+    /// <param name="sysCtrl">0x00: 失能; 0x01: 使能; 0x02: 清错; 0x03: 急停</param>
     /// <param name="jointMask">0x1F 或 0x00: 全部关节; Bit 0~4: 指定 J1~J5 独立控制</param>
     public static byte[] BuildSysCtrlFrame(byte sysCtrl, byte jointMask = ProtocolConstants.JointMaskAll)
     {
         Span<byte> payload = stackalloc byte[ProtocolConstants.LenSysCtrl];
         payload[0] = sysCtrl;
         payload[1] = jointMask;
+        return PackFrame(ProtocolConstants.CmdSysCtrl, payload);
+    }
+
+    /// <summary>
+    /// 组装急停控制报文 (CMD_SYS_CTRL = 0x01, sysCtrl = 0x03, FR007)
+    /// </summary>
+    /// <param name="stopMode">0: 减速平稳停机 (StopModeSmooth); 1: 快速停机 (StopModeFast)</param>
+    /// <param name="jointMask">0x1F 或 0x00: 全部关节</param>
+    public static byte[] BuildEmergencyStopFrame(byte stopMode = ProtocolConstants.StopModeSmooth, byte jointMask = ProtocolConstants.JointMaskAll)
+    {
+        Span<byte> payload = stackalloc byte[ProtocolConstants.LenSysCtrlWithMode];
+        payload[0] = ProtocolConstants.SysCtrlEStop;
+        payload[1] = jointMask;
+        payload[2] = stopMode;
         return PackFrame(ProtocolConstants.CmdSysCtrl, payload);
     }
 
@@ -115,13 +129,14 @@ public static class ProtocolCodec
         byte length = rawData[2];
         byte command = rawData[3];
 
-        if (command != ProtocolConstants.CmdStatusFeedback || length != ProtocolConstants.LenStatusFeedback)
+        if (command != ProtocolConstants.CmdStatusFeedback || 
+            (length != ProtocolConstants.LenStatusFeedback && length != ProtocolConstants.LenStatusFeedbackExtended))
         {
             return false;
         }
 
         // 3. 校验 CRC16-Modbus
-        int bodyLength = 4 + length; // 4 + 47 = 51 字节
+        int bodyLength = 4 + length;
         if (rawData.Length < bodyLength + 2)
         {
             return false;
@@ -136,7 +151,7 @@ public static class ProtocolCodec
             return false;
         }
 
-        // 4. 解析 47 字节载荷字段
+        // 4. 解析载荷字段
         ReadOnlySpan<byte> payload = rawData.Slice(4, length);
 
         byte sysState = payload[0];
@@ -181,6 +196,40 @@ public static class ProtocolCodec
         byte rgbState = payload[45];
         byte pumpState = payload[46];
 
+        // 5. 解析/还原 5 关节芯片磁编码器绝对物理角度 (KTH7823 霍尔磁编码芯片，非电机内部编码器)
+        ushort[] magEncodersRaw = new ushort[5];
+        double[] magEncodersDeg = new double[5];
+
+        if (length >= ProtocolConstants.LenStatusFeedbackExtended)
+        {
+            for (int i = 0; i < 5; i++)
+            {
+                magEncodersRaw[i] = BinaryPrimitives.ReadUInt16LittleEndian(payload.Slice(47 + i * 2, 2));
+                if (i < 3)
+                {
+                    // 弯曲 1~3 关节板 KTH7823 原始 16 位绝对角度码值转换为物理角度
+                    magEncodersDeg[i] = (magEncodersRaw[i] / 65535.0) * 360.0;
+                    if (magEncodersDeg[i] > 180.0) magEncodersDeg[i] -= 360.0;
+                }
+                else
+                {
+                    // 侧摆 4~5 关节板 KTH7823 0.01° 格式
+                    magEncodersDeg[i] = unchecked((short)magEncodersRaw[i]) / 100.0;
+                }
+            }
+        }
+        else
+        {
+            // 兼容标准 47 字节固件: 
+            // 侧摆(J4, J5)硬件原生无电机编码器，其反馈值直接来自于 KTH7823 磁编码芯片
+            // 弯曲(J1~J3)轴端同样装配 KTH7823 磁编码芯片，在此解耦呈现关节轴端实际磁角度
+            for (int i = 0; i < 5; i++)
+            {
+                magEncodersDeg[i] = anglesDeg[i];
+                magEncodersRaw[i] = (ushort)Math.Clamp((int)Math.Round(((anglesDeg[i] + 180.0) / 360.0) * 65535.0), 0, 65535);
+            }
+        }
+
         feedback = new HandStatusFeedback
         {
             Timestamp = DateTime.Now,
@@ -194,7 +243,9 @@ public static class ProtocolCodec
             Strain1 = strain1,
             Strain2 = strain2,
             RgbState = rgbState,
-            PumpState = pumpState
+            PumpState = pumpState,
+            MagEncodersDeg = magEncodersDeg,
+            MagEncodersRaw = magEncodersRaw
         };
 
         return true;

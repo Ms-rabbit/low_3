@@ -210,6 +210,16 @@ int main(void)
 		{
 			  tick_2ms = current_tick;
 		      g_hall_angle = kth7823_read();
+		      /* BR-GL-063: 检测到霍尔断线/无反馈/数据异常时，瞬时主动上报对应故障码 */
+		      if (g_hall_fault_status != HALL_FAULT_NONE)
+		      {
+		          if (g_hall_fault_just_triggered)
+		          {
+		              g_hall_fault_just_triggered = 0U;
+		              CAN_Send_Fault_Code(0x0101U, 3U, g_hall_fault_status); /* 0x0101 单轴霍尔传感器断路 [FATAL/P0] */
+		              CAN_Send_Error_Code(0x0401U, 2U, g_hall_fault_status); /* 0x0401 ERR_HALL_DISCONNECT [FAULT] */
+		          }
+		      }
 		}
 		if (current_tick - tick_5ms >= 5)
 		{
@@ -237,7 +247,11 @@ int main(void)
 		if (current_tick - tick_50ms >= 50)
 		{
 			  tick_50ms = current_tick;
-
+			  /* BR-GL-063: 故障持续期间周期推送故障码报文 (0x0101) */
+			  if (g_hall_fault_status != HALL_FAULT_NONE)
+			  {
+			      CAN_Send_Fault_Code(0x0101U, 3U, g_hall_fault_status);
+			  }
 		}
 
 #if ENABLE_SWING_TEST

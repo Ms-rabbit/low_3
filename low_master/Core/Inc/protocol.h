@@ -7,6 +7,7 @@ extern "C" {
 
 #include "stdint.h"
 #include "stddef.h"
+#include "fault_error.h"
 
 #define PROTOCOL_HEADER_VALUE   0x55AA
 
@@ -17,27 +18,37 @@ extern "C" {
 #define CMD_ZERO_CALIB          0x04
 #define CMD_ZEROING             0x04
 #define CMD_STATUS_FEEDBACK     0x12
+#define CMD_FAULT_LIST_REPORT   0x13 /* 新增：多故障并发列表查询/上报 (IR-12-003) */
+#define CMD_FAULT_SNAPSHOT_READ 0x14 /* 新增：历史故障快照读取 (IR-12-005 / 3.14.4) */
 
 /* System Control Values */
 #define SYS_CTRL_DISABLE        0x00
 #define SYS_CTRL_ENABLE         0x01
 #define SYS_CTRL_CLEAR_FAULT    0x02
+#define SYS_CTRL_ESTOP          0x03 /* 急停停止控制 (FR007) */
+
+/* 停止模式配置 (FR007 Stop Mode) */
+#define STOP_MODE_SMOOTH        0x00 /* 减速平稳停机 (按受控减速度斜坡平滑降速至0并闭环保持) */
+#define STOP_MODE_FAST          0x01 /* 快速停机 (瞬时锁定当前实际位置，高刚度快速抱死制动) */
 
 /* Control Modes */
 #define CTRL_MODE_POSITION      0x01
 #define CTRL_MODE_COMPLIANT     0x02
 
-/* Error Code Bitfields */
-#define ERR_OVER_VOLTAGE        (1 << 0)
-#define ERR_UNDER_VOLTAGE       (1 << 1)
-#define ERR_JOINT0_OVERCURRENT  (1 << 2)
-#define ERR_JOINT1_OVERCURRENT  (1 << 3)
-#define ERR_JOINT2_OVERCURRENT  (1 << 4)
-#define ERR_JOINT3_OVERCURRENT  (1 << 5)
-#define ERR_JOINT4_OVERCURRENT  (1 << 6)
-#define ERR_TARGET_OUT_OF_RANGE (1 << 7) /* 目标角度超出软件限位 */
-#define ERR_TEMP_PROTECT        (1 << 14)
-#define ERR_USB_TIMEOUT         (1 << 15)
+/* ============================================================
+ * USB 上位机 16 位故障码 Bitfield 定义 (对齐 usb_communication_specification.md 4.3 节)
+ * ============================================================ */
+#define USB_ERR_BUS_OVER_VOLTAGE     (1U << 0)  /* Bit 0: 母线过压 (>28V) */
+#define USB_ERR_BUS_UNDER_VOLTAGE    (1U << 1)  /* Bit 1: 母线欠压 (<20V) */
+#define USB_ERR_JOINT0_OVER_CURRENT  (1U << 2)  /* Bit 2: 关节0 (J1) 堵转过流 */
+#define USB_ERR_JOINT1_OVER_CURRENT  (1U << 3)  /* Bit 3: 关节1 (J2) 堵转过流 */
+#define USB_ERR_JOINT2_OVER_CURRENT  (1U << 4)  /* Bit 4: 关节2 (J3) 堵转过流 */
+#define USB_ERR_JOINT3_OVER_CURRENT  (1U << 5)  /* Bit 5: 关节3 (J4) 堵转过流 */
+#define USB_ERR_JOINT4_OVER_CURRENT  (1U << 6)  /* Bit 6: 关节4 (J5) 堵转过流 */
+#define USB_ERR_TARGET_OUT_OF_RANGE  (1U << 7)  /* Bit 7: 目标角度超出软件限位 */
+#define USB_ERR_ESTOP_ACTIVE         (1U << 8)  /* Bit 8: 系统急停锁止 (FR007) */
+#define USB_ERR_OVER_TEMPERATURE     (1U << 14) /* Bit 14: 腔体超温 (>65℃) */
+#define USB_ERR_USB_TIMEOUT          (1U << 15) /* Bit 15: USB 离线超时保护 (>1000ms) */
 
 /* 关节角度软件限位 (单位: 0.01度) */
 #define JOINT_BEND_MIN_LIMIT_0_01DEG   (-4500) /* J1~J3 弯曲关节最小角度: -45.00° */
@@ -60,8 +71,9 @@ typedef struct {
 } Protocol_Header_t;
 
 typedef struct {
-    uint8_t sys_ctrl;    /* SYS_CTRL_DISABLE / SYS_CTRL_ENABLE / SYS_CTRL_CLEAR_FAULT */
+    uint8_t sys_ctrl;    /* SYS_CTRL_DISABLE / SYS_CTRL_ENABLE / SYS_CTRL_CLEAR_FAULT / SYS_CTRL_ESTOP */
     uint8_t joint_mask;  /* 0x00或0x1F: 全部关节; Bit 0~4: 独立控制 J1~J5 (1:目标控制, 0:保持原状) */
+    uint8_t stop_mode;   /* STOP_MODE_SMOOTH (0: 减速平稳停机) / STOP_MODE_FAST (1: 快速停机) */
 } Cmd_SysCtrl_Payload_t;
 
 typedef struct {
@@ -78,15 +90,15 @@ typedef struct {
 } Cmd_ZeroCalib_Payload_t;
 
 typedef struct {
-    uint8_t  sys_state; /* 0x00: Disabled, 0x01: Running, 0xFF: Fault */
-    uint16_t err_code;
+    uint8_t  sys_state;  /* 0x00: Disabled, 0x01: Running, 0xFF: Fault */
+    uint16_t err_code;   /* [IR-12-002] 全局错误码/故障码 (无故障时为 0x0000) */
     int16_t  cur_p[5];
     int16_t  cur_i[5];
-    uint16_t temp[5];     /* 温度 */
-    uint16_t strain1[3];  /* 弯曲应变片1 */
-    uint16_t strain2[3];  /* 弯曲应变片2 */
-    uint8_t  rgb_state;   /* 主控RGB状态 */
-    uint8_t  pump_state;  /* 主控水泵状态 */
+    uint16_t temp[5];    /* 温度 */
+    uint16_t strain1[3]; /* 弯曲应变片1 */
+    uint16_t strain2[3]; /* 弯曲应变片2 */
+    uint8_t  rgb_state;  /* 主控RGB状态 */
+    uint8_t  pump_state; /* 主控水泵状态 */
 } Ack_Status_Payload_t;
 
 #pragma pack(pop)
@@ -131,8 +143,9 @@ typedef enum {
  *        通过 Protocol_GetCmd() 安全获取
  */
 typedef struct {
-    uint8_t  sys_ctrl;      /* SYS_CTRL_DISABLE / SYS_CTRL_ENABLE / SYS_CTRL_CLEAR_FAULT */
+    uint8_t  sys_ctrl;      /* SYS_CTRL_DISABLE / SYS_CTRL_ENABLE / SYS_CTRL_CLEAR_FAULT / SYS_CTRL_ESTOP */
     uint8_t  joint_mask;    /* 关节掩码 (Bit 0..4 对应 J1..J5, 0x1F 为全部) */
+    uint8_t  stop_mode;     /* STOP_MODE_SMOOTH / STOP_MODE_FAST */
     uint8_t  ctrl_mode;     /* CTRL_MODE_POSITION / CTRL_MODE_COMPLIANT */
     int16_t  target_val[5]; /* 目标值（可能是角度0.01°或力矩mA，具体由控制模式/应用决定） */
 } Cmd_Snapshot_t;
@@ -142,15 +155,19 @@ typedef struct {
  *        通过 Protocol_UpdateFeedback() 安全写入
  */
 typedef struct {
-    uint8_t  sys_state;    /* 实际系统状态 0x00:停止 0x01:运行 0xFF:故障 */
-    uint16_t err_code;     /* 故障码，各位含义见 ERR_xxx 宏定义 */
-    int16_t  cur_p[5];    /* 实际关节角度，单位 0.01° */
-    int16_t  cur_i[5];    /* 实际关节电流，单位 mA */
-    uint16_t temp[5];     /* 温度 */
-    uint16_t strain1[3];  /* 弯曲应变片1 */
-    uint16_t strain2[3];  /* 弯曲应变片2 */
-    uint8_t  rgb_state;   /* 主控RGB状态 */
-    uint8_t  pump_state;  /* 主控水泵状态 */
+    uint8_t  sys_state;      /* 实际系统状态 0x00:停止 0x01:运行 0xFF:故障 */
+    uint16_t usb_err_code;   /* 16-bit Bitfield 对齐上位机规范 (usb_communication_specification.md 4.3节) */
+    uint16_t err_code;       /* [IR-12-002] 全局错误码 (3.12 IR-12-ENUM-001, 无故障时为 0x0000) */
+    int16_t  cur_p[5];       /* 实际关节角度，单位 0.01° */
+    int16_t  cur_i[5];       /* 实际关节电流，单位 mA */
+    uint16_t temp[5];        /* 温度 */
+    uint16_t strain1[3];     /* 弯曲应变片1 */
+    uint16_t strain2[3];     /* 弯曲应变片2 */
+    uint8_t  rgb_state;      /* 主控RGB状态 */
+    uint8_t  pump_state;     /* 主控水泵状态 */
+    uint16_t fault_code;     /* [3.14] 当前最高优先级故障码 (BR-GL-063~078) */
+    uint8_t  fault_level;    /* [IR-12-002] 致命等级 (0:INFO, 1:WARN, 2:FAULT, 3:FATAL) */
+    uint8_t  fault_joint_id; /* [IR-12-002] 故障关节/通道号 (0:整机, 1~5:J1~J5) */
 } Fb_Snapshot_t;
 
 /* ============================================================
@@ -196,6 +213,10 @@ extern volatile uint8_t  g_joint_enable[5];
 
 /** 目标角度超出软件限位故障标志 */
 extern volatile uint8_t  g_target_out_of_range_err;
+
+/** 急停状态与停止模式 (FR007: 0: 减速平稳停机, 1: 快速停机) */
+extern volatile uint8_t  g_estop_active;
+extern volatile uint8_t  g_estop_mode;
 
 #ifdef __cplusplus
 }

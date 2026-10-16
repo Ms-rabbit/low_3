@@ -128,11 +128,98 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
                 // ========== 2. 处理独立置零指令 ==========
                 else if (RxHeader.Identifier == CAN_ID_RX_ZEROING)
                 {
-                    // 收到置零报文，执行置零逻辑
+                    // 收到置零报文，执行置零逻辑并校验清除霍尔故障 (BR-GL-063 / BR-GL-064)
+                    hall_clear_fault();
                     hall_offset = hall_read_angle();
                     Write_Flash_Raw(hall_offset);
+                    g_hall_zero_offset_fault = 0U;
+                    if (g_hall_fault_status == HALL_FAULT_NONE) {
+                        CAN_Send_Fault_Code(0x0000U, 0U, 0U);
+                        CAN_Send_Error_Code(0x0000U, 0U, 0U);
+                    }
+                }
+                // ========== 3. 处理主控下发的故障码/错误码查询请求 ==========
+                else if (((RxHeader.Identifier >> 7) & 0x07U) == 4U)
+                {
+                    if (g_hall_fault_status != HALL_FAULT_NONE) {
+                        CAN_Send_Fault_Code(0x0101U, 3U, g_hall_fault_status);
+                    } else if (g_hall_zero_offset_fault != 0U) {
+                        CAN_Send_Fault_Code(0x0102U, 2U, HALL_FAULT_ZERO_OFFSET);
+                    } else {
+                        CAN_Send_Fault_Code(0x0000U, 0U, 0U);
+                    }
+                }
+                else if (((RxHeader.Identifier >> 7) & 0x07U) == 5U)
+                {
+                    if (g_hall_fault_status != HALL_FAULT_NONE) {
+                        CAN_Send_Error_Code(0x0401U, 2U, g_hall_fault_status);
+                    } else if (g_hall_zero_offset_fault != 0U) {
+                        CAN_Send_Error_Code(0x0105U, 1U, HALL_FAULT_ZERO_OFFSET);
+                    } else {
+                        CAN_Send_Error_Code(0x0000U, 0U, 0U);
+                    }
                 }
             }
         }
     }
+}
+
+// ============================================================================
+// 发送 8 字节故障码报文 (MSG_TYPE_FAULT_CODE = 4, 严格遵循 IR-12-002 / 3.14.4)
+// ============================================================================
+void CAN_Send_Fault_Code(uint16_t fault_code, uint8_t fault_level, uint8_t sub_reason)
+{
+    FDCAN_TxHeaderTypeDef TxHeader;
+    uint8_t TxData[8] = {0};
+
+    TxHeader.Identifier = CAN_ID_TX_FAULT_CODE;
+    TxHeader.IdType = FDCAN_STANDARD_ID;
+    TxHeader.TxFrameType = FDCAN_DATA_FRAME;
+    TxHeader.DataLength = FDCAN_DLC_BYTES_8;
+    TxHeader.ErrorStateIndicator = FDCAN_ESI_ACTIVE;
+    TxHeader.BitRateSwitch = FDCAN_BRS_ON;
+    TxHeader.FDFormat = FDCAN_FD_CAN;
+    TxHeader.TxEventFifoControl = FDCAN_NO_TX_EVENTS;
+    TxHeader.MessageMarker = 0;
+
+    TxData[0] = (uint8_t)(fault_code & 0xFFU);
+    TxData[1] = (uint8_t)((fault_code >> 8) & 0xFFU);
+    TxData[2] = fault_level;
+    TxData[3] = CAN_DEVICE_ID;
+    TxData[4] = (uint8_t)(hall_angle & 0xFFU);
+    TxData[5] = (uint8_t)((hall_angle >> 8) & 0xFFU);
+    TxData[6] = sub_reason;
+    TxData[7] = (uint8_t)(temperature & 0xFFU);
+
+    HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan1, &TxHeader, TxData);
+}
+
+// ============================================================================
+// 发送 8 字节全局错误码报文 (MSG_TYPE_ERROR_CODE = 5, 严格遵循 IR-12-002)
+// ============================================================================
+void CAN_Send_Error_Code(uint16_t error_code, uint8_t fault_level, uint8_t sub_reason)
+{
+    FDCAN_TxHeaderTypeDef TxHeader;
+    uint8_t TxData[8] = {0};
+
+    TxHeader.Identifier = CAN_ID_TX_ERROR_CODE;
+    TxHeader.IdType = FDCAN_STANDARD_ID;
+    TxHeader.TxFrameType = FDCAN_DATA_FRAME;
+    TxHeader.DataLength = FDCAN_DLC_BYTES_8;
+    TxHeader.ErrorStateIndicator = FDCAN_ESI_ACTIVE;
+    TxHeader.BitRateSwitch = FDCAN_BRS_ON;
+    TxHeader.FDFormat = FDCAN_FD_CAN;
+    TxHeader.TxEventFifoControl = FDCAN_NO_TX_EVENTS;
+    TxHeader.MessageMarker = 0;
+
+    TxData[0] = (uint8_t)(error_code & 0xFFU);
+    TxData[1] = (uint8_t)((error_code >> 8) & 0xFFU);
+    TxData[2] = fault_level;
+    TxData[3] = CAN_DEVICE_ID;
+    TxData[4] = (uint8_t)(hall_angle & 0xFFU);
+    TxData[5] = (uint8_t)((hall_angle >> 8) & 0xFFU);
+    TxData[6] = sub_reason;
+    TxData[7] = (uint8_t)(temperature & 0xFFU);
+
+    HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan1, &TxHeader, TxData);
 }

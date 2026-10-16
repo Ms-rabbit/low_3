@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("HandHostApp")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+536695c1be5bda0794ebe6c10e1ab3104ea829f4")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+70db0bec899909531e09e81a1a1a1f4f1105e3ca")]
 [assembly: System.Reflection.AssemblyProductAttribute("HandHostApp")]
 [assembly: System.Reflection.AssemblyTitleAttribute("HandHostApp")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

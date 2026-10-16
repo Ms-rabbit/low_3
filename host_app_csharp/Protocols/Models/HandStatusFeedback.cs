@@ -46,6 +46,7 @@ public sealed class HandStatusFeedback
     public bool IsJoint3OverCurrent => (ErrCode & ProtocolConstants.ErrJoint3OverCurrent) != 0;
     public bool IsJoint4OverCurrent => (ErrCode & ProtocolConstants.ErrJoint4OverCurrent) != 0;
     public bool IsTargetOutOfRange => (ErrCode & ProtocolConstants.ErrTargetOutOfRange) != 0;
+    public bool IsEstopActive => (ErrCode & ProtocolConstants.ErrEstopActive) != 0;
 
     /// <summary>
     /// 是否存在严重致命停机故障 (过压、欠压、超温、超时、堵转过流，或系统保护锁死 0xFF)
@@ -102,4 +103,16 @@ public sealed class HandStatusFeedback
     /// 主控板散热风扇 / 气泵工作状态
     /// </summary>
     public byte PumpState { get; init; }
+
+    /// <summary>
+    /// 5 关节芯片磁编码器绝对物理角度 (单位: °, 来自关节端 KTH7823 霍尔磁编码芯片，非电机内部编码器)
+    /// 索引 0..2: 弯曲 1~3 (J1~J3) 关节轴端芯片磁编码绝对角度
+    /// 索引 3..4: 侧摆 4~5 (J4~J5) 关节轴端芯片磁编码绝对角度
+    /// </summary>
+    public double[] MagEncodersDeg { get; init; } = new double[5];
+
+    /// <summary>
+    /// 5 关节芯片磁编码器原始码值 (16位绝对值，0~65535 对应 0~360°)
+    /// </summary>
+    public ushort[] MagEncodersRaw { get; init; } = new ushort[5];
 }

@@ -7,11 +7,12 @@ extern "C" {
 
 #include "stdint.h"
 #include "fdcan.h"
+#include "fault_error.h"
 
 /* 
  * 11位 CAN 标准 ID 的位域划分 (根据你提供的 bend 下位机代码)：
- * Bit 10: DIR (0: Host->Board, 1: Board->Host)
- * Bit 7~9: MSG_TYPE (3 bits)
+ * Bit 10: DIR (1: Host->Board, 0: Board->Host)
+ * Bit 7~9: MSG_TYPE (3 bits, 0~7)
  * Bit 6: UPGRADE (1 bit)
  * Bit 5: QUERY (1 bit)
  * Bit 0~4: DEV_ID (5 bits, 0~31)
@@ -25,10 +26,12 @@ extern "C" {
 #define CAN_DIR_HOST_TO_BOARD  1
 #define CAN_DIR_BOARD_TO_HOST  0
 
-/* 消息类型定义 (可以根据下位机实际宏定义修改) */
-#define MSG_TYPE_MOTOR_CTRL    1
-#define MSG_TYPE_SENSOR_FB     2
-#define MSG_TYPE_ZEROING       3
+/* 消息类型定义 (Bit 7~9, 3 bits, 取值 0~7) */
+#define MSG_TYPE_MOTOR_CTRL    1  /* 控制电机转速 / 电机状态反馈 */
+#define MSG_TYPE_SENSOR_FB     2  /* 反馈传感器状态 */
+#define MSG_TYPE_ZEROING       3  /* 独立置零指令 */
+#define MSG_TYPE_FAULT_CODE    4  /* 新增：故障码报文 (3.14 BR-GL-063 ~ BR-GL-078) */
+#define MSG_TYPE_ERROR_CODE    5  /* 新增：全局错误码报文 (3.12 IR-12-ENUM-001) */
 
 #define MAKE_CAN_ID(dir, msg_type, upgrade, query, dev_id) \
     (((dir) << CAN_ID_DIR_SHIFT) | \
@@ -40,6 +43,8 @@ extern "C" {
 /* 解析宏 */
 #define GET_DIR(id)       (((id) >> CAN_ID_DIR_SHIFT) & 0x01)
 #define GET_MSG_TYPE(id)  (((id) >> CAN_ID_MSG_TYPE_SHIFT) & 0x07)
+#define GET_UPGRADE(id)   (((id) >> CAN_ID_UPGRADE_SHIFT) & 0x01)
+#define GET_QUERY(id)     (((id) >> CAN_ID_QUERY_SHIFT) & 0x01)
 #define GET_DEV_ID(id)    (((id) >> CAN_ID_DEV_ID_SHIFT) & 0x1F)
 
 /* --- 区分 wave 和 bend 节点的映射 ---
@@ -56,6 +61,11 @@ typedef struct {
     uint16_t Temperature;    // 温度 (大端传递)
     float    RPM;            // 转速 (float)
     uint32_t LastUpdateTick; // 超时看门狗
+
+    // --- 新增: 节点故障码与错误码状态 ---
+    uint16_t LatestFaultCode;
+    uint16_t LatestErrorCode;
+    uint8_t  FaultLevel;
 } WaveNode_t;
 
 // ============================================
@@ -74,6 +84,11 @@ typedef struct {
     int32_t  MotorTqe;       // 实际电流/力矩 (real_tqe)
     uint8_t  MotorFault;     // 电机侧故障码
     uint32_t LastMotorUpdateTick; // 状态包看门狗
+
+    // --- 新增: 节点故障码与错误码状态 ---
+    uint16_t LatestFaultCode;
+    uint16_t LatestErrorCode;
+    uint8_t  FaultLevel;
 } BendNode_t;
 
 // 节点数组
@@ -94,6 +109,13 @@ void CAN_Send_BendMotor_Current(uint8_t node_id, float current_A);
 void CAN_Send_BendMotor_Torque(uint8_t node_id, float torque_Nm);
 void CAN_Send_BendMotor_Velocity(uint8_t node_id, float velocity);
 void CAN_Send_BendMotor_Position(uint8_t node_id, float position);
+
+/* --- 新增: 故障码 (MSG_TYPE_FAULT_CODE) 与错误码 (MSG_TYPE_ERROR_CODE) 链路收发接口 --- */
+void CAN_Send_Fault_Code(uint8_t node_id, uint16_t fault_code, uint8_t fault_level);
+void CAN_Send_Error_Code(uint8_t node_id, uint16_t error_code, uint8_t fault_level);
+void CAN_Send_Fault_Snapshot(uint8_t node_id, const Fault_Snapshot_Log_t *snap);
+void CAN_Send_MultiFault_List(uint8_t node_id);
+void CAN_Query_Node_Fault(uint8_t node_id, uint8_t msg_type);
 #ifdef __cplusplus
 }
 #endif

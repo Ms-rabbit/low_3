@@ -14,6 +14,8 @@
 #define CAN_MSG_TYPE_MOTOR_CTRL   (1 << 7) // 报文类型: 电机控制/状态 (收/发)
 #define CAN_MSG_TYPE_SENSOR_STATE (2 << 7) // 报文类型: 传感器状态 (曾经发)
 #define CAN_MSG_TYPE_ZEROING      (3 << 7) // 报文类型: 角度置零 (收)
+#define CAN_MSG_TYPE_FAULT_CODE   (4 << 7) // 报文类型: 故障码上报 (0x0101/0x0102 等, 对应 3.14)
+#define CAN_MSG_TYPE_ERROR_CODE   (5 << 7) // 报文类型: 全局错误码上报 (0x0401 等, 对应 3.12)
 
 // --- 具体组合后的报文 ID ---
 // 主控发来的控制电机报文
@@ -24,6 +26,8 @@
 
 // 发给主控的状态反馈
 #define CAN_ID_TX_FEEDBACK    (CAN_DIR_BOARD_TO_HOST | CAN_MSG_TYPE_SENSOR_STATE | CAN_DEVICE_ID) // 改为SENSOR_STATE
+#define CAN_ID_TX_FAULT_CODE  (CAN_DIR_BOARD_TO_HOST | CAN_MSG_TYPE_FAULT_CODE   | CAN_DEVICE_ID)
+#define CAN_ID_TX_ERROR_CODE  (CAN_DIR_BOARD_TO_HOST | CAN_MSG_TYPE_ERROR_CODE   | CAN_DEVICE_ID)
 
 // 供其他模块访问的全局 CAN 控制变量
 extern volatile uint8_t can_motor_enable;
@@ -34,5 +38,7 @@ extern volatile float can_motor_target_angle;
 // 函数声明
 void CAN_App_Init(void);
 void CAN_Send_Feedback(void);
+void CAN_Send_Fault_Code(uint16_t fault_code, uint8_t fault_level, uint8_t sub_reason);
+void CAN_Send_Error_Code(uint16_t error_code, uint8_t fault_level, uint8_t sub_reason);
 
 #endif // __CAN_APP_H_

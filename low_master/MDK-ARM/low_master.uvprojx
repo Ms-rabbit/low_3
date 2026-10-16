@@ -415,6 +415,11 @@
               <FilePath>..\Core\Src\can_app.c</FilePath>
             </File>
             <File>
+              <FileName>fault_error.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Core\Src\fault_error.c</FilePath>
+            </File>
+            <File>
               <FileName>main.c</FileName>
               <FileType>1</FileType>
               <FilePath>../Core/Src/main.c</FilePath>

@@ -167,14 +167,24 @@ int main(void)
 		g_main_loop_cnt++; // 主循环心跳累加
 		uint32_t current_tick = HAL_GetTick();
       
-      /* ==================== 1ms ?? ==================== */
+      /* ==================== 1ms 周期 ==================== */
       if (current_tick - tick_1ms >= 1)
       {
           tick_1ms = current_tick;
           hall_angle = hall_read_angle();
+          /* BR-GL-063: 检测到霍尔断线/无反馈/数据异常时，瞬时主动上报对应故障码 */
+          if (g_hall_fault_status != HALL_FAULT_NONE)
+          {
+              if (g_hall_fault_just_triggered)
+              {
+                  g_hall_fault_just_triggered = 0U;
+                  CAN_Send_Fault_Code(0x0101U, 3U, g_hall_fault_status); /* 0x0101 单轴霍尔传感器断路 [FATAL/P0] */
+                  CAN_Send_Error_Code(0x0401U, 2U, g_hall_fault_status); /* 0x0401 ERR_HALL_DISCONNECT [FAULT] */
+              }
+          }
       }
       
-      /* ==================== 2ms ?? (500Hz) ==================== */
+      /* ==================== 2ms 周期 (500Hz) ==================== */
       if (current_tick - tick_2ms >= 2)
       {
           tick_2ms = current_tick;
@@ -193,7 +203,15 @@ int main(void)
       if (current_tick - tick_30ms >= 30)
       {
           tick_30ms = current_tick;
-					
+          /* BR-GL-063 / BR-GL-064: 故障持续期间周期推送对应故障码 */
+          if (g_hall_fault_status != HALL_FAULT_NONE)
+          {
+              CAN_Send_Fault_Code(0x0101U, 3U, g_hall_fault_status);
+          }
+          else if (g_hall_zero_offset_fault != 0U)
+          {
+              CAN_Send_Fault_Code(0x0102U, 2U, HALL_FAULT_ZERO_OFFSET);
+          }
       }
   }
   /* USER CODE END 3 */

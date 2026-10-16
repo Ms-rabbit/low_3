@@ -26,6 +26,11 @@ public static class ProtocolConstants
     public const byte SysCtrlDisable = 0x00;      // 停机失能 / 卸力
     public const byte SysCtrlEnable = 0x01;       // 伺服使能 / 闭环
     public const byte SysCtrlClearFault = 0x02;   // 清除保护故障
+    public const byte SysCtrlEStop = 0x03;        // 急停停止控制 (FR007)
+
+    // 停止模式 (FR007 Stop Mode)
+    public const byte StopModeSmooth = 0x00;      // 减速平稳停机 (按受控减速度斜坡平滑降速至0并闭环保持)
+    public const byte StopModeFast   = 0x01;      // 快速停机 (瞬时锁定当前实际位置，高刚度快速抱死制动)
 
     // 关节使能掩码 (CMD_SYS_CTRL Joint Mask)
     public const byte JointMaskAll = 0x1F;        // 全部 5 关节 (0x1F 或 0x00)
@@ -41,9 +46,11 @@ public static class ProtocolConstants
 
     // 载荷长度定义
     public const int LenSysCtrl = 2;              // 系统控制载荷 (Byte 0: sysCtrl, Byte 1: jointMask)
+    public const int LenSysCtrlWithMode = 3;      // 系统控制带模式载荷 (Byte 0: sysCtrl, Byte 1: jointMask, Byte 2: stopMode)
     public const int LenTargetCtrl = 11;
     public const int LenZeroCalib = 1;
     public const int LenStatusFeedback = 47;
+    public const int LenStatusFeedbackExtended = 57; // 包含 5 关节 KTH7823 芯片磁编码器原始数据 (10B)
 
     // 状态反馈最小包长 (Header 2B + Len 1B + Cmd 1B + Payload 47B + CRC 2B = 53B)
     public const int MinFeedbackFrameLength = 53;
@@ -57,6 +64,7 @@ public static class ProtocolConstants
     public const ushort ErrJoint3OverCurrent = 0x0020; // Bit 5: 关节3堵转过流
     public const ushort ErrJoint4OverCurrent = 0x0040; // Bit 6: 关节4堵转过流
     public const ushort ErrTargetOutOfRange = 0x0080; // Bit 7: 目标角度超出软件限位
+    public const ushort ErrEstopActive      = 0x0100; // Bit 8: 系统急停锁止 (FR007)
     public const ushort ErrOverTemperature  = 0x4000; // Bit 14: 腔体超温 (>65℃)
     public const ushort ErrUsbTimeout       = 0x8000; // Bit 15: USB离线超时保护 (>1000ms)
 }

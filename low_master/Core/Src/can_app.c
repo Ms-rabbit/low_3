@@ -132,6 +132,48 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
                         }
                     }
                 }
+                // =================================================================
+                // 【新增分支 3】：处理下位机上报的故障码 (MSG_TYPE_FAULT_CODE) 与错误码 (MSG_TYPE_ERROR_CODE)
+                // 报文格式遵循 IR-12-002: Byte0~1 = code(u16小端), Byte2 = fault_level(u8), Byte3 = joint_ch_id(u8)
+                // =================================================================
+                else if (dir == CAN_DIR_BOARD_TO_HOST &&
+                         (msg_type == MSG_TYPE_FAULT_CODE || msg_type == MSG_TYPE_ERROR_CODE))
+                {
+                    uint16_t rx_code = (uint16_t)RxData[0] | ((uint16_t)RxData[1] << 8);
+                    uint8_t  rx_level = RxData[2];
+
+                    if (IS_BEND_NODE(node_id))
+                    {
+                        uint8_t idx = node_id - 1;
+                        if (idx < MAX_BEND_NODES)
+                        {
+                            if (msg_type == MSG_TYPE_FAULT_CODE) {
+                                g_BendNodes[idx].LatestFaultCode = rx_code;
+                            } else {
+                                g_BendNodes[idx].LatestErrorCode = rx_code;
+                            }
+                            g_BendNodes[idx].FaultLevel = rx_level;
+                            g_BendNodes[idx].LastUpdateTick = HAL_GetTick();
+                        }
+                    }
+                    else if (IS_WAVE_NODE(node_id))
+                    {
+                        uint8_t idx = (node_id == 4) ? 0 : 1;
+                        if (idx < MAX_WAVE_NODES)
+                        {
+                            if (msg_type == MSG_TYPE_FAULT_CODE) {
+                                g_WaveNodes[idx].LatestFaultCode = rx_code;
+                            } else {
+                                g_WaveNodes[idx].LatestErrorCode = rx_code;
+                            }
+                            g_WaveNodes[idx].FaultLevel = rx_level;
+                            g_WaveNodes[idx].LastUpdateTick = HAL_GetTick();
+                        }
+                    }
+
+                    /* 汇总进入全局故障码/错误码大类结构体、并发激活列表与历史快照库 */
+                    FaultError_OnCanRxMsg(node_id, msg_type, RxData, 8U);
+                }
             }
         }
     }
@@ -472,3 +514,178 @@ void CAN_Send_WaveMotor_Position(uint8_t node_id, float position)
     }
     HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan2, &TxHeader, TxData);
 }
+
+// ============================================================================
+// 新增：故障码 (MSG_TYPE_FAULT_CODE = 4) 与错误码 (MSG_TYPE_ERROR_CODE = 5) 报文发送接口
+// 严格遵循 IR-12-002 / IR-12-003 / 3.14.4 规范，不影响原有任何电机/传感器报文发送
+// ============================================================================
+
+/**
+ * @brief 发送 8 字节标准故障码报文 (MSG_TYPE_FAULT_CODE = 4)
+ *        Byte 0~1: u16 fault_code (小端, 无故障为0x0000)
+ *        Byte 2:   u8  fault_level
+ *        Byte 3:   u8  joint_ch_id
+ *        Byte 4~5: s16 触发时刻角度快照 (0.01°)
+ *        Byte 6~7: u16 触发时刻温度快照 (℃)
+ */
+void CAN_Send_Fault_Code(uint8_t node_id, uint16_t fault_code, uint8_t fault_level)
+{
+    FDCAN_TxHeaderTypeDef TxHeader;
+    CAN_FaultError_Frame_t frame = {0};
+
+    TxHeader.Identifier = MAKE_CAN_ID(CAN_DIR_BOARD_TO_HOST, MSG_TYPE_FAULT_CODE, 0, 0, node_id);
+    TxHeader.IdType = FDCAN_STANDARD_ID;
+    TxHeader.TxFrameType = FDCAN_DATA_FRAME;
+    TxHeader.DataLength = FDCAN_DLC_BYTES_8;
+    TxHeader.ErrorStateIndicator = FDCAN_ESI_ACTIVE;
+    TxHeader.BitRateSwitch = FDCAN_BRS_ON;
+    TxHeader.FDFormat = FDCAN_FD_CAN;
+    TxHeader.TxEventFifoControl = FDCAN_NO_TX_EVENTS;
+    TxHeader.MessageMarker = 0;
+
+    frame.error_code  = fault_code;
+    frame.fault_level = fault_level;
+    frame.joint_ch_id = node_id;
+    if (node_id >= 1 && node_id <= 3) {
+        frame.aux_angle_0_01deg = (int16_t)g_BendNodes[node_id - 1].Angle;
+        frame.aux_temp_or_force = g_BendNodes[node_id - 1].Temperature;
+    } else if (node_id == 4 || node_id == 5) {
+        frame.aux_angle_0_01deg = g_WaveNodes[node_id - 4].Angle;
+        frame.aux_temp_or_force = g_WaveNodes[node_id - 4].Temperature;
+    }
+
+    {
+        uint32_t wait_count = 1000;
+        while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan2) == 0) && (--wait_count > 0)) { __NOP(); }
+    }
+    HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan2, &TxHeader, (uint8_t *)&frame);
+}
+
+/**
+ * @brief 发送 8 字节全局错误码报文 (MSG_TYPE_ERROR_CODE = 5, 满足 IR-12-002)
+ *        Byte 0~1: u16 error_code (小端, 无错误为0x0000)
+ *        Byte 2:   u8  fault_level
+ *        Byte 3:   u8  joint_ch_id
+ *        Byte 4~7: 附加信息 (角度 + 温度/力值)
+ */
+void CAN_Send_Error_Code(uint8_t node_id, uint16_t error_code, uint8_t fault_level)
+{
+    FDCAN_TxHeaderTypeDef TxHeader;
+    CAN_FaultError_Frame_t frame = {0};
+
+    TxHeader.Identifier = MAKE_CAN_ID(CAN_DIR_BOARD_TO_HOST, MSG_TYPE_ERROR_CODE, 0, 0, node_id);
+    TxHeader.IdType = FDCAN_STANDARD_ID;
+    TxHeader.TxFrameType = FDCAN_DATA_FRAME;
+    TxHeader.DataLength = FDCAN_DLC_BYTES_8;
+    TxHeader.ErrorStateIndicator = FDCAN_ESI_ACTIVE;
+    TxHeader.BitRateSwitch = FDCAN_BRS_ON;
+    TxHeader.FDFormat = FDCAN_FD_CAN;
+    TxHeader.TxEventFifoControl = FDCAN_NO_TX_EVENTS;
+    TxHeader.MessageMarker = 0;
+
+    frame.error_code  = error_code;
+    frame.fault_level = fault_level;
+    frame.joint_ch_id = node_id;
+    if (node_id >= 1 && node_id <= 3) {
+        frame.aux_angle_0_01deg = (int16_t)g_BendNodes[node_id - 1].Angle;
+        frame.aux_temp_or_force = g_BendNodes[node_id - 1].Temperature;
+    } else if (node_id == 4 || node_id == 5) {
+        frame.aux_angle_0_01deg = g_WaveNodes[node_id - 4].Angle;
+        frame.aux_temp_or_force = g_WaveNodes[node_id - 4].Temperature;
+    }
+
+    {
+        uint32_t wait_count = 1000;
+        while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan2) == 0) && (--wait_count > 0)) { __NOP(); }
+    }
+    HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan2, &TxHeader, (uint8_t *)&frame);
+}
+
+/**
+ * @brief 发送 16 字节带完整工况快照的故障上报帧 (满足 IR-12-005 & 3.14.4)
+ */
+void CAN_Send_Fault_Snapshot(uint8_t node_id, const Fault_Snapshot_Log_t *snap)
+{
+    if (snap == NULL) return;
+
+    FDCAN_TxHeaderTypeDef TxHeader;
+    CAN_FaultSnapshot_Frame_t frame = {0};
+
+    TxHeader.Identifier = MAKE_CAN_ID(CAN_DIR_BOARD_TO_HOST, MSG_TYPE_FAULT_CODE, 0, 1, node_id);
+    TxHeader.IdType = FDCAN_STANDARD_ID;
+    TxHeader.TxFrameType = FDCAN_DATA_FRAME;
+    TxHeader.DataLength = FDCAN_DLC_BYTES_16;
+    TxHeader.ErrorStateIndicator = FDCAN_ESI_ACTIVE;
+    TxHeader.BitRateSwitch = FDCAN_BRS_ON;
+    TxHeader.FDFormat = FDCAN_FD_CAN;
+    TxHeader.TxEventFifoControl = FDCAN_NO_TX_EVENTS;
+    TxHeader.MessageMarker = 0;
+
+    frame.code               = (snap->fault_code != 0) ? snap->fault_code : snap->error_code;
+    frame.fault_level        = snap->fault_level;
+    frame.joint_ch_id        = snap->joint_ch_id;
+    frame.trigger_time_ms    = snap->trigger_tick;
+    frame.snap_angle_0_01deg = snap->snap_angle;
+    frame.snap_current_ma    = snap->snap_current;
+    frame.snap_strain        = snap->snap_strain;
+    frame.snap_temp_degc     = snap->snap_temp;
+
+    {
+        uint32_t wait_count = 1000;
+        while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan2) == 0) && (--wait_count > 0)) { __NOP(); }
+    }
+    HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan2, &TxHeader, (uint8_t *)&frame);
+}
+
+/**
+ * @brief 发送 32 字节多故障叠加批量列表帧 (满足 IR-12-003，严重故障优先推送)
+ */
+void CAN_Send_MultiFault_List(uint8_t node_id)
+{
+    FDCAN_TxHeaderTypeDef TxHeader;
+    CAN_MultiFault_Frame_t frame = {0};
+
+    TxHeader.Identifier = MAKE_CAN_ID(CAN_DIR_BOARD_TO_HOST, MSG_TYPE_FAULT_CODE, 0, 1, node_id);
+    TxHeader.IdType = FDCAN_STANDARD_ID;
+    TxHeader.TxFrameType = FDCAN_DATA_FRAME;
+    TxHeader.DataLength = FDCAN_DLC_BYTES_32;
+    TxHeader.ErrorStateIndicator = FDCAN_ESI_ACTIVE;
+    TxHeader.BitRateSwitch = FDCAN_BRS_ON;
+    TxHeader.FDFormat = FDCAN_FD_CAN;
+    TxHeader.TxEventFifoControl = FDCAN_NO_TX_EVENTS;
+    TxHeader.MessageMarker = 0;
+
+    FaultError_BuildMultiFaultFrame(&frame);
+
+    {
+        uint32_t wait_count = 1000;
+        while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan2) == 0) && (--wait_count > 0)) { __NOP(); }
+    }
+    HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan2, &TxHeader, (uint8_t *)&frame);
+}
+
+/**
+ * @brief 主控向下位机下发故障码/错误码查询请求帧 (置位 QUERY = 1)
+ */
+void CAN_Query_Node_Fault(uint8_t node_id, uint8_t msg_type)
+{
+    FDCAN_TxHeaderTypeDef TxHeader;
+    uint8_t TxData[8] = {0};
+
+    TxHeader.Identifier = MAKE_CAN_ID(CAN_DIR_HOST_TO_BOARD, msg_type, 0, 1, node_id);
+    TxHeader.IdType = FDCAN_STANDARD_ID;
+    TxHeader.TxFrameType = FDCAN_DATA_FRAME;
+    TxHeader.DataLength = FDCAN_DLC_BYTES_0;
+    TxHeader.ErrorStateIndicator = FDCAN_ESI_ACTIVE;
+    TxHeader.BitRateSwitch = FDCAN_BRS_ON;
+    TxHeader.FDFormat = FDCAN_FD_CAN;
+    TxHeader.TxEventFifoControl = FDCAN_NO_TX_EVENTS;
+    TxHeader.MessageMarker = 0;
+
+    {
+        uint32_t wait_count = 1000;
+        while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan2) == 0) && (--wait_count > 0)) { __NOP(); }
+    }
+    HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan2, &TxHeader, TxData);
+}
+

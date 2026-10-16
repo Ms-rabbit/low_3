@@ -233,11 +233,15 @@ public sealed class HandCommunicationWorker : IDisposable
     }
 
     /// <summary>
-    /// 软件急停
+    /// 软件急停控制 (FR007: 支持减速平稳停机 / 快速停机)
     /// </summary>
-    public void EmergencyStop()
+    /// <param name="stopMode">0: 减速平稳停机 (StopModeSmooth), 1: 快速停机 (StopModeFast)</param>
+    public void EmergencyStop(byte stopMode = ProtocolConstants.StopModeSmooth)
     {
-        PostSysCtrl(ProtocolConstants.SysCtrlDisable);
+        byte[] frame = ProtocolCodec.BuildEmergencyStopFrame(stopMode);
+        _priorityCommandQueue.Enqueue(frame);
+        // 连续入队 2 帧，确保 40Hz 节拍下 100% 稳妥送达下位机
+        _priorityCommandQueue.Enqueue((byte[])frame.Clone());
     }
 
     private void UsbWorkerLoop()

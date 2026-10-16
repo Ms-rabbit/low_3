@@ -311,15 +311,23 @@ void motor_can_ctrl_handler(void)
     float abs_pwm = (pwm_out >= 0.0f) ? pwm_out : -pwm_out;
     uint8_t last_dir = (pwm_out >= 0.0f) ? 1 : 0;
 
-    // 4. 死区与静摩擦补偿 (将死区从 ±3.0° 缩窄至 ±0.5°，大幅提升定位精度)
-    if (pos_error > -0.5f && pos_error < 0.5f) {
-        // 在目标 ±0.5度 以内，精度达标，停机保持
+    // 4. 死区与平滑渐进静摩擦补偿 (消除阶跃突跳，杜绝极限环抽搐与共振抖动)
+    float abs_error = (pos_error >= 0.0f) ? pos_error : -pos_error;
+    if (abs_error < 0.3f) {
+        // 在目标 ±0.3° 容差内停机保持，防止静止抖动
         abs_pwm = 0.0f;
         pos_pid.integrator = 0.0f; // 清除积分
     } else {
-        // 还没到死区时，给一个保底起步动力克服静摩擦
-        if (abs_pwm > 0.0f && abs_pwm < 12.0f) {
-            abs_pwm = 12.0f;
+        // 在 0.3° ~ 1.0° 区间平滑线性注入静摩擦补偿 (0% ~ 10%)，消除突跳冲击
+        float friction_ff = 0.0f;
+        if (abs_error < 1.0f) {
+            friction_ff = 10.0f * (abs_error - 0.3f) / 0.7f;
+        } else {
+            friction_ff = 10.0f;
+        }
+
+        if (abs_pwm < friction_ff) {
+            abs_pwm = friction_ff;
         }
     }
 

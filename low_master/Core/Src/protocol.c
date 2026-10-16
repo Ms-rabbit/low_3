@@ -34,6 +34,8 @@ volatile uint8_t g_zero_calib_trigger = 0;
 volatile uint8_t g_zero_calib_node = 0;
 volatile uint32_t g_sys_ctrl_seq = 0;
 volatile uint8_t g_target_out_of_range_err = 0;
+volatile uint8_t g_estop_active = 0;
+volatile uint8_t g_estop_mode = STOP_MODE_SMOOTH;
 
 /* ============================================================
  * 解析器私有状态
@@ -77,6 +79,7 @@ void Protocol_Init(void)
     for (int b = 0; b < 2; b++) {
         g_cmd_buf[b].sys_ctrl   = SYS_CTRL_DISABLE;
         g_cmd_buf[b].joint_mask = 0x1F;
+        g_cmd_buf[b].stop_mode  = STOP_MODE_SMOOTH;
         g_cmd_buf[b].ctrl_mode  = CTRL_MODE_POSITION;
         for (int i = 0; i < 5; i++) {
             g_cmd_buf[b].target_val[i] = 0;
@@ -86,8 +89,12 @@ void Protocol_Init(void)
 
     /* 初始化反馈双缓冲区：系统停止，无故障，角度/电流全零 */
     for (int b = 0; b < 2; b++) {
-        g_fb_buf[b].sys_state = 0x00;
-        g_fb_buf[b].err_code  = 0;
+        g_fb_buf[b].sys_state      = 0x00;
+        g_fb_buf[b].usb_err_code   = 0;
+        g_fb_buf[b].err_code       = ERR_OK;
+        g_fb_buf[b].fault_code     = FAULT_CODE_NONE;
+        g_fb_buf[b].fault_level    = FAULT_LEVEL_INFO;
+        g_fb_buf[b].fault_joint_id = 0;
         for (int i = 0; i < 5; i++) {
             g_fb_buf[b].cur_p[i] = 0;
             g_fb_buf[b].cur_i[i] = 0;
@@ -98,6 +105,10 @@ void Protocol_Init(void)
     g_zero_calib_trigger = 0;
     g_zero_calib_node    = 0;
     g_target_out_of_range_err = 0;
+    g_estop_active       = 0;
+    g_estop_mode         = STOP_MODE_SMOOTH;
+
+    FaultError_Init();
 }
 
 /* ============================================================
@@ -169,7 +180,7 @@ void Protocol_SendStatusFeedback(void)
     Ack_Status_Payload_t *payload =
         (Ack_Status_Payload_t *)&tx_buf[sizeof(Protocol_Header_t)];
     payload->sys_state = fb->sys_state;
-    payload->err_code  = fb->err_code;
+    payload->err_code  = fb->usb_err_code; /* 严格输出 16 位 Bitfield 故障掩码给上位机 */
     for (int i = 0; i < 5; i++) {
         payload->cur_p[i] = fb->cur_p[i];
         payload->cur_i[i] = fb->cur_i[i];
@@ -179,7 +190,7 @@ void Protocol_SendStatusFeedback(void)
         payload->strain1[i] = fb->strain1[i];
         payload->strain2[i] = fb->strain2[i];
     }
-    payload->rgb_state = fb->rgb_state;
+    payload->rgb_state  = fb->rgb_state;
     payload->pump_state = fb->pump_state;
 
     tx_len = sizeof(Protocol_Header_t) + header->length;
@@ -199,6 +210,28 @@ void Protocol_SendStatusFeedback(void)
  * ============================================================ */
 uint32_t g_last_host_cmd_tick = 0;
 
+static void Protocol_SendCustomFrame(uint8_t cmd, const void *payload_data, uint8_t payload_len)
+{
+    static uint8_t tx_buf[64];
+    memset(tx_buf, 0, sizeof(tx_buf));
+
+    Protocol_Header_t *header = (Protocol_Header_t *)tx_buf;
+    header->header  = PROTOCOL_HEADER_VALUE;
+    header->length  = payload_len;
+    header->command = cmd;
+
+    if (payload_data != NULL && payload_len > 0 && payload_len <= (64 - sizeof(Protocol_Header_t) - 2)) {
+        memcpy(&tx_buf[sizeof(Protocol_Header_t)], payload_data, payload_len);
+    }
+
+    uint16_t tx_len = sizeof(Protocol_Header_t) + payload_len;
+    uint16_t crc = CRC16_Modbus(tx_buf, tx_len);
+    tx_buf[tx_len++] = crc & 0xFF;
+    tx_buf[tx_len++] = (crc >> 8) & 0xFF;
+
+    Protocol_SendPacket(tx_buf, 64);
+}
+
 static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
 {
     g_last_host_cmd_tick = HAL_GetTick();
@@ -209,9 +242,16 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
                 const Cmd_SysCtrl_Payload_t *p = (const Cmd_SysCtrl_Payload_t *)payload;
                 uint8_t sys_ctrl = p->sys_ctrl;
                 uint8_t joint_mask = (length >= 2 && p->joint_mask != 0) ? p->joint_mask : 0x1F;
+                uint8_t stop_mode = (length >= 3) ? p->stop_mode : STOP_MODE_SMOOTH;
 
                 if (sys_ctrl == SYS_CTRL_CLEAR_FAULT) {
                     g_target_out_of_range_err = 0;
+                    g_estop_active = 0;
+                } else if (sys_ctrl == SYS_CTRL_ESTOP) {
+                    g_estop_active = 1;
+                    g_estop_mode = stop_mode;
+                    /* 0x0203 ERR_HW_EMERGENCY_STOP [FATAL]: 急停触发，禁止运动 */
+                    FaultError_ReportError(ERR_HW_EMERGENCY_STOP, 0U, 1U);
                 }
 
                 /* 写入"非读取侧"命令缓冲区 */
@@ -221,6 +261,19 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
                 /* 更新本次指令涉及的字段 */
                 g_cmd_buf[write_idx].sys_ctrl = sys_ctrl;
                 g_cmd_buf[write_idx].joint_mask = joint_mask;
+                g_cmd_buf[write_idx].stop_mode = stop_mode;
+
+                if (sys_ctrl == SYS_CTRL_ENABLE) {
+                    /* 【使能无缝接管 Bumpless Transfer】
+                     * 必须将命令缓冲区中的目标位置同步为当前编码器实际物理角度
+                     * 彻底杜绝使能瞬间因为历史残留值（如开机默认0度）导致的关节暴冲暴跳！ */
+                    for (int i = 0; i < 5; i++) {
+                        if (joint_mask & (1 << i)) {
+                            g_cmd_buf[write_idx].target_val[i] = g_fb_buf[g_fb_read_idx].cur_p[i];
+                        }
+                    }
+                }
+
                 /* 原子发布 */
                 g_cmd_read_idx = write_idx;
 
@@ -231,6 +284,12 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
             break;
 
         case CMD_TARGET_CTRL:
+            if (g_estop_active) {
+                /* 0x0203 ERR_HW_EMERGENCY_STOP: 处于急停状态时拒绝执行运动控制指令 */
+                FaultError_ReportError(ERR_HW_EMERGENCY_STOP, 0U, 0U);
+                Protocol_SendStatusFeedback();
+                break;
+            }
             if (length == sizeof(Cmd_TargetCtrl_Payload_t)) {
                 const Cmd_TargetCtrl_Payload_t *p = (const Cmd_TargetCtrl_Payload_t *)payload;
 
@@ -247,10 +306,12 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
                 };
 
                 uint8_t out_of_limit = 0;
+                uint8_t limit_joint_id = 0;
                 /* J1~J3 弯曲关节限位检查 */
                 for (int i = 0; i < 3; i++) {
                     if (targets[i] < JOINT_BEND_MIN_LIMIT_0_01DEG || targets[i] > JOINT_BEND_MAX_LIMIT_0_01DEG) {
                         out_of_limit = 1;
+                        limit_joint_id = (uint8_t)(i + 1);
                         break;
                     }
                 }
@@ -259,27 +320,36 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
                     for (int i = 3; i < 5; i++) {
                         if (targets[i] < JOINT_WAVE_MIN_LIMIT_0_01DEG || targets[i] > JOINT_WAVE_MAX_LIMIT_0_01DEG) {
                             out_of_limit = 1;
+                            limit_joint_id = (uint8_t)(i + 1);
                             break;
                         }
                     }
                 }
 
                 if (out_of_limit) {
-                    /* 当目标角度超出限位范围，拒绝执行运动指令，防止机构超程损伤 */
+                    /* 当目标角度超出限位范围，拒绝执行运动指令，防止机构超程损伤
+                     * 触发 0x0102 ERR_JOINT_OUT_LIMIT [FAULT] 与 0x0401 FAULT_JOINT_POS_OVERLIMIT [P0] */
                     g_target_out_of_range_err = 1;
+                    FaultError_ReportError(ERR_JOINT_OUT_LIMIT, limit_joint_id, 1U);
+                    FaultError_ReportFault(FAULT_JOINT_POS_OVERLIMIT, limit_joint_id, 1U);
 
-                    /* 在反馈中置位超限故障码并立即回包，保持当前电机运动目标不变 */
+                    /* 在反馈中写入超限错误码与故障码并立即回包，保持当前电机运动目标不变 */
                     uint8_t fb_idx = 1u - g_fb_read_idx;
                     g_fb_buf[fb_idx] = g_fb_buf[g_fb_read_idx];
-                    g_fb_buf[fb_idx].err_code |= ERR_TARGET_OUT_OF_RANGE;
+                    g_fb_buf[fb_idx].usb_err_code  |= USB_ERR_TARGET_OUT_OF_RANGE;
+                    g_fb_buf[fb_idx].err_code       = ERR_JOINT_OUT_LIMIT;
+                    g_fb_buf[fb_idx].fault_code     = FAULT_JOINT_POS_OVERLIMIT;
+                    g_fb_buf[fb_idx].fault_level    = FAULT_LEVEL_FATAL;
+                    g_fb_buf[fb_idx].fault_joint_id = limit_joint_id;
                     g_fb_read_idx = fb_idx;
 
                     Protocol_SendStatusFeedback();
                     break;
                 }
 
-                /* 目标角度合法，清除超限标志 */
+                /* 目标角度退回安全区间：清除超限标志与超限故障码 (遵循 BR-GL-073) */
                 g_target_out_of_range_err = 0;
+                FaultError_AutoClearIfRecovered(ERR_JOINT_OUT_LIMIT, FAULT_JOINT_POS_OVERLIMIT, 0U);
 
                 /* 写入"非读取侧"命令缓冲区 */
                 uint8_t write_idx = 1u - g_cmd_read_idx;
@@ -293,6 +363,10 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
                 /* 原子发布 */
                 g_cmd_read_idx = write_idx;
 
+                Protocol_SendStatusFeedback();
+            } else {
+                /* 参数长度非法 -> 0x0101 ERR_INVALID_ARG */
+                FaultError_ReportError(ERR_INVALID_ARG, 0U, 1U);
                 Protocol_SendStatusFeedback();
             }
             break;
@@ -318,7 +392,10 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
             }
             g_cmd_read_idx = write_idx;
 
-            /* 触发置零动作 */
+            /* 触发置零动作：根据 BR-GL-064/066，完成零点标定校准后自动清除零点偏移/漂移故障 */
+            FaultError_AutoClearIfRecovered(ERR_CALIB_DATA_INVALID, FAULT_HALL_ZERO_OFFSET, target_node);
+            FaultError_AutoClearIfRecovered(ERR_CALIB_DATA_INVALID, FAULT_STRAIN_ZERO_DRIFT, target_node);
+
             g_zero_calib_node = target_node;
             g_zero_calib_trigger = 1;
 
@@ -326,7 +403,29 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
             break;
         }
 
+        case CMD_FAULT_LIST_REPORT: {
+            /* IR-12-003: 批量读取多条激活故障列表，按 FATAL 优先排序 */
+            CAN_MultiFault_Frame_t multi_frame;
+            FaultError_BuildMultiFaultFrame(&multi_frame);
+            Protocol_SendCustomFrame(CMD_FAULT_LIST_REPORT, &multi_frame, sizeof(CAN_MultiFault_Frame_t));
+            break;
+        }
+
+        case CMD_FAULT_SNAPSHOT_READ: {
+            /* 3.14.4 & IR-12-005: 上位机调取历史故障快照记录 (故障码、触发时间、温度/力值/角度工况快照) */
+            uint16_t req_idx = (length >= 2) ? ((uint16_t)payload[0] | ((uint16_t)payload[1] << 8))
+                             : ((length >= 1) ? payload[0] : 0U);
+            Fault_Snapshot_Log_t snap;
+            if (!FaultError_GetHistorySnapshot(req_idx, &snap)) {
+                memset(&snap, 0, sizeof(snap));
+            }
+            Protocol_SendCustomFrame(CMD_FAULT_SNAPSHOT_READ, &snap, sizeof(Fault_Snapshot_Log_t));
+            break;
+        }
+
         default:
+            /* 未知指令格式 -> 0x0604 ERR_FRAME_PARSE_ERR */
+            FaultError_ReportError(ERR_FRAME_PARSE_ERR, 0U, 1U);
             break;
     }
 }
@@ -391,7 +490,14 @@ void Protocol_ParseByte(uint8_t data)
 
             uint16_t calc_crc = CRC16_Modbus(rx_buffer, 4 + rx_expected_length);
             if (calc_crc == rx_crc) {
+                /* BR-GL-068 (0x0202): 新正确报文覆盖 CRC 告警状态 */
+                FaultError_AutoClearIfRecovered(ERR_CRC_CHECK_FAIL, FAULT_PACKET_CRC_ERR, 0U);
                 Process_Command(rx_command, &rx_buffer[4], rx_expected_length);
+            } else {
+                /* 0x0603 ERR_CRC_CHECK_FAIL [WARN] & 0x0202 FAULT_PACKET_CRC_ERR [三级告警]:
+                 * 报文 CRC 校验失败，丢弃报文并单次上报 */
+                FaultError_ReportError(ERR_CRC_CHECK_FAIL, 0U, 1U);
+                FaultError_ReportFault(FAULT_PACKET_CRC_ERR, 0U, 1U);
             }
 
             rx_state = STATE_WAIT_HEADER_1;
