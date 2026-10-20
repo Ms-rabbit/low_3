@@ -86,6 +86,25 @@ public static class ProtocolCodec
     }
 
     /// <summary>
+    /// 组装力控参数与场景配置报文 (CMD_FORCE_CTRL = 0x03, FR-FC-006)
+    /// </summary>
+    /// <param name="jointMask">目标关节掩码: Bit 0..2 对应 J1..J3, 0x07 为全部弯曲关节</param>
+    /// <param name="maxForceMn">最大夹持力限制 (单位: mN, 范围 200~20000mN, 即 0.2N~20.0N)</param>
+    /// <param name="stiffnessKp">虚拟力控刚度 (单位: 0.01 N/°, 范围 10~500, 即 0.10~5.00 N/°)</param>
+    /// <param name="sensitivityMn">微力接触响应灵敏度 (单位: mN, 范围 20~500mN, 即 0.02N~0.50N)</param>
+    /// <param name="saveToFlash">是否固化保存</param>
+    public static byte[] BuildForceCtrlFrame(byte jointMask, ushort maxForceMn, ushort stiffnessKp, ushort sensitivityMn, bool saveToFlash = false)
+    {
+        Span<byte> payload = stackalloc byte[ProtocolConstants.LenForceCtrl];
+        payload[0] = jointMask;
+        BinaryPrimitives.WriteUInt16LittleEndian(payload.Slice(1, 2), maxForceMn);
+        BinaryPrimitives.WriteUInt16LittleEndian(payload.Slice(3, 2), stiffnessKp);
+        BinaryPrimitives.WriteUInt16LittleEndian(payload.Slice(5, 2), sensitivityMn);
+        payload[7] = (byte)(saveToFlash ? 1 : 0);
+        return PackFrame(ProtocolConstants.CmdForceCtrl, payload);
+    }
+
+    /// <summary>
     /// 组装绝对零位标定报文 (CMD_ZERO_CALIB = 0x04)
     /// </summary>
     /// <param name="nodeId">0x00: 全手广播标零; 1~5: 指定单关节标零</param>
@@ -230,6 +249,25 @@ public static class ProtocolCodec
             }
         }
 
+        double[] forcesN = new double[3];
+        for (int i = 0; i < 3; i++)
+        {
+            short raw1 = BinaryPrimitives.ReadInt16LittleEndian(payload.Slice(33 + i * 2, 2));
+            short raw2 = BinaryPrimitives.ReadInt16LittleEndian(payload.Slice(39 + i * 2, 2));
+            double maxDelta = Math.Max(Math.Abs((double)raw1), Math.Abs((double)raw2));
+            // 1 count ≈ 0.0085 N (8.5 mN)
+            forcesN[i] = Math.Round(maxDelta * 0.0085, 3);
+        }
+
+        bool[] isContacted = new bool[3]
+        {
+            (errCode & ProtocolConstants.StatContactJ1) != 0,
+            (errCode & ProtocolConstants.StatContactJ2) != 0,
+            (errCode & ProtocolConstants.StatContactJ3) != 0
+        };
+
+        bool isForceSaturated = (errCode & ProtocolConstants.StatForceSaturated) != 0;
+
         feedback = new HandStatusFeedback
         {
             Timestamp = DateTime.Now,
@@ -245,7 +283,10 @@ public static class ProtocolCodec
             RgbState = rgbState,
             PumpState = pumpState,
             MagEncodersDeg = magEncodersDeg,
-            MagEncodersRaw = magEncodersRaw
+            MagEncodersRaw = magEncodersRaw,
+            IsContacted = isContacted,
+            ForcesN = forcesN,
+            IsForceSaturated = isForceSaturated
         };
 
         return true;

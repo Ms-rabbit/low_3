@@ -47,6 +47,11 @@ extern "C" {
 #define USB_ERR_JOINT4_OVER_CURRENT  (1U << 6)  /* Bit 6: 关节4 (J5) 堵转过流 */
 #define USB_ERR_TARGET_OUT_OF_RANGE  (1U << 7)  /* Bit 7: 目标角度超出软件限位 */
 #define USB_ERR_ESTOP_ACTIVE         (1U << 8)  /* Bit 8: 系统急停锁止 (FR007) */
+#define USB_STAT_CONTACT_J1          (1U << 9)  /* Bit 9:  J1 弯曲指尖微力接触触发 (FR-FC-007) */
+#define USB_STAT_CONTACT_J2          (1U << 10) /* Bit 10: J2 弯曲指尖微力接触触发 (FR-FC-007) */
+#define USB_STAT_CONTACT_J3          (1U << 11) /* Bit 11: J3 弯曲指尖微力接触触发 (FR-FC-007) */
+#define USB_STAT_FORCE_SATURATED     (1U << 12) /* Bit 12: 夹持力达到上限进入恒力柔顺锁存 (FR-FC-006) */
+#define USB_ERR_STRAIN_FAULT         (1U << 13) /* Bit 13: 指尖应变片力传感故障 (断路/短路/信号饱和) */
 #define USB_ERR_OVER_TEMPERATURE     (1U << 14) /* Bit 14: 腔体超温 (>65℃) */
 #define USB_ERR_USB_TIMEOUT          (1U << 15) /* Bit 15: USB 离线超时保护 (>1000ms) */
 
@@ -88,6 +93,15 @@ typedef struct {
 typedef struct {
     uint8_t node_id; /* 0: 所有节点 (1~5), 1~5: 指定节点 */
 } Cmd_ZeroCalib_Payload_t;
+
+/* CMD_FORCE_CTRL = 0x03: 力控参数与场景配置载荷 (FR-FC-006 / FR-FC-007) */
+typedef struct {
+    uint8_t  joint_mask;        /* 目标关节掩码: Bit 0..2 对应 J1..J3, 0x07 为全部弯曲关节 */
+    uint16_t max_force_mN;      /* 最大夹持力上限 (单位: mN, 范围 200 ~ 20000 mN, 对应 0.2N ~ 20N) */
+    uint16_t stiffness_Kp;      /* 力控虚拟刚度系数 (单位: 0.01 N/°, 范围 10 ~ 500, 即 0.10 ~ 5.00 N/°) */
+    uint16_t sensitivity_mN;   /* 微力接触响应灵敏度/死区 (单位: mN, 范围 20 ~ 500 mN, 即 0.02N ~ 0.50N) */
+    uint8_t  save_to_flash;     /* 是否持久化保存 (0: 临时生效, 1: 固化保存) */
+} Cmd_ForceCtrl_Payload_t;
 
 typedef struct {
     uint8_t  sys_state;  /* 0x00: Disabled, 0x01: Running, 0xFF: Fault */
@@ -217,6 +231,20 @@ extern volatile uint8_t  g_target_out_of_range_err;
 /** 急停状态与停止模式 (FR007: 0: 减速平稳停机, 1: 快速停机) */
 extern volatile uint8_t  g_estop_active;
 extern volatile uint8_t  g_estop_mode;
+
+/**
+ * @brief 力控参数与实时微力感知结构体 (FR-FC-006 / FR-FC-007)
+ */
+typedef struct {
+    float   max_force_N;        /* 最大夹持力 (单位: N, 例如 5.0N) */
+    float   stiffness_Kp;       /* 虚拟力控刚度 (单位: N/°, 例如 0.50 N/°) */
+    float   sensitivity_N;      /* 响应灵敏度 / 微力接触判定阈值 (单位: N, 例如 0.05N = 50mN) */
+    uint8_t contact_state;      /* 实时微力接触状态 (0: 离空, 1: 轻微接触) */
+    float   current_force_N;    /* 实时解算滤波后的指尖实际作用力 (单位: N) */
+} Joint_ForceConfig_t;
+
+extern Joint_ForceConfig_t g_joint_force_cfg[3];
+extern volatile uint8_t    g_force_saturated_flag;
 
 #ifdef __cplusplus
 }

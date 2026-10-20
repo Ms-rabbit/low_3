@@ -233,6 +233,15 @@ public sealed class HandCommunicationWorker : IDisposable
     }
 
     /// <summary>
+    /// 投递力控参数配置命令 (FR-FC-006: 自定义最大夹持力、力控刚度、响应灵敏度)
+    /// </summary>
+    public void PostForceCtrl(byte jointMask, ushort maxForceMn, ushort stiffnessKp, ushort sensitivityMn, bool saveToFlash = false)
+    {
+        byte[] frame = ProtocolCodec.BuildForceCtrlFrame(jointMask, maxForceMn, stiffnessKp, sensitivityMn, saveToFlash);
+        _priorityCommandQueue.Enqueue(frame);
+    }
+
+    /// <summary>
     /// 软件急停控制 (FR007: 支持减速平稳停机 / 快速停机)
     /// </summary>
     /// <param name="stopMode">0: 减速平稳停机 (StopModeSmooth), 1: 快速停机 (StopModeFast)</param>

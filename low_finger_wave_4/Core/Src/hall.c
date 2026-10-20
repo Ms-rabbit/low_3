@@ -10,10 +10,11 @@ volatile uint8_t g_hall_fault_just_triggered = 0U;
 volatile uint8_t g_hall_zero_offset_fault    = 0U;
 volatile uint8_t g_hall_data_valid           = 1U;
 
-static uint8_t s_no_fb_cnt         = 0U;
-static uint8_t s_disc_cnt          = 0U;
-static uint8_t s_jump_cnt          = 0U;
-static uint8_t s_first_sample_done = 0U;
+static uint8_t  s_no_fb_cnt         = 0U;
+static uint8_t  s_disc_cnt          = 0U;
+static uint8_t  s_jump_cnt          = 0U;
+static uint8_t  s_first_sample_done = 0U;
+static uint16_t s_prev_raw_angle    = 0U;
 
 void hall_init(void)
 {
@@ -26,6 +27,7 @@ void hall_init(void)
 	s_disc_cnt                  = 0U;
 	s_jump_cnt                  = 0U;
 	s_first_sample_done         = 0U;
+	s_prev_raw_angle            = 0U;
 	Read_Flash_Offset();
 }
 
@@ -92,6 +94,11 @@ uint16_t hall_read_angle(void)
                 new_fault |= HALL_FAULT_DISCONNECT;
             }
         }
+        else if (!s_first_sample_done && g_spi_raw_angle == 0x0000U)
+        {
+            /* 上电首次读取时芯片可能尚未就绪返回 0x0000，忽略该无效零值，防止锁死基准值 */
+            sample_ok = 0U;
+        }
         else
         {
             s_disc_cnt = 0U;
@@ -103,13 +110,23 @@ uint16_t hall_read_angle(void)
                 uint16_t abs_diff = (diff >= 0) ? (uint16_t)diff : (uint16_t)(-diff);
                 if (abs_diff > (HALL_JUMP_COUNT_THRESHOLD * 2))
                 {
-                    sample_ok = 0U;
-                    g_spi_err_cnt++;
-                    if (s_jump_cnt < 255U) {
-                        s_jump_cnt++;
+                    int16_t step_diff = (int16_t)(g_spi_raw_angle - s_prev_raw_angle);
+                    uint16_t abs_step = (step_diff >= 0) ? (uint16_t)step_diff : (uint16_t)(-step_diff);
+                    if (abs_step <= (HALL_JUMP_COUNT_THRESHOLD * 2))
+                    {
+                        /* 连续两次采样稳定在新位置，说明是真实物理角度更新而非单次毛刺，同步基准防死锁 */
+                        s_jump_cnt = 0U;
                     }
-                    if (s_jump_cnt >= HALL_JUMP_ERR_THRESHOLD) {
-                        new_fault |= HALL_FAULT_DATA_ABNORMAL;
+                    else
+                    {
+                        sample_ok = 0U;
+                        g_spi_err_cnt++;
+                        if (s_jump_cnt < 255U) {
+                            s_jump_cnt++;
+                        }
+                        if (s_jump_cnt >= HALL_JUMP_ERR_THRESHOLD) {
+                            new_fault |= HALL_FAULT_DATA_ABNORMAL;
+                        }
                     }
                 }
                 else
@@ -117,6 +134,7 @@ uint16_t hall_read_angle(void)
                     s_jump_cnt = 0U;
                 }
             }
+            s_prev_raw_angle = g_spi_raw_angle;
         }
     }
     else

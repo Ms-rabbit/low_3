@@ -298,8 +298,8 @@ public partial class MainWindow : Window
         var fb = vm.LatestFeedback;
         if (fb != null)
         {
-            // 更新手势 2.5D 几何拓扑姿态与触觉光晕
-            HandVisual.UpdatePosture(fb.AnglesDeg, fb.Strain1, fb.Strain2);
+            // 更新手势 2.5D 几何拓扑姿态与触觉光晕 (FR-FC-007: 微力接触指示)
+            HandVisual.UpdatePosture(fb.AnglesDeg, fb.Strain1, fb.Strain2, fb.IsContacted, fb.ForcesN);
 
             // 无论停留在哪个选项卡，只要未暂停，均持续在后台采样记录！(彻底解决切换页面波形停止记录问题)
             if (!vm.IsWaveformPaused)

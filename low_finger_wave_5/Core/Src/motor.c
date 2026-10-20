@@ -2,11 +2,16 @@
 #include "tim.h"
 #include "gpio.h"
 #include "PID.h"
+#include <math.h>
 PIDController pos_pid;
 PIDController speed_pid;
 extern uint32_t SystemCoreClock; // 170MHz
 volatile float motor_real_rpm = 0.0f;
 volatile float motor_current_angle = 0.0f; // 当前的绝对角度 (度)
+
+// 堵转与外力干涉自保护变量
+static uint32_t s_wave_stall_start_tick = 0;
+static uint8_t  s_wave_derate_active = 0;
 
 volatile uint8_t  wave_test_mode = 0; // 0: 正常CAN控制, 1: 闭环位置测试, 2: 开环PWM测试
 volatile float    wave_test_target_angle = 180.0f;
@@ -133,9 +138,46 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
     }
 }
 
-// 6. 停转超时检测
+// 6. 实时堵转、过载与外力干涉监测 (由 main.c 10ms 时间片轮询调用)
 void motor_check_timeout(void)
 {
+    if (!can_motor_enable) {
+        s_wave_stall_start_tick = 0;
+        s_wave_derate_active = 0;
+        return;
+    }
+
+    float abs_error = fabsf(can_motor_target_angle - motor_current_angle);
+    float abs_rpm   = fabsf(motor_real_rpm);
+    uint32_t now    = HAL_GetTick();
+
+    // 堵转与外力强行干涉判据: 位置跟踪误差显著 (>1.2°) 且 转速被抑制 (<100 RPM)
+    if (abs_error > 1.2f && abs_rpm < 100.0f) {
+        if (s_wave_stall_start_tick == 0) {
+            s_wave_stall_start_tick = now;
+        } else {
+            uint32_t duration = now - s_wave_stall_start_tick;
+            // 阶段 1 (持续 120ms): 自动顺应降力 (限制最大 PWM 占空比到 25%，降低力矩并减少发热)
+            if (duration >= 120 && duration < 400) {
+                s_wave_derate_active = 1;
+            }
+            // 阶段 2 (持续 400ms): 严重卡死/外力强扭不可逆 -> 停止驱动，上报故障
+            else if (duration >= 400) {
+                can_motor_enable = 0;
+                s_wave_derate_active = 0;
+                motor_disable();
+                PIDController_Init(&pos_pid);
+                PIDController_Init(&speed_pid);
+                // 主动向主控上报 0x0402 (FAULT_MOTOR_STALL_OVERLOAD) 和 0x0301 (ERR_MOTOR_OVER_CURRENT)
+                CAN_Send_Fault_Code(0x0402U, 3U, 0x01U);
+                CAN_Send_Error_Code(0x0301U, 2U, 0x01U);
+            }
+        }
+    } else if (abs_error <= 0.5f || abs_rpm >= 100.0f) {
+        // 外力撤去或运动恢复正常，自愈复位
+        s_wave_stall_start_tick = 0;
+        s_wave_derate_active = 0;
+    }
 }
 
 void motor_cascade_pid_init(void)
@@ -198,6 +240,8 @@ void Wave_Test_Direct_Stop(void)
 {
     wave_test_mode = 0;
     can_motor_enable = 0;
+    s_wave_stall_start_tick = 0;
+    s_wave_derate_active = 0;
     motor_disable();
     PIDController_Init(&pos_pid);
     PIDController_Init(&speed_pid);
@@ -279,6 +323,7 @@ void motor_can_ctrl_handler(void)
         motor_set_pwm(0);
         motor_disable();
         PIDController_Init(&pos_pid);
+        pos_pid.prevMeasurement = motor_current_angle;
         PIDController_Init(&speed_pid);
         return;
     }
@@ -331,7 +376,9 @@ void motor_can_ctrl_handler(void)
         }
     }
 
-    if (abs_pwm > 100.0f) abs_pwm = 100.0f;
+    // 动态降力限幅: 遭遇受阻干涉触发一级降力时，将最大占空比限制在 25%，实现柔顺降力保持
+    float max_pwm_limit = (s_wave_derate_active) ? 25.0f : 100.0f;
+    if (abs_pwm > max_pwm_limit) abs_pwm = max_pwm_limit;
 
     motor_set_dir(last_dir);
     motor_set_pwm((uint16_t)abs_pwm);

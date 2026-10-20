@@ -21,6 +21,7 @@ static uint8_t  s_disc_cnt          = 0U;
 static uint8_t  s_jump_cnt          = 0U;
 static uint8_t  s_first_sample_done = 0U;
 static uint16_t s_last_valid_raw    = 0U;
+static uint16_t s_prev_raw          = 0U;
 
 void kth7823_init(void)
 {
@@ -33,6 +34,7 @@ void kth7823_init(void)
 	s_disc_cnt                  = 0U;
 	s_jump_cnt                  = 0U;
 	s_first_sample_done         = 0U;
+	s_prev_raw                  = 0U;
 }
 
 /**
@@ -102,13 +104,22 @@ uint16_t kth7823_read(void)
 				uint16_t abs_diff = (diff >= 0) ? (uint16_t)diff : (uint16_t)(-diff);
 				if (abs_diff > HALL_JUMP_COUNT_THRESHOLD)
 				{
-					sample_ok = 0U;
-					g_hall_err_cnt++;
-					if (s_jump_cnt < 255U) {
-						s_jump_cnt++;
+					int16_t step_diff = (int16_t)(raw_angle - s_prev_raw);
+					uint16_t abs_step = (step_diff >= 0) ? (uint16_t)step_diff : (uint16_t)(-step_diff);
+					if (abs_step <= HALL_JUMP_COUNT_THRESHOLD)
+					{
+						s_jump_cnt = 0U;
 					}
-					if (s_jump_cnt >= HALL_JUMP_ERR_THRESHOLD) {
-						new_fault |= HALL_FAULT_DATA_ABNORMAL;
+					else
+					{
+						sample_ok = 0U;
+						g_hall_err_cnt++;
+						if (s_jump_cnt < 255U) {
+							s_jump_cnt++;
+						}
+						if (s_jump_cnt >= HALL_JUMP_ERR_THRESHOLD) {
+							new_fault |= HALL_FAULT_DATA_ABNORMAL;
+						}
 					}
 				}
 				else
@@ -116,6 +127,7 @@ uint16_t kth7823_read(void)
 					s_jump_cnt = 0U;
 				}
 			}
+			s_prev_raw = raw_angle;
 		}
 		else if (s_sensor_online && raw_angle == 0xFFFFU)
 		{
@@ -127,6 +139,11 @@ uint16_t kth7823_read(void)
 			if (s_disc_cnt >= HALL_STUCK_ERR_THRESHOLD) {
 				new_fault |= HALL_FAULT_DISCONNECT;
 			}
+		}
+		else
+		{
+			/* 传感器尚未上线或读到上电瞬态 0x0000 / 0xFFFF，不作为有效首次采样，防止锁死 s_last_valid_raw = 0 */
+			sample_ok = 0U;
 		}
 	}
 

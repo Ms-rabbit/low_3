@@ -19,6 +19,7 @@ public static class ProtocolConstants
     // 功能码定义
     public const byte CmdSysCtrl = 0x01;          // 系统伺服状态控制 (1B)
     public const byte CmdTargetCtrl = 0x02;       // 5 轴目标位置控制 (11B)
+    public const byte CmdForceCtrl = 0x03;        // 力控参数与场景配置 (8B, FR-FC-006)
     public const byte CmdZeroCalib = 0x04;        // 关节零位标定 (1B)
     public const byte CmdStatusFeedback = 0x12;   // 状态反馈回传 (47B)
 
@@ -48,6 +49,7 @@ public static class ProtocolConstants
     public const int LenSysCtrl = 2;              // 系统控制载荷 (Byte 0: sysCtrl, Byte 1: jointMask)
     public const int LenSysCtrlWithMode = 3;      // 系统控制带模式载荷 (Byte 0: sysCtrl, Byte 1: jointMask, Byte 2: stopMode)
     public const int LenTargetCtrl = 11;
+    public const int LenForceCtrl = 8;            // 力控参数载荷 (Byte 0: mask, 1..2: maxF, 3..4: Kp, 5..6: sens, 7: save)
     public const int LenZeroCalib = 1;
     public const int LenStatusFeedback = 47;
     public const int LenStatusFeedbackExtended = 57; // 包含 5 关节 KTH7823 芯片磁编码器原始数据 (10B)
@@ -55,7 +57,7 @@ public static class ProtocolConstants
     // 状态反馈最小包长 (Header 2B + Len 1B + Cmd 1B + Payload 47B + CRC 2B = 53B)
     public const int MinFeedbackFrameLength = 53;
 
-    // 故障码位掩码 (16-bit Error Code Bitfield)
+    // 故障码与状态位掩码 (16-bit Error/Status Bitfield)
     public const ushort ErrBusOverVoltage   = 0x0001; // Bit 0: 母线过压 (>28V)
     public const ushort ErrBusUnderVoltage  = 0x0002; // Bit 1: 母线欠压 (<20V)
     public const ushort ErrJoint0OverCurrent = 0x0004; // Bit 2: 关节0堵转过流
@@ -65,6 +67,29 @@ public static class ProtocolConstants
     public const ushort ErrJoint4OverCurrent = 0x0040; // Bit 6: 关节4堵转过流
     public const ushort ErrTargetOutOfRange = 0x0080; // Bit 7: 目标角度超出软件限位
     public const ushort ErrEstopActive      = 0x0100; // Bit 8: 系统急停锁止 (FR007)
+    public const ushort StatContactJ1       = 0x0200; // Bit 9:  J1 弯曲指尖微力接触触发 (FR-FC-007)
+    public const ushort StatContactJ2       = 0x0400; // Bit 10: J2 弯曲指尖微力接触触发 (FR-FC-007)
+    public const ushort StatContactJ3       = 0x0800; // Bit 11: J3 弯曲指尖微力接触触发 (FR-FC-007)
+    public const ushort StatForceSaturated  = 0x1000; // Bit 12: 夹持力达到上限恒力保持 (FR-FC-006)
+    public const ushort ErrStrainSensorFault = 0x2000; // Bit 13: 力传感应变片故障 (断线/短路/饱和)
     public const ushort ErrOverTemperature  = 0x4000; // Bit 14: 腔体超温 (>65℃)
     public const ushort ErrUsbTimeout       = 0x8000; // Bit 15: USB离线超时保护 (>1000ms)
+
+    /// <summary>
+    /// 真实系统致命硬件故障掩码
+    /// 仅包含会导致系统停机保护的物理故障位，严格排除目标限位警告 (0x0080)、触觉微触状态 (0x0200~0x0800) 与力饱和状态 (0x1000)
+    /// </summary>
+    public const ushort FaultMask = (ushort)(
+        ErrBusOverVoltage |
+        ErrBusUnderVoltage |
+        ErrJoint0OverCurrent |
+        ErrJoint1OverCurrent |
+        ErrJoint2OverCurrent |
+        ErrJoint3OverCurrent |
+        ErrJoint4OverCurrent |
+        ErrEstopActive |
+        ErrStrainSensorFault |
+        ErrOverTemperature |
+        ErrUsbTimeout
+    );
 }

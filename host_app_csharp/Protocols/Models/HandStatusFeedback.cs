@@ -29,11 +29,24 @@ public sealed class HandStatusFeedback
     };
 
     /// <summary>
-    /// 16 位系统故障码
+    /// 16 位系统状态与故障原始复合字
     /// </summary>
     public ushort ErrCode { get; init; }
 
-    public string ErrCodeHex => $"0x{ErrCode:X4}";
+    /// <summary>
+    /// 真实物理硬件故障字 (屏蔽接触与力控状态位)
+    /// </summary>
+    public ushort FaultCode => (ushort)(ErrCode & ProtocolConstants.FaultMask);
+
+    /// <summary>
+    /// 故障代码十六进制字符串 (仅包含真实故障，正常无故障时恒为 0x0000)
+    /// </summary>
+    public string ErrCodeHex => $"0x{FaultCode:X4}";
+
+    /// <summary>
+    /// 原始 16 位遥测字十六进制字符串
+    /// </summary>
+    public string RawErrCodeHex => $"0x{ErrCode:X4}";
 
     // 故障标志解析
     public bool IsBusOverVoltage => (ErrCode & ProtocolConstants.ErrBusOverVoltage) != 0;
@@ -47,13 +60,14 @@ public sealed class HandStatusFeedback
     public bool IsJoint4OverCurrent => (ErrCode & ProtocolConstants.ErrJoint4OverCurrent) != 0;
     public bool IsTargetOutOfRange => (ErrCode & ProtocolConstants.ErrTargetOutOfRange) != 0;
     public bool IsEstopActive => (ErrCode & ProtocolConstants.ErrEstopActive) != 0;
+    public bool IsStrainSensorFault => (ErrCode & ProtocolConstants.ErrStrainSensorFault) != 0;
 
     /// <summary>
     /// 是否存在严重致命停机故障 (过压、欠压、超温、超时、堵转过流，或系统保护锁死 0xFF)
-    /// 注意：0x0080 为目标限位提示，不属于系统致命停机故障
+    /// 注意：0x0080 为目标限位提示，0x0200~0x1000 为触觉微触与力饱和状态，不属于系统致命停机故障
     /// </summary>
     public bool HasFatalFault => SysStateRaw == 0xFF || 
-                                 (ErrCode & ~ProtocolConstants.ErrTargetOutOfRange) != 0;
+                                 (ErrCode & ProtocolConstants.FaultMask) != 0;
 
     public bool HasFault => HasFatalFault;
 
@@ -115,4 +129,19 @@ public sealed class HandStatusFeedback
     /// 5 关节芯片磁编码器原始码值 (16位绝对值，0~65535 对应 0~360°)
     /// </summary>
     public ushort[] MagEncodersRaw { get; init; } = new ushort[5];
+
+    /// <summary>
+    /// 3 弯曲指尖微力接触状态 (Node 1~3, FR-FC-007)
+    /// </summary>
+    public bool[] IsContacted { get; init; } = new bool[3];
+
+    /// <summary>
+    /// 3 弯曲指尖实时解算物理作用力 (单位: N, FR-FC-007)
+    /// </summary>
+    public double[] ForcesN { get; init; } = new double[3];
+
+    /// <summary>
+    /// 夹持力是否达到配置上限进入力控恒力保持 (FR-FC-006)
+    /// </summary>
+    public bool IsForceSaturated { get; init; }
 }

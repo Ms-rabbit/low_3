@@ -9,6 +9,13 @@ typedef enum {
     STRAINS_ERROR
 } Strains_StatusTypeDef;
 
+/* 应变片故障原因位掩码定义 (对应 BR-GL-065 / 3.12 规范) */
+#define STRAIN_FAULT_NONE           0x00U /* 正常无故障 */
+#define STRAIN_FAULT_OPEN_CIRCUIT   0x01U /* Bit0: 断路/开路/断线 (ADC 持续接近 0 或 4095) */
+#define STRAIN_FAULT_SATURATE       0x02U /* Bit1: 信号满量程溢出饱和 (超出力学测量上限) */
+#define STRAIN_FAULT_CALIB_FAIL     0x04U /* Bit2: 硬件零点平衡校准失败 (DAC 输出极限仍失衡) */
+#define STRAIN_FAULT_ZERO_DRIFT     0x08U /* Bit3: 零点长期漂移超标 */
+
 /* 应变片实例结构体 (对外隐藏EKF细节，保持接口清爽) */
 typedef struct {
     uint16_t raw_adc_value;  // 原始 ADC 值
@@ -29,6 +36,11 @@ typedef struct {
     uint16_t tare_current_cnt;// 去皮当前已采集点数
     float    tare_sum;        // 去皮数据累加和
     
+    // --- 故障自检与防抖状态 ---
+    uint8_t  fault_status;        // 当前通道故障状态 (STRAIN_FAULT_xxx 位掩码)
+    uint16_t stuck_extreme_cnt;   // 极值卡死计数器 (用于断路/断线防抖)
+    uint16_t saturate_cnt;        // 信号饱和计数器 (用于饱和防抖)
+
     // --- 滤波器通道号 ---
     uint8_t  ch_id;           // 绑定的传感器通道号 (0~3)
 } Strains_HandleTypeDef;
@@ -36,6 +48,10 @@ typedef struct {
 /* 全局句柄声明，供其他文件调用 */
 extern Strains_HandleTypeDef hstrains1;
 extern Strains_HandleTypeDef hstrains2;
+
+/* 全局应变片故障状态与触发脉冲 (低4位S1, 高4位S2) */
+extern volatile uint8_t g_strain_fault_status;
+extern volatile uint8_t g_strain_fault_just_triggered;
 
 /* ================= 供 STM32CubeMonitor 调参与调试变量 ================= */
 /* 把它们拖进 CubeMonitor 即可实时观察与调试 */
@@ -45,6 +61,11 @@ extern volatile uint32_t adc1_debug_cnt;
 extern volatile uint32_t adc2_debug_cnt;
 
 /* ================= 常用调用接口 ================= */
+
+/**
+ * @brief 周期自检并返回当前通道故障位掩码 (断路、短路、饱和)
+ */
+uint8_t Strains_CheckFaults(Strains_HandleTypeDef *hs, uint16_t adc_val);
 
 /**
  * @brief 初始化应变片与滤波器参数

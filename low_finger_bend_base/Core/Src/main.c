@@ -201,6 +201,25 @@ int main(void)
 			  tick_1ms = current_tick;
 		      Strains_Process(); // 集中处理应变片更新
 			  
+			  /* BR-GL-065 / 3.12: 检测到应变片断路/饱和/异常时，瞬时主动上报对应故障码与错误码 */
+			  if (g_strain_fault_status != STRAIN_FAULT_NONE)
+			  {
+			      if (g_strain_fault_just_triggered)
+			      {
+			          g_strain_fault_just_triggered = 0U;
+			          if (g_strain_fault_status & (STRAIN_FAULT_OPEN_CIRCUIT | (STRAIN_FAULT_OPEN_CIRCUIT << 4) |
+			                                       STRAIN_FAULT_CALIB_FAIL   | (STRAIN_FAULT_CALIB_FAIL << 4)))
+			          {
+			              CAN_Send_Fault_Code(0x0103U, 3U, g_strain_fault_status); /* 0x0103 应变片力传感断路/短路 [FATAL/P0] */
+			              CAN_Send_Error_Code(0x0402U, 2U, g_strain_fault_status); /* 0x0402 ERR_STRAIN_DISCONNECT [FAULT] */
+			          }
+			          else if (g_strain_fault_status & (STRAIN_FAULT_SATURATE | (STRAIN_FAULT_SATURATE << 4)))
+			          {
+			              CAN_Send_Error_Code(0x0403U, 1U, g_strain_fault_status); /* 0x0403 ERR_STRAIN_SATURATE [WARN] */
+			          }
+			      }
+			  }
+
 			  /* 从常规通道 DMA 的 adc2_buf 中读取温度 */
 			  Temperature_Update(adc2_buf[0]);
 			  
@@ -238,7 +257,12 @@ int main(void)
 		if (current_tick - tick_50ms >= 50)
 		{
 			  tick_50ms = current_tick;
-
+			  /* BR-GL-065: 应变片断路严重故障持续期间周期推送故障码报文 (0x0103) */
+			  if (g_strain_fault_status & (STRAIN_FAULT_OPEN_CIRCUIT | (STRAIN_FAULT_OPEN_CIRCUIT << 4) |
+			                               STRAIN_FAULT_CALIB_FAIL   | (STRAIN_FAULT_CALIB_FAIL << 4)))
+			  {
+			      CAN_Send_Fault_Code(0x0103U, 3U, g_strain_fault_status);
+			  }
 		}
 
 #if ENABLE_SWING_TEST

@@ -1,7 +1,8 @@
 *** Using Compiler 'V6.22', folder: 'D:\Keil_v5\ARM\ARMCLANG\Bin'
 Build target 'low_master'
 compiling protocol.c...
+compiling app_freertos.c...
 linking...
-Program Size: Code=75882 RO-data=902 RW-data=388 ZI-data=17892  
+Program Size: Code=79726 RO-data=962 RW-data=448 ZI-data=17952  
 "low_master\low_master.axf" - 0 Error(s), 0 Warning(s).
 Build Time Elapsed:  00:00:01

@@ -143,6 +143,18 @@ public partial class JointState : ObservableObject
     private double _trackingErrorDeg = 0.0;
 
     /// <summary>
+    /// 指尖微力轻微接触状态 (FR-FC-007)
+    /// </summary>
+    [ObservableProperty]
+    private bool _isContacted;
+
+    /// <summary>
+    /// 指尖实时解算物理作用力 (单位: N, FR-FC-007)
+    /// </summary>
+    [ObservableProperty]
+    private double _forceN = 0.0;
+
+    /// <summary>
     /// 运动状态文本描述 (融合到位判定与实时角速度/正反转方向 - FR-ANG-005)
     /// </summary>
     public string MotionStatusText

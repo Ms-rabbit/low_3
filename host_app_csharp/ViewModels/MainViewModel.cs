@@ -34,6 +34,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private readonly CoordinatedTrajectoryPlanner _coordinatedPlanner = new();
     private readonly double[] _lastCoordinatedTargets = new double[5];
     private bool _isCoordinatedPlannerInit = false;
+    private readonly object _plannerLock = new();
 
     // 通信包统计
     private long _rxCount = 0;
@@ -117,6 +118,97 @@ public partial class MainViewModel : ObservableObject, IDisposable
     // 急停停止模式配置 (FR007: 0: 减速平稳停机, 1: 快速停机)
     [ObservableProperty]
     private int _selectedStopMode = 0;
+
+    // ============================================================
+    // 力控参数可配置与微力触觉感知 (FR-FC-006 / FR-FC-007)
+    // ============================================================
+    [ObservableProperty]
+    private int _maxGripForceMn = 3000; // 默认最大夹持力 3000 mN = 3.0 N (范围 200~20000)
+
+    [ObservableProperty]
+    private int _forceStiffnessKp = 50; // 默认虚拟力控刚度 50 = 0.50 N/° (范围 10~200)
+
+    [ObservableProperty]
+    private int _forceSensitivityMn = 500; // 默认微触判定阈值 500 mN = 0.50 N (范围 50~2000)
+
+    public string MaxGripForceDisplay => $"{MaxGripForceMn / 1000.0:F2} N ({MaxGripForceMn} mN)";
+    public string ForceStiffnessKpDisplay => $"{ForceStiffnessKp / 100.0:F2} N/°";
+    public string ForceSensitivityDisplay => $"{ForceSensitivityMn / 1000.0:F2} N ({ForceSensitivityMn} mN)";
+
+    partial void OnMaxGripForceMnChanged(int value) => OnPropertyChanged(nameof(MaxGripForceDisplay));
+    partial void OnForceStiffnessKpChanged(int value) => OnPropertyChanged(nameof(ForceStiffnessKpDisplay));
+    partial void OnForceSensitivityMnChanged(int value) => OnPropertyChanged(nameof(ForceSensitivityDisplay));
+
+    [ObservableProperty]
+    private bool _saveForceToFlash = false;
+
+    [ObservableProperty]
+    private string _forceControlStatusText = "力控就绪";
+
+    [ObservableProperty]
+    private bool _isJ1Contacted;
+
+    [ObservableProperty]
+    private bool _isJ2Contacted;
+
+    [ObservableProperty]
+    private bool _isJ3Contacted;
+
+    [ObservableProperty]
+    private double _j1ForceN;
+
+    [ObservableProperty]
+    private double _j2ForceN;
+
+    [ObservableProperty]
+    private double _j3ForceN;
+
+    [ObservableProperty]
+    private bool _isGripForceSaturated;
+
+    [RelayCommand]
+    private void ApplyForceConfig()
+    {
+        _worker.PostForceCtrl(
+            0x07, // J1~J3 弯曲指节
+            (ushort)Math.Clamp(MaxGripForceMn, 200, 20000),
+            (ushort)Math.Clamp(ForceStiffnessKp, 10, 500),
+            (ushort)Math.Clamp(ForceSensitivityMn, 50, 2000),
+            SaveForceToFlash
+        );
+        ForceControlStatusText = $"已生效: 最大力 {MaxGripForceMn / 1000.0:F2}N, 刚度 {ForceStiffnessKp / 100.0:F2}N/°, 微触阈值 {ForceSensitivityMn / 1000.0:F2}N";
+        LogStatusText = $"[力控配置] {ForceControlStatusText}";
+    }
+
+    [RelayCommand]
+    private void SetPresetPrecision()
+    {
+        MaxGripForceMn = 1500;       // 1.50 N 微力夹持
+        ForceStiffnessKp = 30;       // 0.30 N/° 柔顺刚度
+        ForceSensitivityMn = 500;    // 500 mN = 0.50 N 微触触发阈值
+        ApplyForceConfig();
+        ForceControlStatusText = "已切换为【精密装配/微力夹持】(限力1.5N, 柔顺刚度, 0.5N微触)";
+    }
+
+    [RelayCommand]
+    private void SetPresetStandard()
+    {
+        MaxGripForceMn = 5000;       // 5.00 N 标准力
+        ForceStiffnessKp = 50;       // 0.50 N/° 标准刚度
+        ForceSensitivityMn = 600;    // 600 mN = 0.60 N
+        ApplyForceConfig();
+        ForceControlStatusText = "已切换为【标准柔顺抓取】(限力5.0N, 标准刚度, 0.6N微触)";
+    }
+
+    [RelayCommand]
+    private void SetPresetStrong()
+    {
+        MaxGripForceMn = 12000;      // 12.0 N 强力抓取
+        ForceStiffnessKp = 150;      // 1.50 N/° 强刚度
+        ForceSensitivityMn = 800;    // 800 mN = 0.80 N
+        ApplyForceConfig();
+        ForceControlStatusText = "已切换为【强力抓取/重物夹持】(限力12.0N, 强刚度, 0.8N微触)";
+    }
 
     // 波形示波器控制
     [ObservableProperty]
@@ -350,7 +442,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
         _worker.Start();
 
-        LoadLastPoseFromFile();
         LoadJointLimitsFromFile();
 
         // 启动平滑插补运动引擎 (40Hz 定频实时限速限加计算)
@@ -538,59 +629,81 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 };
                 PumpStateText = fb.PumpState == 1 ? "开启 (工作运行)" : "关闭 (待机停机)";
 
-                // 开机上电或重连后首次收到硬件遥测：自动无缝对齐断点物理姿态，电机保持静止不动
-                if (!_hasSyncedHardwarePoseOnConnect)
-                {
-                    _hasSyncedHardwarePoseOnConnect = true;
+                bool firstSync = !_hasSyncedHardwarePoseOnConnect;
+                bool anyDisabledSynced = false;
 
-                    Interlocked.Exchange(ref _isSyncingTargets, 1);
-                    try
+                Interlocked.Exchange(ref _isSyncingTargets, 1);
+                try
+                {
+                    lock (_plannerLock)
                     {
                         for (int i = 0; i < 5 && i < Joints.Count; i++)
                         {
                             Joints[i].CurrentAngleDeg = fb.AnglesDeg[i];
-                            Joints[i].TargetAngleDeg = fb.AnglesDeg[i];
-                            Joints[i].InterpolatedAngleDeg = fb.AnglesDeg[i];
-                            Joints[i].CurrentVelocityDegS = 0.0;
-                            Joints[i].IsReached = true;
-                            Joints[i].TrackingErrorDeg = 0.0;
-                            _jointInTolTimestamps[i] = Environment.TickCount64;
+                            Joints[i].CurrentMa = fb.CurrentsMa[i];
+                            Joints[i].TemperatureDegC = fb.TemperaturesDegC[i];
+                            Joints[i].MagEncoderAngleDeg = fb.MagEncodersDeg[i];
+                            Joints[i].MagEncoderRaw = fb.MagEncodersRaw[i];
+
+                            // 同步更新转动方向与实时角速度 (FR-ANG-005)
+                            Joints[i].MotionDirection = _motionEstimators[i].CurrentState;
+                            Joints[i].AngularVelocityDegS = Math.Round(_motionEstimators[i].FilteredVelocityDegS, 1);
+
+                            if (i < 3)
+                            {
+                                Joints[i].Strain1 = fb.Strain1[i];
+                                Joints[i].Strain2 = fb.Strain2[i];
+                                Joints[i].IsContacted = fb.IsContacted[i];
+                                Joints[i].ForceN = fb.ForcesN[i];
+                            }
+
+                            // 处于未使能/泄力状态或首次连接时：目标角度与插补角度实时跟随当前实测物理角度，确保点使能瞬间零误差原地保持
+                            if (firstSync || !Joints[i].IsJointEnabled)
+                            {
+                                Joints[i].TargetAngleDeg = fb.AnglesDeg[i];
+                                Joints[i].InterpolatedAngleDeg = fb.AnglesDeg[i];
+                                Joints[i].CurrentVelocityDegS = 0.0;
+                                Joints[i].IsReached = true;
+                                Joints[i].TrackingErrorDeg = 0.0;
+                                _jointInTolTimestamps[i] = Environment.TickCount64;
+                                _lastCoordinatedTargets[i] = fb.AnglesDeg[i];
+                                anyDisabledSynced = true;
+                            }
+                        }
+
+                        // 触觉感知与力控全局状态汇总 (FR-FC-006 / FR-FC-007)
+                        IsJ1Contacted = fb.IsContacted[0];
+                        IsJ2Contacted = fb.IsContacted[1];
+                        IsJ3Contacted = fb.IsContacted[2];
+                        J1ForceN = fb.ForcesN[0];
+                        J2ForceN = fb.ForcesN[1];
+                        J3ForceN = fb.ForcesN[2];
+                        IsGripForceSaturated = fb.IsForceSaturated;
+
+                        if (anyDisabledSynced)
+                        {
+                            _isCoordinatedPlannerInit = false;
                         }
                     }
-                    finally
-                    {
-                        Interlocked.Exchange(ref _isSyncingTargets, 0);
-                    }
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref _isSyncingTargets, 0);
+                }
 
+                if (firstSync)
+                {
+                    _hasSyncedHardwarePoseOnConnect = true;
                     IsAllJointsReached = true;
                     MotionSummaryText = "全手已到位";
-
-                    SyncTargetsToWorker();
                     SaveLastPoseToFile();
 
                     AddLog("INFO", "姿态对齐", $"【开机姿态保持】已自动对齐硬件当前实测断点角度 (J1={fb.AnglesDeg[0]:F1}°, J2={fb.AnglesDeg[1]:F1}°, J3={fb.AnglesDeg[2]:F1}°, J4={fb.AnglesDeg[3]:F1}°, J5={fb.AnglesDeg[4]:F1}°)，电机开机保持静止");
                 }
 
-                for (int i = 0; i < 5; i++)
+                if (anyDisabledSynced)
                 {
-                    if (i < Joints.Count)
-                    {
-                        Joints[i].CurrentAngleDeg = fb.AnglesDeg[i];
-                        Joints[i].CurrentMa = fb.CurrentsMa[i];
-                        Joints[i].TemperatureDegC = fb.TemperaturesDegC[i];
-                        Joints[i].MagEncoderAngleDeg = fb.MagEncodersDeg[i];
-                        Joints[i].MagEncoderRaw = fb.MagEncodersRaw[i];
-
-                        // 同步更新转动方向与实时角速度 (FR-ANG-005)
-                        Joints[i].MotionDirection = _motionEstimators[i].CurrentState;
-                        Joints[i].AngularVelocityDegS = Math.Round(_motionEstimators[i].FilteredVelocityDegS, 1);
-
-                        if (i < 3)
-                        {
-                            Joints[i].Strain1 = fb.Strain1[i];
-                            Joints[i].Strain2 = fb.Strain2[i];
-                        }
-                    }
+                    SyncTargetsToWorker();
                 }
 
                 // 实时评估 5 关节运动到位状态 (上位机实时闭环判定是否到达目标位置)
@@ -705,7 +818,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     private string ParseFaultSummary(HandStatusFeedback fb)
     {
-        if (fb.SysStateRaw != 0xFF && fb.ErrCode == 0) return "正常无故障";
+        if (fb.SysStateRaw != 0xFF && (fb.ErrCode & ProtocolConstants.FaultMask) == 0) return "正常无故障";
 
         var sb = new StringBuilder();
         if (fb.IsBusOverVoltage) sb.Append("母线过压(>28V) ");
@@ -719,6 +832,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         if (fb.IsJoint4OverCurrent) sb.Append("J5堵转过流 ");
         if (fb.IsTargetOutOfRange) sb.Append("目标超出限位 ");
         if (fb.IsEstopActive) sb.Append("急停停止锁止(E-STOP) ");
+        if (fb.IsStrainSensorFault) sb.Append("力传感异常(断线/饱和) ");
         if (sb.Length == 0 && fb.SysStateRaw == 0xFF) sb.Append("系统保护锁死");
 
         string res = sb.ToString().Trim();
@@ -792,101 +906,104 @@ public partial class MainViewModel : ObservableObject, IDisposable
         short[] targets = new short[5];
         bool hasEnabledJoint = false;
 
-        for (int i = 0; i < 5 && i < Joints.Count; i++)
+        lock (_plannerLock)
         {
-            if (Joints[i].IsJointEnabled)
+            for (int i = 0; i < 5 && i < Joints.Count; i++)
             {
-                hasEnabledJoint = true;
-                break;
-            }
-        }
-
-        if (!IsInterpolationEnabled)
-        {
-            // 直通模式 (不使用插补)
-            for (int i = 0; i < 5; i++)
-            {
-                if (i >= Joints.Count) break;
-                var joint = Joints[i];
-                if (!joint.IsJointEnabled)
+                if (Joints[i].IsJointEnabled)
                 {
-                    joint.InterpolatedAngleDeg = joint.CurrentAngleDeg;
-                    joint.CurrentVelocityDegS = 0.0;
+                    hasEnabledJoint = true;
+                    break;
                 }
-                else
-                {
-                    joint.InterpolatedAngleDeg = joint.TargetAngleDeg;
-                    joint.CurrentVelocityDegS = 0.0;
-                }
-                targets[i] = (short)Math.Round(joint.InterpolatedAngleDeg * 100.0);
             }
-            _isCoordinatedPlannerInit = false;
-        }
-        else
-        {
-            // 多关节协同时间同步五次多项式 S 型插补模式
-            double[] currentPos = new double[5];
-            double[] targetPos = new double[5];
-            double[] maxV = new double[5];
-            double[] maxA = new double[5];
-            bool targetChanged = !_isCoordinatedPlannerInit;
 
-            for (int i = 0; i < 5; i++)
+            if (!IsInterpolationEnabled)
             {
-                if (i < Joints.Count)
+                // 直通模式 (不使用插补)
+                for (int i = 0; i < 5; i++)
                 {
+                    if (i >= Joints.Count) break;
                     var joint = Joints[i];
-                    if (joint.IsJointEnabled)
+                    if (!joint.IsJointEnabled)
                     {
-                        currentPos[i] = joint.InterpolatedAngleDeg;
-                        targetPos[i] = Math.Clamp(joint.TargetAngleDeg, joint.MinAngle, joint.MaxAngle);
-                        maxV[i] = Math.Max(5.0, joint.MaxVelocityDegS);
-                        maxA[i] = Math.Max(10.0, joint.MaxAccelerationDegS2);
+                        joint.InterpolatedAngleDeg = joint.CurrentAngleDeg;
+                        joint.CurrentVelocityDegS = 0.0;
+                    }
+                    else
+                    {
+                        joint.InterpolatedAngleDeg = joint.TargetAngleDeg;
+                        joint.CurrentVelocityDegS = 0.0;
+                    }
+                    targets[i] = (short)Math.Round(joint.InterpolatedAngleDeg * 100.0);
+                }
+                _isCoordinatedPlannerInit = false;
+            }
+            else
+            {
+                // 多关节协同时间同步五次多项式 S 型插补模式
+                double[] currentPos = new double[5];
+                double[] targetPos = new double[5];
+                double[] maxV = new double[5];
+                double[] maxA = new double[5];
+                bool targetChanged = !_isCoordinatedPlannerInit;
+
+                for (int i = 0; i < 5; i++)
+                {
+                    if (i < Joints.Count)
+                    {
+                        var joint = Joints[i];
+                        if (joint.IsJointEnabled)
+                        {
+                            currentPos[i] = joint.InterpolatedAngleDeg;
+                            targetPos[i] = Math.Clamp(joint.TargetAngleDeg, joint.MinAngle, joint.MaxAngle);
+                            maxV[i] = Math.Max(5.0, joint.MaxVelocityDegS);
+                            maxA[i] = Math.Max(10.0, joint.MaxAccelerationDegS2);
+                        }
+                        else
+                        {
+                            currentPos[i] = joint.CurrentAngleDeg;
+                            targetPos[i] = joint.CurrentAngleDeg;
+                            maxV[i] = 45.0;
+                            maxA[i] = 90.0;
+                        }
 
                         if (Math.Abs(targetPos[i] - _lastCoordinatedTargets[i]) > 0.005)
                         {
                             targetChanged = true;
                         }
                     }
-                    else
-                    {
-                        currentPos[i] = joint.CurrentAngleDeg;
-                        targetPos[i] = joint.CurrentAngleDeg;
-                        maxV[i] = 45.0;
-                        maxA[i] = 90.0;
-                    }
                 }
-            }
 
-            if (targetChanged)
-            {
-                double speedFactor = (IsRunningSequence && _currentStepSpeedFactor > 0) ? _currentStepSpeedFactor : 1.0;
-                _coordinatedPlanner.Plan(currentPos, targetPos, maxV, maxA, speedFactor);
+                if (targetChanged)
+                {
+                    double speedFactor = (IsRunningSequence && _currentStepSpeedFactor > 0) ? _currentStepSpeedFactor : 1.0;
+                    _coordinatedPlanner.Plan(currentPos, targetPos, maxV, maxA, speedFactor);
+                    for (int i = 0; i < 5; i++)
+                    {
+                        _lastCoordinatedTargets[i] = targetPos[i];
+                    }
+                    _isCoordinatedPlannerInit = true;
+                }
+
+                var (nextPositions, nextVelocities) = _coordinatedPlanner.Step(dt);
+
                 for (int i = 0; i < 5; i++)
                 {
-                    _lastCoordinatedTargets[i] = targetPos[i];
-                }
-                _isCoordinatedPlannerInit = true;
-            }
-
-            var (nextPositions, nextVelocities) = _coordinatedPlanner.Step(dt);
-
-            for (int i = 0; i < 5; i++)
-            {
-                if (i < Joints.Count)
-                {
-                    var joint = Joints[i];
-                    if (joint.IsJointEnabled)
+                    if (i < Joints.Count)
                     {
-                        joint.InterpolatedAngleDeg = nextPositions[i];
-                        joint.CurrentVelocityDegS = nextVelocities[i];
+                        var joint = Joints[i];
+                        if (joint.IsJointEnabled)
+                        {
+                            joint.InterpolatedAngleDeg = nextPositions[i];
+                            joint.CurrentVelocityDegS = nextVelocities[i];
+                        }
+                        else
+                        {
+                            joint.InterpolatedAngleDeg = joint.CurrentAngleDeg;
+                            joint.CurrentVelocityDegS = 0.0;
+                        }
+                        targets[i] = (short)Math.Round(joint.InterpolatedAngleDeg * 100.0);
                     }
-                    else
-                    {
-                        joint.InterpolatedAngleDeg = joint.CurrentAngleDeg;
-                        joint.CurrentVelocityDegS = 0.0;
-                    }
-                    targets[i] = (short)Math.Round(joint.InterpolatedAngleDeg * 100.0);
                 }
             }
         }
@@ -967,20 +1084,30 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
 
         ControlMode = ProtocolConstants.CtrlModePosition;
+        _lastEnableCommandTimestamp = Environment.TickCount64;
 
-        // 1. 无缝接管：将此前未使能/卸力的关节目标角度同步为当前物理实测角度，防止切入闭环时突跳
+        // 1. 无缝接管：将此前未使能/卸力的关节目标角度与插补器同步为当前物理实测角度，防止切入闭环时突跳
         Interlocked.Exchange(ref _isSyncingTargets, 1);
         try
         {
-            foreach (var joint in Joints)
+            lock (_plannerLock)
             {
-                if (!joint.IsJointEnabled)
+                for (int i = 0; i < Joints.Count; i++)
                 {
-                    joint.TargetAngleDeg = joint.CurrentAngleDeg;
-                    joint.InterpolatedAngleDeg = joint.CurrentAngleDeg;
-                    joint.CurrentVelocityDegS = 0.0;
-                    joint.IsJointEnabled = true;
+                    var joint = Joints[i];
+                    if (!joint.IsJointEnabled)
+                    {
+                        joint.TargetAngleDeg = joint.CurrentAngleDeg;
+                        joint.InterpolatedAngleDeg = joint.CurrentAngleDeg;
+                        joint.CurrentVelocityDegS = 0.0;
+                        joint.IsJointEnabled = true;
+                        if (i < _lastCoordinatedTargets.Length)
+                        {
+                            _lastCoordinatedTargets[i] = joint.CurrentAngleDeg;
+                        }
+                    }
                 }
+                _isCoordinatedPlannerInit = false;
             }
         }
         finally
@@ -988,13 +1115,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
             Interlocked.Exchange(ref _isSyncingTargets, 0);
         }
 
-        _lastEnableCommandTimestamp = Environment.TickCount64;
-
-        // 2. 下发整机使能与位置控制模式指令
-        _worker.PostSysCtrl(ProtocolConstants.SysCtrlEnable, ProtocolConstants.JointMaskAll);
-
-        // 3. 立即下发 5 自由度目标控制报文
+        // 2. 先同步当前目标至底层通信缓存，再下发整机使能命令
         SyncTargetsToWorker();
+        _worker.PostSysCtrl(ProtocolConstants.SysCtrlEnable, ProtocolConstants.JointMaskAll);
 
         LogStatusText = "已切入【位置控制模式 (Position)】，全手 5 关节进入闭环位置跟踪状态";
         AddLog("CMD", "控制模式", "下发【位置控制 (Position Mode)】命令 (ctrlMode=0x01, SysState=0x01, 全部关节闭环位置跟踪)");
@@ -1015,13 +1138,22 @@ public partial class MainViewModel : ObservableObject, IDisposable
         Interlocked.Exchange(ref _isSyncingTargets, 1);
         try
         {
-            // 无缝接管：使能前，将所有关节的目标角度同步为当前实测物理角度，杜绝使能瞬间突跳打齿
-            foreach (var joint in Joints)
+            lock (_plannerLock)
             {
-                joint.TargetAngleDeg = joint.CurrentAngleDeg;
-                joint.InterpolatedAngleDeg = joint.CurrentAngleDeg;
-                joint.CurrentVelocityDegS = 0.0;
-                joint.IsJointEnabled = true;
+                // 无缝接管：使能前，将所有关节的目标角度与插补规划器同步为当前实测物理角度，杜绝使能瞬间反转或突跳
+                for (int i = 0; i < Joints.Count; i++)
+                {
+                    var joint = Joints[i];
+                    joint.TargetAngleDeg = joint.CurrentAngleDeg;
+                    joint.InterpolatedAngleDeg = joint.CurrentAngleDeg;
+                    joint.CurrentVelocityDegS = 0.0;
+                    joint.IsJointEnabled = true;
+                    if (i < _lastCoordinatedTargets.Length)
+                    {
+                        _lastCoordinatedTargets[i] = joint.CurrentAngleDeg;
+                    }
+                }
+                _isCoordinatedPlannerInit = false;
             }
         }
         finally
@@ -1039,11 +1171,32 @@ public partial class MainViewModel : ObservableObject, IDisposable
     {
         _lastEnableCommandTimestamp = 0;
 
-        foreach (var joint in Joints)
+        Interlocked.Exchange(ref _isSyncingTargets, 1);
+        try
         {
-            joint.IsJointEnabled = false;
-            joint.CurrentVelocityDegS = 0.0;
+            lock (_plannerLock)
+            {
+                for (int i = 0; i < Joints.Count; i++)
+                {
+                    var joint = Joints[i];
+                    joint.IsJointEnabled = false;
+                    joint.TargetAngleDeg = joint.CurrentAngleDeg;
+                    joint.InterpolatedAngleDeg = joint.CurrentAngleDeg;
+                    joint.CurrentVelocityDegS = 0.0;
+                    if (i < _lastCoordinatedTargets.Length)
+                    {
+                        _lastCoordinatedTargets[i] = joint.CurrentAngleDeg;
+                    }
+                }
+                _isCoordinatedPlannerInit = false;
+            }
         }
+        finally
+        {
+            Interlocked.Exchange(ref _isSyncingTargets, 0);
+        }
+
+        SyncTargetsToWorker();
         _worker.PostSysCtrl(ProtocolConstants.SysCtrlDisable, ProtocolConstants.JointMaskAll);
         AddLog("WARN", "控制指令", "下发【整机失能卸力 (All Disable)】命令 (SysState=0x00, 电机进入高阻态卸力，全部关节可被外力自由拨动)");
     }
@@ -1055,14 +1208,22 @@ public partial class MainViewModel : ObservableObject, IDisposable
         byte mask = (byte)(1 << joint.Index);
         _lastEnableCommandTimestamp = Environment.TickCount64;
 
-        // 无缝接管：使能瞬间将目标角度对齐到当前实测物理角度
+        // 无缝接管：使能瞬间将目标角度与插补规划器对齐到当前实测物理角度
         Interlocked.Exchange(ref _isSyncingTargets, 1);
         try
         {
-            joint.TargetAngleDeg = joint.CurrentAngleDeg;
-            joint.InterpolatedAngleDeg = joint.CurrentAngleDeg;
-            joint.CurrentVelocityDegS = 0.0;
-            joint.IsJointEnabled = true;
+            lock (_plannerLock)
+            {
+                joint.TargetAngleDeg = joint.CurrentAngleDeg;
+                joint.InterpolatedAngleDeg = joint.CurrentAngleDeg;
+                joint.CurrentVelocityDegS = 0.0;
+                joint.IsJointEnabled = true;
+                if (joint.Index >= 0 && joint.Index < _lastCoordinatedTargets.Length)
+                {
+                    _lastCoordinatedTargets[joint.Index] = joint.CurrentAngleDeg;
+                }
+                _isCoordinatedPlannerInit = false;
+            }
         }
         finally
         {
@@ -1081,8 +1242,28 @@ public partial class MainViewModel : ObservableObject, IDisposable
         byte mask = (byte)(1 << joint.Index);
         _lastEnableCommandTimestamp = 0;
 
-        joint.IsJointEnabled = false;
-        joint.CurrentVelocityDegS = 0.0;
+        Interlocked.Exchange(ref _isSyncingTargets, 1);
+        try
+        {
+            lock (_plannerLock)
+            {
+                joint.IsJointEnabled = false;
+                joint.TargetAngleDeg = joint.CurrentAngleDeg;
+                joint.InterpolatedAngleDeg = joint.CurrentAngleDeg;
+                joint.CurrentVelocityDegS = 0.0;
+                if (joint.Index >= 0 && joint.Index < _lastCoordinatedTargets.Length)
+                {
+                    _lastCoordinatedTargets[joint.Index] = joint.CurrentAngleDeg;
+                }
+                _isCoordinatedPlannerInit = false;
+            }
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _isSyncingTargets, 0);
+        }
+
+        SyncTargetsToWorker();
         _worker.PostSysCtrl(ProtocolConstants.SysCtrlDisable, mask);
         AddLog("WARN", "控制指令", $"下发【{joint.Name} 独立失能卸力】命令 (mask=0x{mask:X2})，电机卸力进入高阻态，关节可被外力手动自由拨动");
     }
@@ -1113,10 +1294,31 @@ public partial class MainViewModel : ObservableObject, IDisposable
     {
         StopAutoBend();
         StopSequence();
-        foreach (var j in Joints)
+        Interlocked.Exchange(ref _isSyncingTargets, 1);
+        try
         {
-            j.CurrentVelocityDegS = 0.0;
+            lock (_plannerLock)
+            {
+                for (int i = 0; i < Joints.Count; i++)
+                {
+                    var j = Joints[i];
+                    j.TargetAngleDeg = j.CurrentAngleDeg;
+                    j.InterpolatedAngleDeg = j.CurrentAngleDeg;
+                    j.CurrentVelocityDegS = 0.0;
+                    if (i < _lastCoordinatedTargets.Length)
+                    {
+                        _lastCoordinatedTargets[i] = j.CurrentAngleDeg;
+                    }
+                }
+                _isCoordinatedPlannerInit = false;
+            }
         }
+        finally
+        {
+            Interlocked.Exchange(ref _isSyncingTargets, 0);
+        }
+        SyncTargetsToWorker();
+
         byte mode = (byte)(SelectedStopMode == 1 ? ProtocolConstants.StopModeFast : ProtocolConstants.StopModeSmooth);
         _worker.EmergencyStop(mode);
         string modeDesc = (mode == ProtocolConstants.StopModeFast) ? "快速停机" : "减速平稳停机";
@@ -1365,6 +1567,13 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _sequenceCts?.Cancel();
         IsRunningSequence = false;
         _currentStepSpeedFactor = 1.0;
+        foreach (var j in Joints)
+        {
+            j.TargetAngleDeg = j.CurrentAngleDeg;
+            j.InterpolatedAngleDeg = j.CurrentAngleDeg;
+            j.CurrentVelocityDegS = 0.0;
+        }
+        SyncTargetsToWorker();
         LogStatusText = "动作序列已终止";
     }
 

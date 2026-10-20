@@ -204,3 +204,63 @@ void CAN_Send_Motor_State_FB(void)
 
     HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan1, &TxHeader, TxData);
 }
+
+// ============================================================================
+// 发送 8 字节故障码报文 (MSG_TYPE_FAULT_CODE = 4, 对应 3.14)
+// ============================================================================
+void CAN_Send_Fault_Code(uint16_t fault_code, uint8_t fault_level, uint8_t sub_reason)
+{
+    FDCAN_TxHeaderTypeDef TxHeader;
+    uint8_t TxData[8] = {0};
+
+    TxHeader.Identifier = MAKE_CAN_ID(CAN_DIR_BOARD_TO_HOST, MSG_TYPE_FAULT_CODE, 0, 0, CAN_DEVICE_ID);
+    TxHeader.IdType = FDCAN_STANDARD_ID;
+    TxHeader.TxFrameType = FDCAN_DATA_FRAME;
+    TxHeader.DataLength = FDCAN_DLC_BYTES_8;
+    TxHeader.ErrorStateIndicator = FDCAN_ESI_ACTIVE;
+    TxHeader.BitRateSwitch = FDCAN_BRS_ON;
+    TxHeader.FDFormat = FDCAN_FD_CAN;
+    TxHeader.TxEventFifoControl = FDCAN_NO_TX_EVENTS;
+    TxHeader.MessageMarker = 0;
+
+    TxData[0] = (uint8_t)(fault_code & 0xFFU);
+    TxData[1] = (uint8_t)((fault_code >> 8) & 0xFFU);
+    TxData[2] = fault_level;
+    TxData[3] = CAN_DEVICE_ID;
+    TxData[4] = (uint8_t)(g_hall_angle & 0xFFU);
+    TxData[5] = (uint8_t)((g_hall_angle >> 8) & 0xFFU);
+    TxData[6] = sub_reason;
+    TxData[7] = (uint8_t)((int16_t)Temperature_GetFiltered() & 0xFF);
+
+    HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan1, &TxHeader, TxData);
+}
+
+// ============================================================================
+// 发送 8 字节全局错误码报文 (MSG_TYPE_ERROR_CODE = 5, 严格遵循 IR-12-002)
+// ============================================================================
+void CAN_Send_Error_Code(uint16_t error_code, uint8_t fault_level, uint8_t sub_reason)
+{
+    FDCAN_TxHeaderTypeDef TxHeader;
+    uint8_t TxData[8] = {0};
+
+    TxHeader.Identifier = MAKE_CAN_ID(CAN_DIR_BOARD_TO_HOST, MSG_TYPE_ERROR_CODE, 0, 0, CAN_DEVICE_ID);
+    TxHeader.IdType = FDCAN_STANDARD_ID;
+    TxHeader.TxFrameType = FDCAN_DATA_FRAME;
+    TxHeader.DataLength = FDCAN_DLC_BYTES_8;
+    TxHeader.ErrorStateIndicator = FDCAN_ESI_ACTIVE;
+    TxHeader.BitRateSwitch = FDCAN_BRS_ON;
+    TxHeader.FDFormat = FDCAN_FD_CAN;
+    TxHeader.TxEventFifoControl = FDCAN_NO_TX_EVENTS;
+    TxHeader.MessageMarker = 0;
+
+    TxData[0] = (uint8_t)(error_code & 0xFFU);
+    TxData[1] = (uint8_t)((error_code >> 8) & 0xFFU);
+    TxData[2] = fault_level;
+    TxData[3] = CAN_DEVICE_ID;
+    TxData[4] = (uint8_t)(g_hall_angle & 0xFFU);
+    TxData[5] = (uint8_t)((g_hall_angle >> 8) & 0xFFU);
+    TxData[6] = sub_reason;
+    TxData[7] = (uint8_t)((int16_t)Temperature_GetFiltered() & 0xFF);
+
+    HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan1, &TxHeader, TxData);
+}

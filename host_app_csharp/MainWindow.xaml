@@ -395,7 +395,19 @@
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <TextBlock Text="故障代码: " Foreground="{StaticResource TextSecondary}" FontSize="12"/>
                                 <TextBlock Text="{Binding ErrCodeHex}" Foreground="{StaticResource TextPrimary}" FontWeight="SemiBold" FontSize="12" Margin="0,0,6,0"/>
-                                <TextBlock Text="{Binding FaultDetail}" Foreground="{StaticResource AccentRed}" FontSize="12"/>
+                                <TextBlock Text="{Binding FaultDetail}" FontSize="12">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Foreground" Value="{StaticResource AccentGreen}"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding HasFault}" Value="True">
+                                                    <Setter Property="Foreground" Value="{StaticResource AccentRed}"/>
+                                                    <Setter Property="FontWeight" Value="SemiBold"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
                             </StackPanel>
                         </Border>
                     </StackPanel>
@@ -435,7 +447,8 @@
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto"/> <!-- 0: 通信端口与后端对齐面板 -->
                                 <RowDefinition Height="Auto"/> <!-- 1: 系统控制与使能栏 -->
-                                <RowDefinition Height="*"/>    <!-- 2: 5 自由度目标控制卡片 -->
+                                <RowDefinition Height="Auto"/> <!-- 2: 力控参数与微力感知配置卡片 (FR-FC-006 / FR-FC-007) -->
+                                <RowDefinition Height="*"/>    <!-- 3: 5 自由度目标控制卡片 -->
                             </Grid.RowDefinitions>
 
                             <!-- 0. 通信端口与后端对齐面板 (支持一键对齐端口 5000 / USB直连 / 释放后台) -->
@@ -492,8 +505,250 @@
                                 </Grid>
                             </Border>
 
-                            <!-- 2. 5 轴目标控制滑块与状态卡片 (具备宽大滑块条，支持随意拖动/点击) -->
-                            <Border Grid.Row="2" Background="{StaticResource CardBg}" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="8" Padding="14,12">
+                            <!-- 2. 力控参数配置与微力触觉感知卡片 (FR-FC-006 / FR-FC-007) -->
+                            <Border Grid.Row="2" Background="{StaticResource CardBg}" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="8" Padding="14,10" Margin="0,0,0,10">
+                                <Grid>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                    </Grid.RowDefinitions>
+
+                                    <!-- 标题行与实时微力感知状态 -->
+                                    <DockPanel Grid.Row="0" Margin="0,0,0,10">
+                                        <!-- 左侧：标题与状态标签 -->
+                                        <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock Text="⚡ 力控参数配置与微触感知" FontSize="13" FontWeight="Bold" Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                            <Border Background="#F1F5F9" CornerRadius="4" Padding="5,2" Margin="0,0,8,0">
+                                                <TextBlock Text="{Binding ForceControlStatusText}" FontSize="11" Foreground="#475569"/>
+                                            </Border>
+                                            <!-- 力控限幅饱和指示 -->
+                                            <Border Background="#FEF3C7" BorderBrush="#FCD34D" BorderThickness="1" CornerRadius="4" Padding="5,2">
+                                                <Border.Style>
+                                                    <Style TargetType="Border">
+                                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsGripForceSaturated}" Value="True">
+                                                                <Setter Property="Visibility" Value="Visible"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Border.Style>
+                                                <TextBlock Text="🔒 达到最大夹持力上限" FontSize="11" FontWeight="Bold" Foreground="#B45309"/>
+                                            </Border>
+                                        </StackPanel>
+
+                                        <!-- 右侧：指尖微触与实时受力徽章 (>=0.50N 判定为微触) -->
+                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                            <TextBlock Text="微触状态(≥0.5N):" FontSize="11" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+
+                                            <!-- J1 拇指 -->
+                                            <Border BorderThickness="1" CornerRadius="4" Padding="6,2" Margin="0,0,4,0">
+                                                <Border.Style>
+                                                    <Style TargetType="Border">
+                                                        <Setter Property="Background" Value="#F8FAFC"/>
+                                                        <Setter Property="BorderBrush" Value="{StaticResource BorderLight}"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsJ1Contacted}" Value="True">
+                                                                <Setter Property="Background" Value="#EFF6FF"/>
+                                                                <Setter Property="BorderBrush" Value="#93C5FD"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Border.Style>
+                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <Ellipse Width="7" Height="7" Margin="0,0,4,0" VerticalAlignment="Center">
+                                                        <Ellipse.Style>
+                                                            <Style TargetType="Ellipse">
+                                                                <Setter Property="Fill" Value="#94A3B8"/>
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsJ1Contacted}" Value="True">
+                                                                        <Setter Property="Fill" Value="#2563EB"/>
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </Ellipse.Style>
+                                                    </Ellipse>
+                                                    <TextBlock Text="J1: " FontSize="11" Foreground="#64748B"/>
+                                                    <TextBlock Text="{Binding J1ForceN, StringFormat={}{0:F2}N}" FontSize="11" FontWeight="SemiBold" Foreground="#0F172A"/>
+                                                </StackPanel>
+                                            </Border>
+
+                                            <!-- J2 食指 -->
+                                            <Border BorderThickness="1" CornerRadius="4" Padding="6,2" Margin="0,0,4,0">
+                                                <Border.Style>
+                                                    <Style TargetType="Border">
+                                                        <Setter Property="Background" Value="#F8FAFC"/>
+                                                        <Setter Property="BorderBrush" Value="{StaticResource BorderLight}"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsJ2Contacted}" Value="True">
+                                                                <Setter Property="Background" Value="#EFF6FF"/>
+                                                                <Setter Property="BorderBrush" Value="#93C5FD"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Border.Style>
+                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <Ellipse Width="7" Height="7" Margin="0,0,4,0" VerticalAlignment="Center">
+                                                        <Ellipse.Style>
+                                                            <Style TargetType="Ellipse">
+                                                                <Setter Property="Fill" Value="#94A3B8"/>
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsJ2Contacted}" Value="True">
+                                                                        <Setter Property="Fill" Value="#2563EB"/>
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </Ellipse.Style>
+                                                    </Ellipse>
+                                                    <TextBlock Text="J2: " FontSize="11" Foreground="#64748B"/>
+                                                    <TextBlock Text="{Binding J2ForceN, StringFormat={}{0:F2}N}" FontSize="11" FontWeight="SemiBold" Foreground="#0F172A"/>
+                                                </StackPanel>
+                                            </Border>
+
+                                            <!-- J3 中指 -->
+                                            <Border BorderThickness="1" CornerRadius="4" Padding="6,2">
+                                                <Border.Style>
+                                                    <Style TargetType="Border">
+                                                        <Setter Property="Background" Value="#F8FAFC"/>
+                                                        <Setter Property="BorderBrush" Value="{StaticResource BorderLight}"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsJ3Contacted}" Value="True">
+                                                                <Setter Property="Background" Value="#EFF6FF"/>
+                                                                <Setter Property="BorderBrush" Value="#93C5FD"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Border.Style>
+                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <Ellipse Width="7" Height="7" Margin="0,0,4,0" VerticalAlignment="Center">
+                                                        <Ellipse.Style>
+                                                            <Style TargetType="Ellipse">
+                                                                <Setter Property="Fill" Value="#94A3B8"/>
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsJ3Contacted}" Value="True">
+                                                                        <Setter Property="Fill" Value="#2563EB"/>
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </Ellipse.Style>
+                                                    </Ellipse>
+                                                    <TextBlock Text="J3: " FontSize="11" Foreground="#64748B"/>
+                                                    <TextBlock Text="{Binding J3ForceN, StringFormat={}{0:F2}N}" FontSize="11" FontWeight="SemiBold" Foreground="#0F172A"/>
+                                                </StackPanel>
+                                            </Border>
+                                        </StackPanel>
+                                    </DockPanel>
+
+                                    <!-- 场景一键预设与控制按钮 (FR-FC-006) -->
+                                    <DockPanel Grid.Row="1" Margin="0,0,0,10">
+                                        <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock Text="场景预设:" FontSize="11" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                            <Button Style="{StaticResource ModernBtn}" Background="#0284C7" Content="🎯 精密微力 (0.5N)" Padding="7,3" FontSize="11" Margin="0,0,5,0" Command="{Binding SetPresetPrecisionCommand}" ToolTip="最大夹持力1.5N, 虚拟刚度0.30N/°, 微触判定0.50N；适用于精密装配、轻薄易脆物"/>
+                                            <Button Style="{StaticResource ModernBtn}" Background="#0D9488" Content="⚖️ 标准柔顺 (5.0N)" Padding="7,3" FontSize="11" Margin="0,0,5,0" Command="{Binding SetPresetStandardCommand}" ToolTip="最大夹持力5.0N, 虚拟刚度0.50N/°, 微触判定0.60N；通用轻工件抓取，平衡稳固度与防压碎"/>
+                                            <Button Style="{StaticResource ModernBtn}" Background="#D97706" Content="🦾 强力重物 (12.0N)" Padding="7,3" FontSize="11" Margin="0,0,8,0" Command="{Binding SetPresetStrongCommand}" ToolTip="最大夹持力12.0N, 虚拟刚度1.50N/°, 微触判定0.80N；适用于五金工具、重负荷夹持"/>
+                                        </StackPanel>
+
+                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                            <CheckBox IsChecked="{Binding SaveForceToFlash, Mode=TwoWay}" Content="💾 固化到 Flash" FontSize="11" Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center" Margin="0,0,10,0" ToolTip="勾选后，下发力控参数将持久化写入灵巧手 Flash，重启后自动加载"/>
+                                            <Button Style="{StaticResource ModernBtn}" Background="{StaticResource PrimaryBlue}" Content="🚀 下发力控参数" Padding="10,4" FontSize="11" FontWeight="SemiBold" Command="{Binding ApplyForceConfigCommand}" ToolTip="将当前设定的最大夹持力、刚度与微触阈值下发给灵巧手主控生效"/>
+                                        </StackPanel>
+                                    </DockPanel>
+
+                                    <!-- 参数精确滑块调节行 (FR-FC-006: 突出数值显示与调节范围) -->
+                                    <Grid Grid.Row="2">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+
+                                        <!-- 参数 1: 最大夹持力上限 -->
+                                        <Border Grid.Column="0" Background="#F8FAFC" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="0,0,6,0">
+                                            <Grid>
+                                                <Grid.RowDefinitions>
+                                                    <RowDefinition Height="Auto"/>
+                                                    <RowDefinition Height="Auto"/>
+                                                    <RowDefinition Height="Auto"/>
+                                                </Grid.RowDefinitions>
+                                                <!-- 标题与高亮数值徽标 (保证数值不被挤压) -->
+                                                <DockPanel Grid.Row="0">
+                                                    <Border DockPanel.Dock="Right" Background="#EFF6FF" BorderBrush="#93C5FD" BorderThickness="1" CornerRadius="4" Padding="6,2" VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding MaxGripForceDisplay}" FontSize="11" FontWeight="Bold" Foreground="#0284C7"/>
+                                                    </Border>
+                                                    <TextBlock Text="最大夹持力" FontSize="12" FontWeight="SemiBold" Foreground="#1E293B" VerticalAlignment="Center"/>
+                                                </DockPanel>
+                                                <!-- 滑块 -->
+                                                <Slider Grid.Row="1" Minimum="200" Maximum="15000" SmallChange="100" LargeChange="500" 
+                                                        Value="{Binding MaxGripForceMn, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" 
+                                                        IsMoveToPointEnabled="True" Margin="0,6,0,2"/>
+                                                <!-- 范围标尺 -->
+                                                <DockPanel Grid.Row="2">
+                                                    <TextBlock DockPanel.Dock="Left" Text="0.2 N" FontSize="10" Foreground="#94A3B8"/>
+                                                    <TextBlock DockPanel.Dock="Right" Text="15.0 N" FontSize="10" Foreground="#94A3B8" HorizontalAlignment="Right"/>
+                                                </DockPanel>
+                                            </Grid>
+                                        </Border>
+
+                                        <!-- 参数 2: 力控虚拟刚度 -->
+                                        <Border Grid.Column="1" Background="#F8FAFC" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="0,0,6,0">
+                                            <Grid>
+                                                <Grid.RowDefinitions>
+                                                    <RowDefinition Height="Auto"/>
+                                                    <RowDefinition Height="Auto"/>
+                                                    <RowDefinition Height="Auto"/>
+                                                </Grid.RowDefinitions>
+                                                <!-- 标题与高亮数值徽标 -->
+                                                <DockPanel Grid.Row="0">
+                                                    <Border DockPanel.Dock="Right" Background="#F0FDFA" BorderBrush="#99F6E4" BorderThickness="1" CornerRadius="4" Padding="6,2" VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding ForceStiffnessKpDisplay}" FontSize="11" FontWeight="Bold" Foreground="#0D9488"/>
+                                                    </Border>
+                                                    <TextBlock Text="虚拟刚度 Kp" FontSize="12" FontWeight="SemiBold" Foreground="#1E293B" VerticalAlignment="Center"/>
+                                                </DockPanel>
+                                                <!-- 滑块 -->
+                                                <Slider Grid.Row="1" Minimum="10" Maximum="200" SmallChange="5" LargeChange="20" 
+                                                        Value="{Binding ForceStiffnessKp, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" 
+                                                        IsMoveToPointEnabled="True" Margin="0,6,0,2"/>
+                                                <!-- 范围标尺 -->
+                                                <DockPanel Grid.Row="2">
+                                                    <TextBlock DockPanel.Dock="Left" Text="0.10 N/° (柔顺)" FontSize="10" Foreground="#94A3B8"/>
+                                                    <TextBlock DockPanel.Dock="Right" Text="2.00 N/° (刚性)" FontSize="10" Foreground="#94A3B8" HorizontalAlignment="Right"/>
+                                                </DockPanel>
+                                            </Grid>
+                                        </Border>
+
+                                        <!-- 参数 3: 接触响应灵敏度 / 微触阈值 -->
+                                        <Border Grid.Column="2" Background="#F8FAFC" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="6" Padding="10,8">
+                                            <Grid>
+                                                <Grid.RowDefinitions>
+                                                    <RowDefinition Height="Auto"/>
+                                                    <RowDefinition Height="Auto"/>
+                                                    <RowDefinition Height="Auto"/>
+                                                </Grid.RowDefinitions>
+                                                <!-- 标题与高亮数值徽标 -->
+                                                <DockPanel Grid.Row="0">
+                                                    <Border DockPanel.Dock="Right" Background="#FEF3C7" BorderBrush="#FDE68A" BorderThickness="1" CornerRadius="4" Padding="6,2" VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding ForceSensitivityDisplay}" FontSize="11" FontWeight="Bold" Foreground="#D97706"/>
+                                                    </Border>
+                                                    <TextBlock Text="微触判定阈值" FontSize="12" FontWeight="SemiBold" Foreground="#1E293B" VerticalAlignment="Center"/>
+                                                </DockPanel>
+                                                <!-- 滑块 -->
+                                                <Slider Grid.Row="1" Minimum="50" Maximum="2000" SmallChange="50" LargeChange="100" 
+                                                        Value="{Binding ForceSensitivityMn, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" 
+                                                        IsMoveToPointEnabled="True" Margin="0,6,0,2"/>
+                                                <!-- 范围标尺 -->
+                                                <DockPanel Grid.Row="2">
+                                                    <TextBlock DockPanel.Dock="Left" Text="0.05 N (极灵敏)" FontSize="10" Foreground="#94A3B8"/>
+                                                    <TextBlock DockPanel.Dock="Right" Text="2.00 N (抗扰)" FontSize="10" Foreground="#94A3B8" HorizontalAlignment="Right"/>
+                                                </DockPanel>
+                                            </Grid>
+                                        </Border>
+                                    </Grid>
+                                </Grid>
+                            </Border>
+
+                            <!-- 3. 5 轴目标控制滑块与状态卡片 (具备宽大滑块条，支持随意拖动/点击) -->
+                            <Border Grid.Row="3" Background="{StaticResource CardBg}" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="8" Padding="14,12">
                                 <Grid>
                                     <Grid.RowDefinitions>
                                         <RowDefinition Height="Auto"/>

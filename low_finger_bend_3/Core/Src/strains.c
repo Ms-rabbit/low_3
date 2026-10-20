@@ -77,6 +77,11 @@ Strains_StatusTypeDef Strains_Init(Strains_HandleTypeDef *hs) {
     hs->tare_current_cnt = 0;
     hs->tare_sum = 0.0f;
 
+    // 故障状态与防抖计数器重置
+    hs->fault_status = STRAIN_FAULT_NONE;
+    hs->stuck_extreme_cnt = 0;
+    hs->saturate_cnt = 0;
+
     /* 
      * 2. 初始化 EKF 滤波器参数
      */
@@ -169,6 +174,10 @@ void Strains_StartTare(Strains_HandleTypeDef *hs, uint16_t sample_count) {
 volatile uint16_t strain1_val = 0;
 volatile uint16_t strain2_val = 0;
 
+/* 全局应变片故障状态与触发脉冲 (低4位S1, 高4位S2) */
+volatile uint8_t g_strain_fault_status = STRAIN_FAULT_NONE;
+volatile uint8_t g_strain_fault_just_triggered = 0U;
+
 /* 调试计数变量: 供 STM32CubeMonitor 观察中断是否正常触发 */
 volatile uint32_t adc1_debug_cnt = 0;
 volatile uint32_t adc2_debug_cnt = 0;
@@ -177,9 +186,62 @@ uint8_t  calibration_done = 0; /* 0=未校准, 1=已校准,开始动态切换 DA
 uint32_t dac1_value = 2048;    /* 保存 ADC1 对应的 DAC 补偿基准值 */
 uint32_t dac2_value = 2048;    /* 保存 ADC2 对应的 DAC 补偿基准值 */
 
+/* 硬件电气边界阈值定义 (12位 ADC: 0 ~ 4095) */
+#define STRAIN_ADC_OPEN_LOW_TH      25U     /* 低于此值判定为接地短路/断线下拉 (约 0.02V) */
+#define STRAIN_ADC_OPEN_HIGH_TH     4070U   /* 高于此值判定为电源短路/开路悬空 (约 3.28V) */
+#define STRAIN_ADC_SAT_LOW_TH       80U     /* 负向满量程饱和阈值 */
+#define STRAIN_ADC_SAT_HIGH_TH      4015U   /* 正向满量程饱和阈值 */
+#define STRAIN_FAULT_DEBOUNCE_CNT   20U     /* 连续 20 次 (20ms) 异常判定故障，消除瞬态尖峰 */
+
+uint8_t Strains_CheckFaults(Strains_HandleTypeDef *hs, uint16_t adc_val)
+{
+    if (hs == NULL) return STRAIN_FAULT_NONE;
+    uint8_t current_fault = STRAIN_FAULT_NONE;
+
+    /* 1. 断路 / 开路 / 短路检测 (极端轨到轨电平检测) */
+    if (adc_val <= STRAIN_ADC_OPEN_LOW_TH || adc_val >= STRAIN_ADC_OPEN_HIGH_TH) {
+        if (hs->stuck_extreme_cnt < 255U) hs->stuck_extreme_cnt++;
+        if (hs->stuck_extreme_cnt >= STRAIN_FAULT_DEBOUNCE_CNT) {
+            current_fault |= STRAIN_FAULT_OPEN_CIRCUIT;
+        }
+    } else {
+        if (hs->stuck_extreme_cnt > 0) hs->stuck_extreme_cnt--;
+    }
+
+    /* 2. 信号受力满量程溢出饱和检测 */
+    if ((adc_val > STRAIN_ADC_OPEN_LOW_TH && adc_val <= STRAIN_ADC_SAT_LOW_TH) ||
+        (adc_val >= STRAIN_ADC_SAT_HIGH_TH && adc_val < STRAIN_ADC_OPEN_HIGH_TH)) {
+        if (hs->saturate_cnt < 255U) hs->saturate_cnt++;
+        if (hs->saturate_cnt >= STRAIN_FAULT_DEBOUNCE_CNT) {
+            current_fault |= STRAIN_FAULT_SATURATE;
+        }
+    } else {
+        if (hs->saturate_cnt > 0) hs->saturate_cnt--;
+    }
+
+    /* 状态跳变判断与首次触发标记 */
+    if (current_fault != hs->fault_status) {
+        hs->fault_status = current_fault;
+        if (current_fault != STRAIN_FAULT_NONE) {
+            g_strain_fault_just_triggered = 1U;
+        }
+    }
+    return current_fault;
+}
+
 void Strains_Process(void) {
-    Strains_Update(&hstrains1, strain1_val);
-    Strains_Update(&hstrains2, strain2_val);
+    uint8_t f1 = Strains_CheckFaults(&hstrains1, strain1_val);
+    uint8_t f2 = Strains_CheckFaults(&hstrains2, strain2_val);
+    
+    g_strain_fault_status = (f1 & 0x0F) | ((f2 & 0x0F) << 4);
+
+    /* 发生严重断路/短路时阻断无效采样数据污染 EKF，保证闭环稳定性 */
+    if (!(f1 & STRAIN_FAULT_OPEN_CIRCUIT)) {
+        Strains_Update(&hstrains1, strain1_val);
+    }
+    if (!(f2 & STRAIN_FAULT_OPEN_CIRCUIT)) {
+        Strains_Update(&hstrains2, strain2_val);
+    }
 }
 
 void Strains_Hardware_Calibrate(void)
@@ -280,6 +342,22 @@ void Strains_Hardware_Calibrate(void)
     /* ------------------------------------------------------------------ */
     HAL_DAC_SetValue(&hdac1, DAC_CHANNEL_1, DAC_ALIGN_12B_R, dac1_value);
     HAL_Delay(30);
+
+    /* 校验 DAC 调零是否在逼近极限情况下仍失衡 (判定电桥断路或硬件失调) */
+    if ((dac1_value <= 10 || dac1_value >= 4085) && 
+        (strain1_val < 1700 || strain1_val > 2400)) {
+        hstrains1.fault_status |= STRAIN_FAULT_CALIB_FAIL;
+        g_strain_fault_status |= STRAIN_FAULT_CALIB_FAIL;
+        g_strain_fault_just_triggered = 1U;
+    }
+
+    if ((dac2_value <= 10 || dac2_value >= 4085) && 
+        (strain2_val < 1700 || strain2_val > 2400)) {
+        hstrains2.fault_status |= STRAIN_FAULT_CALIB_FAIL;
+        g_strain_fault_status |= (STRAIN_FAULT_CALIB_FAIL << 4);
+        g_strain_fault_just_triggered = 1U;
+    }
+
     calibration_done = 1;
 }
 

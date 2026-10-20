@@ -15,6 +15,7 @@ volatile int32_t  debug_FEEDBACK_OUTPUT_CONF = 0;
 volatile uint32_t debug_foc_pid_position_coeff = 0;
 volatile int32_t  debug_foc_pid_position_actual = 0;
 volatile float debug_tmc_current_rpm = 0.0f;
+volatile float debug_tmc_current_ma = 0.0f;  // 实时显示当前力矩电流 (mA RMS)
 // +++ 结束 +++
 // ============================================================================
 // 1. 总线类型选择
@@ -185,6 +186,9 @@ void TMC_Control_Init(void) {
     tmc6460_writeRegister(icID, TMC6460_MCC_CONFIG_GDRV, value);
     tmc6460_writeField(icID, TMC6460_MCC_ADC_CSA_GAIN_CSA_GAIN_FIELD, CSA_GAIN);
     tmc6460_writeField(icID, TMC6460_MCC_CONFIG_PWM_PERIOD_AUTO_KIRCHOFF_LIM_FIELD, 53084);
+    // 依据 tmc6460.pdf 第54页：更改 USE_INTERNAL_R_REF 与 LS_RES_ON 后复位 IO Controller 触发 ADC 重新自动校准
+    tmc6460_writeField(icID, TMC6460_IO_CONTROLLER_CONTROL_RESET_FIELD, 1);
+    HAL_Delay(10);
 
     // Limits
     tmc6460_writeField(icID, TMC6460_FOC_PID_UQ_UD_LIMITS_FIELD, PID_UQ_UD_LIMITS);
@@ -527,9 +531,11 @@ void TMC_Get_Motor_State(int32_t *pos, int32_t *vel, int32_t *tqe) {
 			
 		}
     if (tqe){
-			tmc6460_readRegister(MOTOR_IC_ID, TMC6460_FOC_PID_TORQUE_FLUX_ACTUAL, (uint32_t*)tqe);
-			
-		}
+        tmc6460_readRegister(MOTOR_IC_ID, TMC6460_FOC_PID_TORQUE_FLUX_ACTUAL, (uint32_t*)tqe);
+        // [31:16] 为有符号转矩实际电流 Iq，在 LS_RES_ON=0 时换算为实际 mA RMS (系数 27.594411f)
+        int16_t torque_raw = (int16_t)(((*tqe) >> 16) & 0xFFFF);
+        debug_tmc_current_ma = (float)torque_raw / 27.594411f;
+    }
 }
 
 ///* ==================================================================== */

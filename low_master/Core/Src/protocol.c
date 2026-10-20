@@ -36,6 +36,15 @@ volatile uint32_t g_sys_ctrl_seq = 0;
 volatile uint8_t g_target_out_of_range_err = 0;
 volatile uint8_t g_estop_active = 0;
 volatile uint8_t g_estop_mode = STOP_MODE_SMOOTH;
+extern volatile uint8_t g_joint_enable[5];
+
+/* 全局力控参数与微力感知配置 (FR-FC-006 / FR-FC-007) */
+Joint_ForceConfig_t g_joint_force_cfg[3] = {
+    {5.0f, 0.50f, 0.50f, 0, 0.0f}, /* J1 默认: 最大力 5.0N, 刚度 0.50 N/°, 微触灵敏度 0.50N (500mN) */
+    {5.0f, 0.50f, 0.50f, 0, 0.0f}, /* J2 默认: 最大力 5.0N, 刚度 0.50 N/°, 微触灵敏度 0.50N (500mN) */
+    {5.0f, 0.50f, 0.50f, 0, 0.0f}  /* J3 默认: 最大力 5.0N, 刚度 0.50 N/°, 微触灵敏度 0.50N (500mN) */
+};
+volatile uint8_t g_force_saturated_flag = 0;
 
 /* ============================================================
  * 解析器私有状态
@@ -180,7 +189,13 @@ void Protocol_SendStatusFeedback(void)
     Ack_Status_Payload_t *payload =
         (Ack_Status_Payload_t *)&tx_buf[sizeof(Protocol_Header_t)];
     payload->sys_state = fb->sys_state;
-    payload->err_code  = fb->usb_err_code; /* 严格输出 16 位 Bitfield 故障掩码给上位机 */
+    uint16_t out_err_code = fb->usb_err_code;
+    /* 注入微力接触状态与力饱和状态 (FR-FC-006 / FR-FC-007) */
+    if (g_joint_force_cfg[0].contact_state) out_err_code |= USB_STAT_CONTACT_J1;
+    if (g_joint_force_cfg[1].contact_state) out_err_code |= USB_STAT_CONTACT_J2;
+    if (g_joint_force_cfg[2].contact_state) out_err_code |= USB_STAT_CONTACT_J3;
+    if (g_force_saturated_flag)            out_err_code |= USB_STAT_FORCE_SATURATED;
+    payload->err_code  = out_err_code;
     for (int i = 0; i < 5; i++) {
         payload->cur_p[i] = fb->cur_p[i];
         payload->cur_i[i] = fb->cur_i[i];
@@ -247,6 +262,9 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
                 if (sys_ctrl == SYS_CTRL_CLEAR_FAULT) {
                     g_target_out_of_range_err = 0;
                     g_estop_active = 0;
+                } else if (sys_ctrl == SYS_CTRL_DISABLE) {
+                    /* 若下发失能指令，允许退出急停并转为失能卸力 */
+                    g_estop_active = 0;
                 } else if (sys_ctrl == SYS_CTRL_ESTOP) {
                     g_estop_active = 1;
                     g_estop_mode = stop_mode;
@@ -263,13 +281,15 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
                 g_cmd_buf[write_idx].joint_mask = joint_mask;
                 g_cmd_buf[write_idx].stop_mode = stop_mode;
 
-                if (sys_ctrl == SYS_CTRL_ENABLE) {
-                    /* 【使能无缝接管 Bumpless Transfer】
+                if (sys_ctrl == SYS_CTRL_ENABLE || sys_ctrl == SYS_CTRL_DISABLE || sys_ctrl == SYS_CTRL_ESTOP) {
+                    /* 【使能无缝接管、失能同步与急停就地锁死】
                      * 必须将命令缓冲区中的目标位置同步为当前编码器实际物理角度
-                     * 彻底杜绝使能瞬间因为历史残留值（如开机默认0度）导致的关节暴冲暴跳！ */
+                     * 彻底杜绝使能瞬间或急停瞬间因为历史残留值导致的关节冲位！ */
                     for (int i = 0; i < 5; i++) {
                         if (joint_mask & (1 << i)) {
-                            g_cmd_buf[write_idx].target_val[i] = g_fb_buf[g_fb_read_idx].cur_p[i];
+                            if (sys_ctrl != SYS_CTRL_ENABLE || g_joint_enable[i] == 0) {
+                                g_cmd_buf[write_idx].target_val[i] = g_fb_buf[g_fb_read_idx].cur_p[i];
+                            }
                         }
                     }
                 }
@@ -355,11 +375,14 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
                 uint8_t write_idx = 1u - g_cmd_read_idx;
                 g_cmd_buf[write_idx] = g_cmd_buf[g_cmd_read_idx];  /* 保持其他字段 */
                 g_cmd_buf[write_idx].ctrl_mode   = p->ctrl_mode;
-                g_cmd_buf[write_idx].target_val[0] = p->target_val0;
-                g_cmd_buf[write_idx].target_val[1] = p->target_val1;
-                g_cmd_buf[write_idx].target_val[2] = p->target_val2;
-                g_cmd_buf[write_idx].target_val[3] = p->target_val3;
-                g_cmd_buf[write_idx].target_val[4] = p->target_val4;
+                for (int i = 0; i < 5; i++) {
+                    /* 仅当该关节已处于使能态时才更新其目标位置；失能泄力态下始终对齐当前实际物理角度 */
+                    if (g_joint_enable[i]) {
+                        g_cmd_buf[write_idx].target_val[i] = targets[i];
+                    } else {
+                        g_cmd_buf[write_idx].target_val[i] = g_fb_buf[g_fb_read_idx].cur_p[i];
+                    }
+                }
                 /* 原子发布 */
                 g_cmd_read_idx = write_idx;
 
@@ -372,7 +395,30 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
             break;
 
         case CMD_FORCE_CTRL:
-            /* 预留：力控指令，待后续实现 */
+            if (length >= sizeof(Cmd_ForceCtrl_Payload_t)) {
+                const Cmd_ForceCtrl_Payload_t *p = (const Cmd_ForceCtrl_Payload_t *)payload;
+                uint8_t mask = (p->joint_mask == 0) ? 0x07 : p->joint_mask;
+                for (int i = 0; i < 3; i++) {
+                    if (mask & (1 << i)) {
+                        /* 约束有效合法范围: 
+                         * max_force: 200mN ~ 20000mN (0.2N ~ 20.0N)
+                         * stiffness: 10 ~ 500 (0.10 ~ 5.00 N/°)
+                         * sensitivity: 50 ~ 3000mN (0.05N ~ 3.00N)
+                         */
+                        uint16_t f_max = (p->max_force_mN < 200) ? 200 : ((p->max_force_mN > 20000) ? 20000 : p->max_force_mN);
+                        uint16_t kp    = (p->stiffness_Kp < 10)  ? 10  : ((p->stiffness_Kp > 500)   ? 500   : p->stiffness_Kp);
+                        uint16_t sens  = (p->sensitivity_mN < 50)? 50  : ((p->sensitivity_mN > 3000)? 3000 : p->sensitivity_mN);
+
+                        g_joint_force_cfg[i].max_force_N   = (float)f_max / 1000.0f;
+                        g_joint_force_cfg[i].stiffness_Kp  = (float)kp / 100.0f;
+                        g_joint_force_cfg[i].sensitivity_N = (float)sens / 1000.0f;
+                    }
+                }
+                Protocol_SendStatusFeedback();
+            } else {
+                FaultError_ReportError(ERR_INVALID_ARG, 0U, 1U);
+                Protocol_SendStatusFeedback();
+            }
             break;
 
         case CMD_ZERO_CALIB: {

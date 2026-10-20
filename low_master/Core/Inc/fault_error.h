@@ -228,6 +228,8 @@ typedef struct {
     uint8_t  strain_zero_drift;     /* 0x0104 力传感零点漂移超标 (Bit0~2对应J1~J3) [P1] */
     uint8_t  hall_sub_reason[5];    /* J1~J5 各关节霍尔故障具体子原因 (HALL_SUB_FAULT_xxx 位掩码) */
     uint8_t  hall_data_valid[5];    /* J1~J5 各关节霍尔数据有效性标志 (1:有效, 0:异常拦截不参与控制 [BRGL026]) */
+    uint8_t  strain_sub_reason[3];  /* J1~J3 各关节应变片故障具体子原因 */
+    uint8_t  strain_data_valid[3];  /* J1~J3 各关节应变片数据有效性标志 (1:有效, 0:异常拦截不参与控制 [BRGL026]) */
     uint8_t  last_joint_id;         /* 触发故障的关节/通道号 (1~5) */
     uint16_t active_fault_code;     /* 本大类当前最高优先级故障码 */
 } FaultCat_01_Sensor_t;
@@ -473,6 +475,13 @@ uint8_t FaultError_GetHistorySnapshot(uint16_t index, Fault_Snapshot_Log_t *out_
  * @retval 当前存在霍尔严重故障的关节位掩码 (Bit0~4 对应 J1~J5)
  */
 uint8_t FaultError_CheckHallSensors(uint32_t current_tick);
+
+/**
+ * @brief 主控端周期巡检 3 路弯曲指应变片力传感器状态 (检测断线、数据异常、超量程饱和及下位机上报标志，满足 BR-GL-065 / BRGL026 / 3.12)
+ * @param current_tick 当前系统滴答 (HAL_GetTick ms)
+ * @retval 当前存在应变片严重故障的关节位掩码 (Bit0~2 对应 J1~J3)
+ */
+uint8_t FaultError_CheckStrainSensors(uint32_t current_tick);
 
 /**
  * @brief 零点标定完成且霍尔校验正常后清除对应关节的霍尔故障 (满足 BR-GL-063 / BR-GL-064)

@@ -38,8 +38,14 @@ USB_PID = 0x5750
 PROTOCOL_HEADER = 0x55AA
 CMD_SYS_CTRL        = 0x01
 CMD_TARGET_CTRL     = 0x02
+CMD_FORCE_CTRL      = 0x03
 CMD_ZERO_CALIB      = 0x04
 CMD_STATUS_FEEDBACK = 0x12
+
+STAT_CONTACT_J1      = (1 << 9)
+STAT_CONTACT_J2      = (1 << 10)
+STAT_CONTACT_J3      = (1 << 11)
+STAT_FORCE_SATURATED = (1 << 12)
 
 SYS_CTRL_DISABLE     = 0x00
 SYS_CTRL_ENABLE      = 0x01
@@ -86,6 +92,10 @@ def cmd_sys_ctrl(sys_ctrl: int, joint_mask: int = 0x1F) -> bytes:
 def cmd_target_ctrl(mode: int, targets: list) -> bytes:
     return pack_frame(CMD_TARGET_CTRL, struct.pack('<Bhhhhh', mode, *targets))
 
+def cmd_force_ctrl(joint_mask: int, max_force_mn: int, stiffness_kp: int, sensitivity_mn: int, save_to_flash: int = 0) -> bytes:
+    payload = struct.pack('<BHHHB', joint_mask, max_force_mn, stiffness_kp, sensitivity_mn, save_to_flash)
+    return pack_frame(CMD_FORCE_CTRL, payload)
+
 def cmd_zero_calib(node_id: int = 0) -> bytes:
     return pack_frame(CMD_ZERO_CALIB, struct.pack('<B', node_id))
 
@@ -113,6 +123,15 @@ def parse_status_feedback(raw: bytes):
     rgb_state = unpacked[23]
     pump_state = unpacked[24]
 
+    strain_calib_factor = 0.0085  # N / count (1 count ≈ 8.5 mN)
+    forces_n = [round(abs(s) * strain_calib_factor, 2) for s in strain1]
+    is_contacted = [
+        bool(err_code & STAT_CONTACT_J1),
+        bool(err_code & STAT_CONTACT_J2),
+        bool(err_code & STAT_CONTACT_J3)
+    ]
+    is_force_saturated = bool(err_code & STAT_FORCE_SATURATED)
+
     state_map = {0x00: "Disabled", 0x01: "Running", 0xFF: "Fault"}
     return {
         "type": "feedback",
@@ -124,6 +143,9 @@ def parse_status_feedback(raw: bytes):
         "temp": list(temp),
         "strain1": list(strain1),
         "strain2": list(strain2),
+        "forces_n": forces_n,
+        "is_contacted": is_contacted,
+        "is_force_saturated": is_force_saturated,
         "rgb_state": rgb_state,
         "pump_state": pump_state
     }
@@ -248,6 +270,16 @@ async def websocket_endpoint(websocket: WebSocket):
                 node_id = cmd_data.get('node_id', 0)
                 try:
                     discrete_cmd_queue.put_nowait(cmd_zero_calib(node_id))
+                except queue.Full:
+                    pass
+            elif cmd_type == 'force_ctrl':
+                joint_mask = int(cmd_data.get('joint_mask', 0x07))
+                max_force_mn = int(cmd_data.get('max_force_mn', 5000))
+                stiffness_kp = int(cmd_data.get('stiffness_kp', 50))
+                sensitivity_mn = int(cmd_data.get('sensitivity_mn', 500))
+                save_to_flash = int(cmd_data.get('save_to_flash', 0))
+                try:
+                    discrete_cmd_queue.put_nowait(cmd_force_ctrl(joint_mask, max_force_mn, stiffness_kp, sensitivity_mn, save_to_flash))
                 except queue.Full:
                     pass
     except WebSocketDisconnect:
