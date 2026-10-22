@@ -194,7 +194,7 @@ int main(void)
   /* USER CODE BEGIN WHILE */
   while (1)
   {
-	  TMC_Get_Motor_State(&motor_pos, &motor_vel, &motor_tqe);
+	  // TMC_Get_Motor_State(&motor_pos, &motor_vel, &motor_tqe); // 移除主循环高频打架调用，对齐手指2由10ms任务安全读取
 		uint32_t current_tick = HAL_GetTick();
 		if (current_tick - tick_1ms >= 1)
 		{

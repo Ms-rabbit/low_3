@@ -4,7 +4,11 @@
 #include "main.h"
 #include "spi.h"
 
+#define FLASH_USER_START_ADDR   0x0801F800U  /* STM32G431 128KB Flash 第63页基地址 */
+#define FLASH_USER_PAGE         63           /* 第63页 */
+
 extern uint16_t g_hall_angle;
+extern uint16_t g_kth7823_offset;
 
 /* 供 STM32CubeMonitor 等调试工具实时观测波形的全局变量 (单位: 度 °) */
 extern volatile float g_hall_angle_deg;
@@ -31,10 +35,12 @@ extern volatile uint32_t g_hall_err_cnt;              /* 累计霍尔异常计�
 void kth7823_init(void);
 uint16_t kth7823_read(void);
 void kth7823_clear_fault(void);
+void kth7823_read_flash_offset(void);
+void kth7823_save_zero_to_flash(uint16_t offset);
 
 /* SPI 采样数据到角度转化函数 */
 float kth7823_raw_to_angle(uint16_t raw_data);
 float spi_data_to_angle(uint16_t raw_data);
 float kth7823_read_angle(void);
 
-#endif
+#endif

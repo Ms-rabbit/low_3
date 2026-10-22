@@ -30,6 +30,7 @@
 #include "RGB.h"
 #include "pump_fan.h"
 #include "can_app.h"
+#include "sensor_conversion.h"
 #include <math.h>
 #include <stdlib.h>
 /* USER CODE END Includes */
@@ -105,7 +106,8 @@ uint32_t derate_start[5] = {0};
 uint32_t derate_recover_start[5] = {0};
 volatile uint8_t g_joint_derated[5] = {0};       // 0: 正常刚度伺服, 1: 自动顺应降力保持
 static float s_derate_latched_pos[5] = {0.0f};  // 降力触发时静态锁存的物理接触角度
-static int8_t s_derate_dir[5] = {0};            // 受阻运动方向: +1(正向推进受阻), -1(负向推进受阻)
+static int8_t s_derate_dir[5] = {0};
+static int16_t s_wave_zero_offset[2] = {0, 0};            // 受阻运动方向: +1(正向推进受阻), -1(负向推进受阻)
 
 // ==========================================
 // ST-Link 实时调试专用的变量
@@ -250,6 +252,7 @@ void StartCANRouterTask(void *argument)
   /* USER CODE BEGIN StartCANRouterTask */
   // 1. 初始化协议缓冲区与反馈数据
   Protocol_Init();
+  SensorConv_Init();
   g_sys_feedback.sys_state = 0x00; // 默认停机
   g_sys_feedback.err_code = 0;
   
@@ -264,62 +267,35 @@ void StartCANRouterTask(void *argument)
     uint8_t strain_fault_mask = FaultError_CheckStrainSensors(current_tick);
     (void)strain_fault_mask;
 
-    // 3. 从外设获取真实的反馈状态 (遵循 BRGL026: 若某路霍尔数据异常被拦截，保持最后有效角度不更新无效数据)
+    // 3. 从外设获取真实的反馈状态 (大 MCU 统一换算模块集成)
     for (int i = 0; i < 3; i++) {
-        // 将 TMC6460 的原始 32 位电机位置按 40:1 传动比转换为手指真实角度 (电机转360度=手指转9度)
-        float real_angle = ((float)g_BendNodes[i].MotorPos / 1858149.0f * 360.0f) / 40.0f;
-        // 向上位机反馈的是 0.01 度单位
+        // [电机控制角度] 将 TMC6460 的原始 32 位电机位置转换为物理关节角度 (用于正常的电机控制闭环与限位判定)
+        float real_angle = SensorConv_BendMotorPosToDeg(g_BendNodes[i].MotorPos);
         g_sys_feedback.cur_p[i] = (int16_t)(real_angle * 100.0f);
         
-        // 提取高 16 位的 PID_TORQUE_ACTUAL (有符号力矩电流 Iq)，并按比例换算为实际物理电流 mA RMS (LS_RES_ON=0 时换算系数为 27.594411f)
-        int16_t torque_raw = (int16_t)(g_BendNodes[i].MotorTqe >> 16);
-        g_sys_feedback.cur_i[i] = (int16_t)((float)torque_raw / 27.594411f);
+        // 提取 TMC6460 力矩电流 Iq 并转换为实际物理电流 mA RMS
+        g_sys_feedback.cur_i[i] = SensorConv_BendTorqueToCurrentMa(g_BendNodes[i].MotorTqe);
         
-        // 弯曲温度和应变片
-        g_sys_feedback.temp[i] = g_BendNodes[i].Temperature;
+        // 弯曲温度与应变片采样
+        g_sys_feedback.temp[i] = (uint16_t)SensorConv_NtcAdcToDegC01(g_BendNodes[i].Temperature, (uint8_t)i);
         g_sys_feedback.strain1[i] = g_BendNodes[i].Strain1;
         g_sys_feedback.strain2[i] = g_BendNodes[i].Strain2;
 
-        /* FR-FC-007: 微力精密感知与受力工程值换算 (1 count ≈ 8.5 mN = 0.0085 N) */
-        int16_t s1 = (int16_t)g_BendNodes[i].Strain1;
-        int16_t s2 = (int16_t)g_BendNodes[i].Strain2;
-        float diff1 = fabsf((float)s1);
-        float diff2 = fabsf((float)s2);
+        // [手指观测磁编码] 严格区分：存储 KTH7823 芯片磁编码原始16位计数值 (0~65535)，供上位机第二页芯片磁编码观测使用！
+        g_sys_feedback.mag_raw[i] = g_BendNodes[i].Angle;
 
-        float strain_effective = 0.0f;
-        if (g_FaultErrMgr.fault_cat_sensor.strain_data_valid[i] == 0U) {
-            /* 传感器严重故障被拦截，不参与受力计算 */
-            strain_effective = 0.0f;
-        } else if (i == 2) {
-            /* J3 弯曲指尖: 硬件已知应变片 S2 损坏，严格仅使用健康的 S1 传感器通道并剔除开路饱和尖峰 */
-            if (diff1 < 3500.0f) {
-                strain_effective = diff1;
-            } else {
-                strain_effective = 0.0f;
-                FaultError_ReportFault(FAULT_STRAIN_OPEN_SHORT, (uint8_t)(i + 1), 0U);
-                FaultError_ReportError(ERR_STRAIN_DISCONNECT, (uint8_t)(i + 1), 0U);
-            }
-        } else {
-            /* J1、J2: 正常双通道极值融合，若单通道存在断线/开路饱和(>=3500)，自动隔离故障通道并告警 */
-            if (diff1 < 3500.0f && diff2 < 3500.0f) {
-                strain_effective = (diff1 > diff2) ? diff1 : diff2;
-            } else if (diff1 < 3500.0f) {
-                strain_effective = diff1;
-                FaultError_ReportError(ERR_STRAIN_SATURATE, (uint8_t)(i + 1), 0U);
-            } else if (diff2 < 3500.0f) {
-                strain_effective = diff2;
-                FaultError_ReportError(ERR_STRAIN_SATURATE, (uint8_t)(i + 1), 0U);
-            } else {
-                strain_effective = 0.0f;
-                FaultError_ReportFault(FAULT_STRAIN_OPEN_SHORT, (uint8_t)(i + 1), 0U);
-                FaultError_ReportError(ERR_STRAIN_DISCONNECT, (uint8_t)(i + 1), 0U);
-            }
+        // 科研调试原始数据缓存
+        g_sys_feedback.motor_pos[i] = g_BendNodes[i].MotorPos;
+        g_sys_feedback.motor_tqe[i] = (int16_t)(g_BendNodes[i].MotorTqe >> 16);
+
+        /* FR-FC-007: 微力精密感知与受力工程值换算 (含通道隔离与去皮) */
+        float force_val = 0.0f;
+        if (g_FaultErrMgr.fault_cat_sensor.strain_data_valid[i] != 0U) {
+            force_val = SensorConv_StrainToForceN((int16_t)g_BendNodes[i].Strain1, (int16_t)g_BendNodes[i].Strain2, (uint8_t)i);
         }
-
-        float force_val = strain_effective * 0.0085f;
         g_joint_force_cfg[i].current_force_N = force_val;
 
-        /* 触觉微力接触识别 (以 0.50N 为基准，采用 0.05N 窄带迟滞，确保离手后利索释放) */
+        /* 触觉微力接触识别 (以 0.50N 为基准，采用 0.05N 窄带迟滞) */
         float release_th = g_joint_force_cfg[i].sensitivity_N - 0.05f;
         if (release_th < g_joint_force_cfg[i].sensitivity_N * 0.85f) {
             release_th = g_joint_force_cfg[i].sensitivity_N * 0.85f;
@@ -331,31 +307,24 @@ void StartCANRouterTask(void *argument)
         }
     }
     for (int i = 0; i < 2; i++) {
-        if (g_WaveNodes[i].Angle >= -18000 && g_WaveNodes[i].Angle <= 18000) {
-            g_sys_feedback.cur_p[3+i] = g_WaveNodes[i].Angle; 
-        }
-        // g_WaveNodes 结合使能状态与转速动态估算等效负载电流 (mA)
-        if (g_joint_enable[3+i]) {
-            Cmd_Snapshot_t cmd_tmp;
-            Protocol_GetCmd(&cmd_tmp);
-            float target_ang = (float)cmd_tmp.target_val[3+i] / 100.0f;
-            float actual_ang = (float)g_sys_feedback.cur_p[3+i] / 100.0f;
-            float err_deg = fabsf(target_ang - actual_ang);
-            float rpm = fabsf(g_WaveNodes[i].RPM);
-            if (err_deg > 0.3f) {
-                float est_ma = err_deg * 80.0f + 120.0f;
-                if (rpm < 100.0f && err_deg > 1.0f) est_ma += 300.0f; // 堵转显著上升
-                if (est_ma > 750.0f) est_ma = 750.0f;
-                g_sys_feedback.cur_i[3+i] = (int16_t)est_ma;
-            } else {
-                g_sys_feedback.cur_i[3+i] = 40; // 空载静止小电流
-            }
-        } else {
-            g_sys_feedback.cur_i[3+i] = 0; 
-        }
+        // [侧摆霍尔滤波] 通过统一滤波函数 SensorConv_WaveHallToDeg001 补齐侧摆手指滤波平滑功能
+        int16_t rel_wave_angle = g_WaveNodes[i].Angle - s_wave_zero_offset[i];
+        int16_t filtered_angle = SensorConv_WaveHallToDeg001(rel_wave_angle, (uint8_t)i);
+        g_sys_feedback.cur_p[3+i]   = filtered_angle; 
+        g_sys_feedback.mag_raw[3+i] = (uint16_t)filtered_angle;
+
+        // 动态估算侧摆电机等效负载电流 (mA)
+        Cmd_Snapshot_t cmd_tmp;
+        Protocol_GetCmd(&cmd_tmp);
+        float target_ang = (float)cmd_tmp.target_val[3+i] / 100.0f;
+        float actual_ang = (float)filtered_angle / 100.0f;
+        g_sys_feedback.cur_i[3+i] = SensorConv_WaveEstimateCurrentMa(target_ang, actual_ang, g_WaveNodes[i].RPM, g_joint_enable[3+i]);
         
-        // 侧摆温度
-        g_sys_feedback.temp[3+i] = g_WaveNodes[i].Temperature;
+        // [侧摆温度换算] 侧摆小 MCU 采集的 12 位裸 ADC 统一在大 MCU 换算为物理摄氏度 (0.1°C)
+        g_sys_feedback.temp[3+i] = (uint16_t)SensorConv_NtcAdcToDegC01(g_WaveNodes[i].Temperature, (uint8_t)(3 + i));
+
+        // 侧摆原始 NTC ADC 读数存入 wave_raw_temp 供科研调试包上报
+        g_sys_feedback.wave_raw_temp[i] = g_WaveNodes[i].Temperature;
     }
     
     // 主控状态 (先给默认值，如果后续有专门任务更新可被覆盖)
@@ -697,6 +666,10 @@ void StartMotionPlanTask(void *argument)
   static uint8_t s_estop_prev_active = 0;
   static float s_estop_hold_pos[5] = {0.0f};
   static uint32_t s_last_estop_send_tick = 0;
+  static float s_last_sent_bend[3] = {-9999.0f, -9999.0f, -9999.0f};
+  static float s_last_sent_wave[2] = {-9999.0f, -9999.0f};
+  static uint32_t s_last_bend_tick[3] = {0, 0, 0};
+  static uint32_t s_last_wave_tick[2] = {0, 0};
 
   /* Infinite loop */
   for(;;)
@@ -727,12 +700,16 @@ void StartMotionPlanTask(void *argument)
               if (target_node == 0 || target_node == (i + 1)) {
                   g_BendNodes[i].MotorPos = 0;
                   g_sys_feedback.cur_p[i] = 0;
+                  s_last_sent_bend[i] = 0.0f;
+                  s_last_bend_tick[i] = current_tick;
               }
           }
           for (int i = 0; i < 2; i++) {
               if (target_node == 0 || target_node == (i + 4)) {
-                  g_WaveNodes[i].Angle = 0;
+                  s_wave_zero_offset[i] = g_WaveNodes[i].Angle;
                   g_sys_feedback.cur_p[3 + i] = 0;
+                  s_last_sent_wave[i] = 0.0f;
+                  s_last_wave_tick[i] = current_tick;
               }
           }
           Protocol_UpdateFeedback(&g_sys_feedback);
@@ -843,10 +820,7 @@ void StartMotionPlanTask(void *argument)
           s_estop_prev_active = 0;
 
           // 正常运行态: 根据 5 关节独立使能状态与无缝接管逻辑驱动电机
-          static float s_last_sent_bend[3] = {-9999.0f, -9999.0f, -9999.0f};
-          static float s_last_sent_wave[2] = {-9999.0f, -9999.0f};
-          static uint32_t s_last_bend_tick[3] = {0, 0, 0};
-          static uint32_t s_last_wave_tick[2] = {0, 0};
+          /* s_last_sent_bend/wave 已提升至任务共享作用域，便于标零时同步归零 */
           static uint32_t s_last_sys_ctrl_seq = 0;
 
           // 1. 响应新接收到的使能 / 失能 / 清错命令
@@ -916,6 +890,7 @@ void StartMotionPlanTask(void *argument)
               if (g_joint_enable[i]) {
                   float target_bend = (float)cmd.target_val[i] / 100.0f;
                   float actual_bend = (float)g_sys_feedback.cur_p[i] / 100.0f;
+                  (void)actual_bend;
 
                   // 软件限位防线：超限拒绝执行运动指令 [-45.0°, +45.0°]
                   if (target_bend < JOINT_BEND_MIN_LIMIT_DEG || target_bend > JOINT_BEND_MAX_LIMIT_DEG) {
@@ -974,6 +949,7 @@ void StartMotionPlanTask(void *argument)
               if (g_joint_enable[3 + i]) {
                   float target_wave = (float)cmd.target_val[3 + i] / 100.0f;
                   float actual_wave = (float)g_sys_feedback.cur_p[3 + i] / 100.0f;
+                  (void)actual_wave;
 
                   // 软件限位防线：超限拒绝执行运动指令 [-40.0°, +90.0°]
                   if (target_wave < JOINT_WAVE_MIN_LIMIT_DEG || target_wave > JOINT_WAVE_MAX_LIMIT_DEG) {

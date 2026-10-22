@@ -45,6 +45,8 @@ Joint_ForceConfig_t g_joint_force_cfg[3] = {
     {5.0f, 0.50f, 0.50f, 0, 0.0f}  /* J3 默认: 最大力 5.0N, 刚度 0.50 N/°, 微触灵敏度 0.50N (500mN) */
 };
 volatile uint8_t g_force_saturated_flag = 0;
+volatile uint8_t g_telemetry_mode = TELEMETRY_MODE_ALTERNATE;
+volatile uint16_t g_telemetry_period_ms = 25;
 
 /* ============================================================
  * 解析器私有状态
@@ -107,7 +109,19 @@ void Protocol_Init(void)
         for (int i = 0; i < 5; i++) {
             g_fb_buf[b].cur_p[i] = 0;
             g_fb_buf[b].cur_i[i] = 0;
+            g_fb_buf[b].temp[i]  = 250;
+            g_fb_buf[b].mag_raw[i] = 0;
         }
+        for (int i = 0; i < 3; i++) {
+            g_fb_buf[b].strain1[i]   = 0;
+            g_fb_buf[b].strain2[i]   = 0;
+            g_fb_buf[b].motor_pos[i] = 0;
+            g_fb_buf[b].motor_tqe[i] = 0;
+        }
+        g_fb_buf[b].wave_raw_temp[0] = 2048;
+        g_fb_buf[b].wave_raw_temp[1] = 2048;
+        g_fb_buf[b].rgb_state        = 0;
+        g_fb_buf[b].pump_state       = 0;
     }
     g_fb_read_idx = 0;
 
@@ -202,11 +216,15 @@ void Protocol_SendStatusFeedback(void)
         payload->temp[i]  = fb->temp[i];
     }
     for (int i = 0; i < 3; i++) {
+        /* 直接发送去皮滤波之后的数据，不做无谓的转化 */
         payload->strain1[i] = fb->strain1[i];
         payload->strain2[i] = fb->strain2[i];
     }
     payload->rgb_state  = fb->rgb_state;
     payload->pump_state = fb->pump_state;
+    for (int i = 0; i < 5; i++) {
+        payload->mag_raw[i] = fb->mag_raw[i];
+    }
 
     tx_len = sizeof(Protocol_Header_t) + header->length;
 
@@ -245,6 +263,90 @@ static void Protocol_SendCustomFrame(uint8_t cmd, const void *payload_data, uint
     tx_buf[tx_len++] = (crc >> 8) & 0xFF;
 
     Protocol_SendPacket(tx_buf, 64);
+}
+
+/* ============================================================
+ * 发送科研调试原始数据回包 (CMD_RAW_DEBUG_FEEDBACK = 0x15, N=46)
+ * ============================================================ */
+void Protocol_SendRawDebugFeedback(void)
+{
+    static uint8_t  tx_buf[64];
+    memset(tx_buf, 0, sizeof(tx_buf));
+
+    Protocol_Header_t *header = (Protocol_Header_t *)tx_buf;
+    header->header  = PROTOCOL_HEADER_VALUE;
+    header->length  = sizeof(Ack_RawDebug_Payload_t); /* 46 */
+    header->command = CMD_RAW_DEBUG_FEEDBACK;
+
+    uint8_t idx = g_fb_read_idx;
+    const Fb_Snapshot_t *fb = &g_fb_buf[idx];
+
+    Ack_RawDebug_Payload_t *payload = (Ack_RawDebug_Payload_t *)&tx_buf[sizeof(Protocol_Header_t)];
+    payload->data_type = DATA_TYPE_RAW_DEBUG; /* 0x02 */
+    payload->reserved  = 0x00;
+
+    for (int i = 0; i < 5; i++) {
+        payload->raw_hall[i] = fb->mag_raw[i];
+    }
+    for (int i = 0; i < 3; i++) {
+        payload->raw_strain1[i] = (int16_t)(2048 + fb->strain1[i]);
+        payload->raw_strain2[i] = (int16_t)(2048 + fb->strain2[i]);
+        payload->motor_pos[i]   = fb->motor_pos[i];
+        payload->motor_tqe[i]   = fb->motor_tqe[i];
+    }
+    payload->wave_raw_temp[0] = fb->wave_raw_temp[0];
+    payload->wave_raw_temp[1] = fb->wave_raw_temp[1];
+
+    uint16_t tx_len = sizeof(Protocol_Header_t) + header->length;
+    uint16_t crc  = CRC16_Modbus(tx_buf, tx_len);
+    tx_buf[tx_len++] = crc & 0xFF;
+    tx_buf[tx_len++] = (crc >> 8) & 0xFF;
+
+    Protocol_SendPacket(tx_buf, 64);
+}
+
+/* ============================================================
+ * 统一遥测分发器 (依据上位机下发的遥测模式 1:观看, 2:调试, 3:交替)
+ * ============================================================ */
+void Protocol_SendTelemetry(void)
+{
+    static uint8_t s_alt_frame = 0;
+
+    if (g_telemetry_mode == TELEMETRY_MODE_RAW_DEBUG) {
+        Protocol_SendRawDebugFeedback();
+    } else if (g_telemetry_mode == TELEMETRY_MODE_OBSERVE) {
+        Protocol_SendStatusFeedback();
+    } else {
+        /* 默认 TELEMETRY_MODE_ALTERNATE (3): 双模式交替轮询上报，保证实际物理数据与科研原始数据两路持续并流 */
+        if (s_alt_frame == 0) {
+            Protocol_SendStatusFeedback();
+            s_alt_frame = 1;
+        } else {
+            Protocol_SendRawDebugFeedback();
+            s_alt_frame = 0;
+        }
+    }
+}
+
+/* ============================================================
+ * 参数应答与版本查询
+ * ============================================================ */
+void Protocol_SendParamAck(const Ack_Param_Payload_t *ack)
+{
+    Protocol_SendCustomFrame(CMD_PARAM_ACK, ack, sizeof(Ack_Param_Payload_t));
+}
+
+void Protocol_SendVersionInfo(void)
+{
+    Ack_Version_Payload_t ver;
+    ver.hw_ver[0] = 1; ver.hw_ver[1] = 0; ver.hw_ver[2] = 0;
+    ver.fw_ver[0] = 2; ver.fw_ver[1] = 1; ver.fw_ver[2] = 0;
+    ver.dev_type  = 1;
+    strncpy(ver.build_date, __DATE__, sizeof(ver.build_date) - 1);
+    ver.build_date[sizeof(ver.build_date) - 1] = '\0';
+    strncpy(ver.build_time, __TIME__, sizeof(ver.build_time) - 1);
+    ver.build_time[sizeof(ver.build_time) - 1] = '\0';
+    Protocol_SendCustomFrame(CMD_VERSION_QUERY, &ver, sizeof(Ack_Version_Payload_t));
 }
 
 static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
@@ -299,7 +401,7 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
 
                 g_sys_ctrl_seq++;
 
-                Protocol_SendStatusFeedback();
+                Protocol_SendTelemetry();
             }
             break;
 
@@ -307,7 +409,7 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
             if (g_estop_active) {
                 /* 0x0203 ERR_HW_EMERGENCY_STOP: 处于急停状态时拒绝执行运动控制指令 */
                 FaultError_ReportError(ERR_HW_EMERGENCY_STOP, 0U, 0U);
-                Protocol_SendStatusFeedback();
+                Protocol_SendTelemetry();
                 break;
             }
             if (length == sizeof(Cmd_TargetCtrl_Payload_t)) {
@@ -363,7 +465,7 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
                     g_fb_buf[fb_idx].fault_joint_id = limit_joint_id;
                     g_fb_read_idx = fb_idx;
 
-                    Protocol_SendStatusFeedback();
+                    Protocol_SendTelemetry();
                     break;
                 }
 
@@ -386,11 +488,11 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
                 /* 原子发布 */
                 g_cmd_read_idx = write_idx;
 
-                Protocol_SendStatusFeedback();
+                Protocol_SendTelemetry();
             } else {
                 /* 参数长度非法 -> 0x0101 ERR_INVALID_ARG */
                 FaultError_ReportError(ERR_INVALID_ARG, 0U, 1U);
-                Protocol_SendStatusFeedback();
+                Protocol_SendTelemetry();
             }
             break;
 
@@ -414,10 +516,10 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
                         g_joint_force_cfg[i].sensitivity_N = (float)sens / 1000.0f;
                     }
                 }
-                Protocol_SendStatusFeedback();
+                Protocol_SendTelemetry();
             } else {
                 FaultError_ReportError(ERR_INVALID_ARG, 0U, 1U);
-                Protocol_SendStatusFeedback();
+                Protocol_SendTelemetry();
             }
             break;
 
@@ -445,7 +547,7 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
             g_zero_calib_node = target_node;
             g_zero_calib_trigger = 1;
 
-            Protocol_SendStatusFeedback();
+            Protocol_SendTelemetry();
             break;
         }
 
@@ -468,6 +570,59 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
             Protocol_SendCustomFrame(CMD_FAULT_SNAPSHOT_READ, &snap, sizeof(Fault_Snapshot_Log_t));
             break;
         }
+
+        case CMD_PARAM_WRITE:
+            if (length >= sizeof(Cmd_ParamWrite_Payload_t)) {
+                const Cmd_ParamWrite_Payload_t *p = (const Cmd_ParamWrite_Payload_t *)payload;
+                Ack_Param_Payload_t ack;
+                ack.param_id = p->param_id;
+                ack.status = 0;
+                ack.param_val = p->param_val;
+
+                if (p->param_id == PARAM_ID_TELEMETRY_MODE) {
+                    if (p->param_val >= 1 && p->param_val <= 3) {
+                        g_telemetry_mode = (uint8_t)p->param_val;
+                    } else {
+                        ack.status = 1;
+                    }
+                } else if (p->param_id == PARAM_ID_TELEMETRY_PERIOD) {
+                    if (p->param_val >= 5 && p->param_val <= 1000) {
+                        g_telemetry_period_ms = (uint16_t)p->param_val;
+                    } else {
+                        ack.status = 1;
+                    }
+                }
+                Protocol_SendParamAck(&ack);
+            } else {
+                FaultError_ReportError(ERR_INVALID_ARG, 0U, 1U);
+                Protocol_SendTelemetry();
+            }
+            break;
+
+        case CMD_PARAM_READ:
+            if (length >= sizeof(Cmd_ParamRead_Payload_t)) {
+                const Cmd_ParamRead_Payload_t *p = (const Cmd_ParamRead_Payload_t *)payload;
+                Ack_Param_Payload_t ack;
+                ack.param_id = p->param_id;
+                ack.status = 0;
+                if (p->param_id == PARAM_ID_TELEMETRY_MODE) {
+                    ack.param_val = g_telemetry_mode;
+                } else if (p->param_id == PARAM_ID_TELEMETRY_PERIOD) {
+                    ack.param_val = g_telemetry_period_ms;
+                } else {
+                    ack.param_val = 0;
+                    ack.status = 1;
+                }
+                Protocol_SendParamAck(&ack);
+            } else {
+                FaultError_ReportError(ERR_INVALID_ARG, 0U, 1U);
+                Protocol_SendTelemetry();
+            }
+            break;
+
+        case CMD_VERSION_QUERY:
+            Protocol_SendVersionInfo();
+            break;
 
         default:
             /* 未知指令格式 -> 0x0604 ERR_FRAME_PARSE_ERR */

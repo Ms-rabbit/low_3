@@ -57,8 +57,13 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
         // 【更改点 1】：必须扩大接收数组，以支持 24 字节的数据包，防止内存溢出！
         uint8_t RxData[64] = {0}; 
 
-        if (HAL_FDCAN_GetRxMessage(hfdcan, FDCAN_RX_FIFO0, &RxHeader, RxData) == HAL_OK)
+        /* 关键优化：循环排空 FIFO0，防止多节点并发突发报文超出 3 级深度导致丢包 */
+        while (HAL_FDCAN_GetRxFifoFillLevel(hfdcan, FDCAN_RX_FIFO0) > 0)
         {
+            if (HAL_FDCAN_GetRxMessage(hfdcan, FDCAN_RX_FIFO0, &RxHeader, RxData) != HAL_OK)
+            {
+                break;
+            }
             if (RxHeader.IdType == FDCAN_STANDARD_ID)
             {
                 uint32_t id = RxHeader.Identifier;
@@ -176,8 +181,9 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
                 }
             }
         }
+        }
     }
-}
+
 
 // 主机下发电机控制指令
 void CAN_Send_Motor_Ctrl(uint8_t node_id, uint8_t enable, uint8_t direction, uint8_t pwm_val)

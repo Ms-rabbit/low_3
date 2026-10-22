@@ -115,6 +115,8 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
                 {
                     // 收到置零报文，下发置零模式命令
                     TMC_Set_Motor_Cmd(MOTOR_MODE_ZEROING, 0.0f);
+                    uint16_t current_raw = kth7823_read();
+                    kth7823_save_zero_to_flash(current_raw);
                 }
             }
         }
@@ -143,7 +145,7 @@ void CAN_Send_Sensor_FB(void)
     // 获取传感器数据并强制转换为 16 位整型
     int16_t strain1 = (int16_t)Strains_GetFilteredValue(&hstrains1);
     int16_t strain2 = (int16_t)Strains_GetFilteredValue(&hstrains2);
-    int16_t angle = (int16_t)g_hall_angle;
+    int16_t angle = (int16_t)(g_hall_angle - g_kth7823_offset);
     int16_t temp = (int16_t)Temperature_GetFiltered();
 
     // 存入 TxData (小端模式存储)

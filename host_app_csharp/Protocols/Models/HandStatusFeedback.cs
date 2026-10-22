@@ -13,6 +13,41 @@ public sealed class HandStatusFeedback
     public DateTime Timestamp { get; init; } = DateTime.Now;
 
     /// <summary>
+    /// 数据类型区分位: 固定为 0x01 (DATA_TYPE_OBSERVE)
+    /// </summary>
+    public byte DataType { get; init; } = ProtocolConstants.DataTypeObserve;
+
+    /// <summary>
+    /// 预留扩展区分位: 默认填充 0x00
+    /// </summary>
+    public byte Reserved { get; init; } = 0x00;
+
+    /// <summary>
+    /// 5 关节目标规划角度 (单位: 角度 °, 转换自 raw / 100.0)
+    /// </summary>
+    public double[] TargetAnglesDeg { get; init; } = new double[5];
+
+    /// <summary>
+    /// 5 关节原始目标角度 (单位: 0.01°)
+    /// </summary>
+    public short[] TargetAnglesRaw { get; init; } = new short[5];
+
+    /// <summary>
+    /// 3 弯曲指尖/指节标定接触力 (单位: mN)
+    /// </summary>
+    public ushort[] ContactForcesMn { get; init; } = new ushort[3];
+
+    /// <summary>
+    /// 主控板载核心温度 (单位: 摄氏度 °C, 转换自 raw / 10.0)
+    /// </summary>
+    public double BoardTempDegC { get; init; } = 32.0;
+
+    /// <summary>
+    /// 主控板载核心温度原始码 (单位: 0.1°C)
+    /// </summary>
+    public ushort BoardTempRaw { get; init; } = 320;
+
+    /// <summary>
     /// 系统运行状态 (0x00: 待机失能; 0x01: 正常运行; 0xFF: 保护故障锁死)
     /// </summary>
     public byte SysStateRaw { get; init; }
@@ -66,8 +101,11 @@ public sealed class HandStatusFeedback
     /// 是否存在严重致命停机故障 (过压、欠压、超温、超时、堵转过流，或系统保护锁死 0xFF)
     /// 注意：0x0080 为目标限位提示，0x0200~0x1000 为触觉微触与力饱和状态，不属于系统致命停机故障
     /// </summary>
-    public bool HasFatalFault => SysStateRaw == 0xFF || 
-                                 (ErrCode & ProtocolConstants.FaultMask) != 0;
+    /// <summary>
+    /// 是否存在硬件致命停机故障锁死 (仅在硬件明确处于保护锁死 0xFF 状态或急停生效时为 true)
+    /// 非致命传感器漂移或电压预警仅记录状态与日志，不阻断运动与使能控制通道
+    /// </summary>
+    public bool HasFatalFault => SysStateRaw == 0xFF || IsEstopActive;
 
     public bool HasFault => HasFatalFault;
 
@@ -99,14 +137,14 @@ public sealed class HandStatusFeedback
     public ushort[] TemperaturesRaw { get; init; } = new ushort[5];
 
     /// <summary>
-    /// 3 弯曲指尖应变片 1 滤波值 (Node 1~3, 主拉压载荷)
+    /// 3 弯曲指尖应变片 1 滤波值 (Node 1~3, 主拉压载荷, 去皮滤波后有符号计数值)
     /// </summary>
-    public ushort[] Strain1 { get; init; } = new ushort[3];
+    public short[] Strain1 { get; init; } = new short[3];
 
     /// <summary>
-    /// 3 弯曲指尖应变片 2 滤波值 (Node 1~3, 侧偏分向载荷)
+    /// 3 弯曲指尖应变片 2 滤波值 (Node 1~3, 侧偏分向载荷, 去皮滤波后有符号计数值)
     /// </summary>
-    public ushort[] Strain2 { get; init; } = new ushort[3];
+    public short[] Strain2 { get; init; } = new short[3];
 
     /// <summary>
     /// 主控板 RGB 状态指示模式

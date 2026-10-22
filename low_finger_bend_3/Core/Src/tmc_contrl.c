@@ -118,21 +118,46 @@ static int32_t position_float_to_internal(double pos) {
 }
 
 // ============================================================================
-// 2. SPI 收发底层实现 (核心)
+// 2. SPI 收发底层实现 (核心: SPI1 时分复用极速切换)
 // ============================================================================
 // 增加一个全局变量，方便你在 Debug 窗口观察真实的 SPI 底层状态
 volatile HAL_StatusTypeDef spi_real_status = HAL_OK;
+
+/* 切换 SPI1 极性为 TMC 模式 (CPOL=LOW, CPHA=2EDGE) */
+static inline void SPI1_SwitchTo_TMC(void) {
+    HAL_GPIO_WritePin(SPI1_CS_GPIO_Port, SPI1_CS_Pin, GPIO_PIN_SET); // 锁死 KTH7823 片选
+    while (hspi1.Instance->SR & SPI_SR_BSY);                          // 等待总线空闲
+    CLEAR_BIT(hspi1.Instance->CR1, SPI_CR1_SPE);                     // 禁用 SPI
+    MODIFY_REG(hspi1.Instance->CR1, SPI_CR1_CPOL | SPI_CR1_CPHA, SPI_CR1_CPHA); // CPOL=0, CPHA=1
+    SET_BIT(hspi1.Instance->CR1, SPI_CR1_SPE);                       // 使能 SPI
+    hspi1.Init.CLKPolarity = SPI_POLARITY_LOW;                        // 同步句柄变量
+}
+
+/* 恢复 SPI1 极性为 KTH7823 模式 (CPOL=HIGH, CPHA=2EDGE) */
+static inline void SPI1_SwitchTo_KTH(void) {
+    HAL_GPIO_WritePin(TMC_CS_GPIO_Port, TMC_CS_Pin, GPIO_PIN_SET);   // 锁死 TMC6460 片选
+    while (hspi1.Instance->SR & SPI_SR_BSY);                          // 等待总线空闲
+    CLEAR_BIT(hspi1.Instance->CR1, SPI_CR1_SPE);                     // 禁用 SPI
+    SET_BIT(hspi1.Instance->CR1, SPI_CR1_CPOL | SPI_CR1_CPHA);        // CPOL=1, CPHA=1
+    SET_BIT(hspi1.Instance->CR1, SPI_CR1_SPE);                       // 使能 SPI
+    hspi1.Init.CLKPolarity = SPI_POLARITY_HIGH;                       // 同步句柄变量
+}
+
 void tmc6460_readWriteSPI(uint16_t icID, uint8_t *data, size_t dataLength) {
+    // a. 切换 SPI1 至 TMC 模式 (CPOL=LOW)，并确保 KTH7823 片选拉高
+    SPI1_SwitchTo_TMC();
     
-    // a. 拉低 CS 片选信号，选中 TMC6460 芯片
+    // b. 拉低 CS 片选信号，选中 TMC6460 芯片
     HAL_GPIO_WritePin(TMC_CS_GPIO_Port, TMC_CS_Pin, GPIO_PIN_RESET); 
     
-    // b. 使用 SPI2 句柄进行数据的同时收发 (原代码注释写着SPI2，实际是hspi1)
+    // c. 使用 SPI1 句柄进行数据的同时收发
     HAL_SPI_TransmitReceive(&hspi1, data, data, dataLength, 100);
     
-    // c. 拉高 CS 片选信号，结束本次通讯
+    // d. 拉高 CS 片选信号，结束本次通讯
     HAL_GPIO_WritePin(TMC_CS_GPIO_Port, TMC_CS_Pin, GPIO_PIN_SET); 
     
+    // e. 通信结束立即恢复 SPI1 为 KTH7823 模式 (CPOL=HIGH)
+    SPI1_SwitchTo_KTH();
 }
 // ============================================================================
 // 3. UART 底层实现 (弃用)
@@ -506,9 +531,13 @@ void TMC_Motor_Execute_1ms(void) {
         }
         
         case MOTOR_MODE_ZEROING: {
-            s_current_target_pos = 0x7FFFFFFF; // 置零后强制刷新下一次位置目标
+            s_current_target_pos = 0; // 置零后强制刷新下一次位置目标为0
             // 将 0 写入实际位置寄存器 FOC.PID_POSITION_ACTUAL (0x155)，实现机械零点直接清零
             tmc6460_writeRegister(MOTOR_IC_ID, 0x155 /* TMC6460_FOC_PID_POSITION_ACTUAL */, 0);
+            // 关键：同时将目标位置、Ramper起始位置以及速度目标全部清零，消除误差阶跃，杜绝标零瞬间电机暴冲与卡顿！
+            tmc6460_writeRegister(MOTOR_IC_ID, TMC6460_FOC_PID_POSITION_TARGET, 0);
+            tmc6460_writeRegister(MOTOR_IC_ID, 0x1D1 /* TMC6460_RAMPER_POSITION */, 0);
+            tmc6460_writeRegister(MOTOR_IC_ID, TMC6460_FOC_PID_VELOCITY_TARGET, 0);
             break;
         }
         

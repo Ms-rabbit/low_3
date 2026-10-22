@@ -17,9 +17,34 @@ extern "C" {
 #define CMD_FORCE_CTRL          0x03
 #define CMD_ZERO_CALIB          0x04
 #define CMD_ZEROING             0x04
+#define CMD_GRASP_CTRL          0x05
+#define CMD_PARAM_READ          0x06
+#define CMD_PARAM_WRITE         0x07
+#define CMD_VERSION_QUERY       0x10
+#define CMD_CALIB_ACK           0x11
 #define CMD_STATUS_FEEDBACK     0x12
 #define CMD_FAULT_LIST_REPORT   0x13 /* 新增：多故障并发列表查询/上报 (IR-12-003) */
 #define CMD_FAULT_SNAPSHOT_READ 0x14 /* 新增：历史故障快照读取 (IR-12-005 / 3.14.4) */
+#define CMD_RAW_DEBUG_FEEDBACK  0x15 /* 新增：科研调试原始裸数据上报 (46B) */
+#define CMD_PARAM_ACK           0x16 /* 新增：参数读写应答帧 */
+
+/* 参数 ID 枚举 (CMD_PARAM_READ / CMD_PARAM_WRITE) */
+#define PARAM_ID_TELEMETRY_PERIOD   0x01 /* 上报周期 (单位: ms) */
+#define PARAM_ID_TELEMETRY_MODE     0x02 /* 上报数据类型 (1:观看, 2:调试, 3:交替) */
+#define PARAM_ID_COMM_TIMEOUT_LIMIT 0x03 /* 通信超时判定阈值 (单位: ms) */
+#define PARAM_ID_TIMEOUT_POLICY     0x04 /* 超时安全策略 (0:失能释放, 1:保持姿态) */
+#define PARAM_ID_FORCE_LIMIT_ALL    0x10 /* 最大夹持力上限 (mN) */
+#define PARAM_ID_FORCE_KP_ALL       0x11 /* 力控刚度 (0.01 N/°) */
+#define PARAM_ID_FORCE_SENS_ALL     0x12 /* 微力灵敏度 (mN) */
+#define PARAM_ID_SAVE_TO_FLASH      0xFF /* 参数固化保存 */
+
+/* 遥测数据流模式 */
+#define TELEMETRY_MODE_OBSERVE      1 /* 实际物理数据 (角度°/接触力N/电流mA) */
+#define TELEMETRY_MODE_RAW_DEBUG    2 /* 科研调试原始裸数据 (霍尔cts/裸ADC/脉冲) */
+#define TELEMETRY_MODE_ALTERNATE    3 /* 双模式交替轮询 */
+
+#define DATA_TYPE_OBSERVE           0x01
+#define DATA_TYPE_RAW_DEBUG         0x02
 
 /* System Control Values */
 #define SYS_CTRL_DISABLE        0x00
@@ -109,11 +134,51 @@ typedef struct {
     int16_t  cur_p[5];
     int16_t  cur_i[5];
     uint16_t temp[5];    /* 温度 */
-    uint16_t strain1[3]; /* 弯曲应变片1 */
-    uint16_t strain2[3]; /* 弯曲应变片2 */
+    int16_t  strain1[3]; /* 弯曲应变片1 */
+    int16_t  strain2[3]; /* 弯曲应变片2 */
     uint8_t  rgb_state;  /* 主控RGB状态 */
     uint8_t  pump_state; /* 主控水泵状态 */
+    uint16_t mag_raw[5]; /* 5关节磁编码 (0..2: 弯曲手指 KTH7823 芯片磁编码原始16位计数值; 3..4: 侧摆角度 0.01°) */
 } Ack_Status_Payload_t;
+
+/* CMD_RAW_DEBUG_FEEDBACK = 0x15: 科研调试原始数据报文载荷 (定长 46 字节) */
+typedef struct {
+    uint8_t  data_type;         /* 0x02: 科研调试原始数据区分位 (DataTypeRawDebug) */
+    uint8_t  reserved;          /* 预留字节 (0x00) */
+    uint16_t raw_hall[5];       /* 5 路原始霍尔 (0..2: Bend KTH7823 raw counts, 3..4: Wave 原始编码) */
+    int16_t  raw_strain1[3];    /* 3 弯曲指原始应变片 S1 裸读数 */
+    int16_t  raw_strain2[3];    /* 3 弯曲指原始应变片 S2 裸读数 */
+    int32_t  motor_pos[3];      /* 3 弯曲指 TMC6460 32位电机内部位置 */
+    int16_t  motor_tqe[3];      /* 3 弯曲指 TMC6460 原始力矩 Iq */
+    uint16_t wave_raw_temp[2];  /* 2 侧摆指 NTC 12位裸 ADC 读数 */
+} Ack_RawDebug_Payload_t;
+
+/* CMD_PARAM_WRITE = 0x07: 参数写入载荷 (5 字节) */
+typedef struct {
+    uint8_t param_id;
+    int32_t param_val;
+} Cmd_ParamWrite_Payload_t;
+
+/* CMD_PARAM_READ = 0x06: 参数读取载荷 (1 字节) */
+typedef struct {
+    uint8_t param_id;
+} Cmd_ParamRead_Payload_t;
+
+/* CMD_PARAM_ACK = 0x16: 参数读写应答载荷 (6 字节) */
+typedef struct {
+    uint8_t param_id;
+    uint8_t status;     /* 0x00: OK, 0x01: Error */
+    int32_t param_val;
+} Ack_Param_Payload_t;
+
+/* CMD_VERSION_QUERY = 0x10 回包载荷 */
+typedef struct {
+    uint8_t  hw_ver[3];     /* 硬件版本 [Major, Minor, Patch] */
+    uint8_t  fw_ver[3];     /* 固件版本 [Major, Minor, Patch] */
+    uint8_t  dev_type;      /* 设备类型 (0x01) */
+    char     build_date[12];/* "Mmm dd yyyy" */
+    char     build_time[9]; /* "hh:mm:ss" */
+} Ack_Version_Payload_t;
 
 #pragma pack(pop)
 
@@ -175,13 +240,17 @@ typedef struct {
     int16_t  cur_p[5];       /* 实际关节角度，单位 0.01° */
     int16_t  cur_i[5];       /* 实际关节电流，单位 mA */
     uint16_t temp[5];        /* 温度 */
-    uint16_t strain1[3];     /* 弯曲应变片1 */
-    uint16_t strain2[3];     /* 弯曲应变片2 */
+    int16_t  strain1[3];     /* 弯曲应变片1 */
+    int16_t  strain2[3];     /* 弯曲应变片2 */
     uint8_t  rgb_state;      /* 主控RGB状态 */
     uint8_t  pump_state;     /* 主控水泵状态 */
     uint16_t fault_code;     /* [3.14] 当前最高优先级故障码 (BR-GL-063~078) */
     uint8_t  fault_level;    /* [IR-12-002] 致命等级 (0:INFO, 1:WARN, 2:FAULT, 3:FATAL) */
     uint8_t  fault_joint_id; /* [IR-12-002] 故障关节/通道号 (0:整机, 1~5:J1~J5) */
+    uint16_t mag_raw[5];     /* 5关节磁编码 (0..2: KTH7823 芯片计数值, 3..4: 侧摆角度) */
+    int32_t  motor_pos[3];   /* 3 弯曲指 TMC6460 32位电机原始内部位置 */
+    int16_t  motor_tqe[3];   /* 3 弯曲指 TMC6460 原始力矩 Iq */
+    uint16_t wave_raw_temp[2];/* 2 侧摆指 NTC 12位裸 ADC 读数 */
 } Fb_Snapshot_t;
 
 /* ============================================================
@@ -216,6 +285,14 @@ void Protocol_SendPacket(uint8_t *data, uint16_t len);
 
 /** 内部接口：在协议解析完成后自动发送状态回包（USB中断上下文调用）*/
 void Protocol_SendStatusFeedback(void);
+void Protocol_SendRawDebugFeedback(void);
+void Protocol_SendTelemetry(void);
+void Protocol_SendParamAck(const Ack_Param_Payload_t *ack);
+void Protocol_SendVersionInfo(void);
+
+/** 遥测上报模式 (1: 观看, 2: 调试, 3: 交替) 与上报周期 (ms) */
+extern volatile uint8_t  g_telemetry_mode;
+extern volatile uint16_t g_telemetry_period_ms;
 
 /** 置零指令触发标志与目标节点 (由USB接收置位，主循环/运动规划任务读取并清零) */
 extern volatile uint8_t g_zero_calib_trigger;

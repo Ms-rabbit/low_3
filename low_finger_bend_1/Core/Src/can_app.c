@@ -115,6 +115,7 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
                 {
                     // 收到置零报文，下发置零模式命令
                     TMC_Set_Motor_Cmd(MOTOR_MODE_ZEROING, 0.0f);
+                    g_kth7823_offset = g_hall_angle; // 直接使用主循环已采样的霍尔值，避免在CAN中断内直接发起SPI读取抢占总线
                     // BR-GL-063: 重新零点标定，校验霍尔正常后清除故障
                     kth7823_clear_fault();
                     if (g_hall_fault_status == HALL_FAULT_NONE) {
@@ -166,7 +167,10 @@ void CAN_Send_Sensor_FB(void)
     // 获取传感器数据并强制转换为 16 位整型
     int16_t strain1 = (int16_t)Strains_GetFilteredValue(&hstrains1);
     int16_t strain2 = (int16_t)Strains_GetFilteredValue(&hstrains2);
-    int16_t angle = (int16_t)g_hall_angle;
+    int32_t angle_diff = (int32_t)g_hall_angle - (int32_t)g_kth7823_offset;
+    while (angle_diff > 32767) angle_diff -= 65536;
+    while (angle_diff < -32768) angle_diff += 65536;
+    int16_t angle = (int16_t)angle_diff;
     int16_t temp = (int16_t)Temperature_GetFiltered();
 
     // 存入 TxData (小端模式存储)
@@ -182,6 +186,10 @@ void CAN_Send_Sensor_FB(void)
     TxData[6] = temp & 0xFF;
     TxData[7] = (temp >> 8) & 0xFF;
 
+    {
+        uint32_t wait_count = 1000;
+        while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan1) == 0) && (--wait_count > 0)) { __NOP(); }
+    }
     HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan1, &TxHeader, TxData);
 }
 
@@ -225,6 +233,10 @@ void CAN_Send_Motor_State_FB(void)
     // Bit 1 标识霍尔传感器故障状态 (不改变原有 24 字节报文结构)
     TxData[21] = (g_hall_fault_status != HALL_FAULT_NONE) ? 0x02U : 0x00U; 
 
+    {
+        uint32_t wait_count = 1000;
+        while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan1) == 0) && (--wait_count > 0)) { __NOP(); }
+    }
     HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan1, &TxHeader, TxData);
 }
 
@@ -261,6 +273,10 @@ void CAN_Send_Fault_Code(uint16_t fault_code, uint8_t fault_level, uint8_t sub_r
     TxData[6] = sub_reason;
     TxData[7] = (uint8_t)((int16_t)Temperature_GetFiltered() & 0xFF);
 
+    {
+        uint32_t wait_count = 1000;
+        while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan1) == 0) && (--wait_count > 0)) { __NOP(); }
+    }
     HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan1, &TxHeader, TxData);
 }
 
@@ -297,5 +313,9 @@ void CAN_Send_Error_Code(uint16_t error_code, uint8_t fault_level, uint8_t sub_r
     TxData[6] = sub_reason;
     TxData[7] = (uint8_t)((int16_t)Temperature_GetFiltered() & 0xFF);
 
+    {
+        uint32_t wait_count = 1000;
+        while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan1) == 0) && (--wait_count > 0)) { __NOP(); }
+    }
     HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan1, &TxHeader, TxData);
 }

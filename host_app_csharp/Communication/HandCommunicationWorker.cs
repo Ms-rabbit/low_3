@@ -33,7 +33,6 @@ public sealed class HandCommunicationWorker : IDisposable
     // 最新目标角度缓存 (5 关节: 0..2 弯曲, 3..4 侧摆)
     private readonly short[] _latestTargets = new short[5];
     private readonly object _targetsLock = new();
-    private volatile bool _hasValidTargets = false;
 
     // 控制模式 (默认位置模式 0x01)
     private volatile byte _ctrlMode = ProtocolConstants.CtrlModePosition;
@@ -46,6 +45,10 @@ public sealed class HandCommunicationWorker : IDisposable
     // 事件通知
     public event Action<bool>? ConnectionChanged;
     public event Action<HandStatusFeedback>? FeedbackReceived;
+    public event Action<HandRawDebugFeedback>? RawDebugReceived;
+    public event Action<VersionInfoFeedback>? VersionInfoReceived;
+    public event Action<CalibAckFeedback>? CalibAckReceived;
+    public event Action<ParamAckFeedback>? ParamAckReceived;
     public event Action<string>? LogMessage;
 
     public bool IsConnected => ActiveChannel == CommunicationChannel.WebSocket 
@@ -166,7 +169,6 @@ public sealed class HandCommunicationWorker : IDisposable
     /// </summary>
     public void SetTargets(short[] targets, byte? ctrlMode = null)
     {
-        _hasValidTargets = true;
         if (ctrlMode.HasValue)
         {
             _ctrlMode = ctrlMode.Value;
@@ -242,6 +244,60 @@ public sealed class HandCommunicationWorker : IDisposable
     }
 
     /// <summary>
+    /// 投递预设手势抓取控制指令 (CMD_GRASP_CTRL = 0x05)
+    /// </summary>
+    public void PostGraspCtrl(byte graspMode, ushort speedPct = 50, ushort maxForceMn = 5000)
+    {
+        byte[] frame = ProtocolCodec.BuildGraspCtrlFrame(graspMode, speedPct, maxForceMn);
+        _priorityCommandQueue.Enqueue(frame);
+    }
+
+    /// <summary>
+    /// 投递标定扩展指令 (CMD_ZERO_CALIB = 0x04, 支持霍尔标零与应变片去皮)
+    /// </summary>
+    public void PostZeroCalibEx(byte nodeId, byte calibType)
+    {
+        byte[] frame = ProtocolCodec.BuildZeroCalibExFrame(nodeId, calibType);
+        _priorityCommandQueue.Enqueue(frame);
+    }
+
+    /// <summary>
+    /// 投递参数读取指令 (CMD_PARAM_READ = 0x06)
+    /// </summary>
+    public void PostParamRead(byte paramId)
+    {
+        byte[] frame = ProtocolCodec.BuildParamReadFrame(paramId);
+        _priorityCommandQueue.Enqueue(frame);
+    }
+
+    /// <summary>
+    /// 投递参数配置指令 (CMD_PARAM_WRITE = 0x07)
+    /// </summary>
+    public void PostParamWrite(byte paramId, int paramVal)
+    {
+        byte[] frame = ProtocolCodec.BuildParamWriteFrame(paramId, paramVal);
+        _priorityCommandQueue.Enqueue(frame);
+    }
+
+    /// <summary>
+    /// 投递将配置参数固化至 Flash 指令 (0xFF)
+    /// </summary>
+    public void PostSaveParamsToFlash()
+    {
+        byte[] frame = ProtocolCodec.BuildSaveParamsToFlashFrame();
+        _priorityCommandQueue.Enqueue(frame);
+    }
+
+    /// <summary>
+    /// 投递版本信息查询指令 (CMD_VERSION_QUERY = 0x10)
+    /// </summary>
+    public void PostVersionQuery()
+    {
+        byte[] frame = ProtocolCodec.BuildVersionQueryFrame();
+        _priorityCommandQueue.Enqueue(frame);
+    }
+
+    /// <summary>
     /// 软件急停控制 (FR007: 支持减速平稳停机 / 快速停机)
     /// </summary>
     /// <param name="stopMode">0: 减速平稳停机 (StopModeSmooth), 1: 快速停机 (StopModeFast)</param>
@@ -294,13 +350,13 @@ public sealed class HandCommunicationWorker : IDisposable
                 }
             }
 
-            // 2. 准备本周期下发的 64 字节报文
+            // 2. 准备本周期下发的 64 字节报文 (恒定 40Hz 心跳帧驱动，激活下位机应答机制)
             byte[]? frameToSend = null;
             if (_priorityCommandQueue.TryDequeue(out var priorityFrame))
             {
                 frameToSend = priorityFrame;
             }
-            else if (_hasValidTargets)
+            else
             {
                 short[] currentTargets = new short[5];
                 lock (_targetsLock)
@@ -316,13 +372,60 @@ public sealed class HandCommunicationWorker : IDisposable
                 _hidService.WriteReport(frameToSend);
             }
 
-            // 4. 读取下位机 47 字节高频遥测回包 (20ms 超时)
-            byte[]? readBuffer = _hidService.ReadReport(20);
+            // 4. 读取下位机定长 64 字节回包并根据功能码精准分流分发 (适当放宽超时至35ms，容忍Windows调度抖动，收到时会立即返回)
+            byte[]? readBuffer = _hidService.ReadReport(35);
             if (readBuffer != null && readBuffer.Length > 0)
             {
-                if (ProtocolCodec.TryParseFeedback(readBuffer, out var feedback) && feedback != null)
+                ReadOnlySpan<byte> span = readBuffer;
+                if (span.Length > 2 && span[0] == 0x00 && span[1] == 0xAA && span[2] == 0x55)
                 {
-                    FeedbackReceived?.Invoke(feedback);
+                    span = span.Slice(1);
+                }
+                else if (span.Length > 0 && span[0] == 0x00 && span.Length >= 65)
+                {
+                    span = span.Slice(1);
+                }
+
+                if (span.Length >= 4)
+                {
+                    byte cmd = span[3];
+                    switch (cmd)
+                    {
+                        case ProtocolConstants.CmdStatusFeedback:
+                            if (ProtocolCodec.TryParseFeedback(span, out var feedback) && feedback != null)
+                            {
+                                FeedbackReceived?.Invoke(feedback);
+                            }
+                            break;
+
+                        case ProtocolConstants.CmdRawDebugFeedback:
+                            if (ProtocolCodec.TryParseRawDebugFeedback(span, out var rawFb) && rawFb != null)
+                            {
+                                RawDebugReceived?.Invoke(rawFb);
+                            }
+                            break;
+
+                        case ProtocolConstants.CmdVersionQuery:
+                            if (ProtocolCodec.TryParseVersionInfo(span, out var verInfo) && verInfo != null)
+                            {
+                                VersionInfoReceived?.Invoke(verInfo);
+                            }
+                            break;
+
+                        case ProtocolConstants.CmdCalibAck:
+                            if (ProtocolCodec.TryParseCalibAck(span, out var calibAck) && calibAck != null)
+                            {
+                                CalibAckReceived?.Invoke(calibAck);
+                            }
+                            break;
+
+                        case ProtocolConstants.CmdParamAck:
+                            if (ProtocolCodec.TryParseParamAck(span, out var paramAck) && paramAck != null)
+                            {
+                                ParamAckReceived?.Invoke(paramAck);
+                            }
+                            break;
+                    }
                 }
             }
 

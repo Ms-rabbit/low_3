@@ -220,23 +220,23 @@ public sealed class WebSocketHandService : IDisposable
                     }
                 }
 
-                ushort[] strain1 = new ushort[3];
+                short[] strain1 = new short[3];
                 if (root.TryGetProperty("strain1", out var st1Prop) && st1Prop.ValueKind == JsonValueKind.Array)
                 {
                     int i = 0;
                     foreach (var elem in st1Prop.EnumerateArray())
                     {
-                        if (i < 3) strain1[i++] = Protocols.ProtocolCodec.NormalizeStrainToBaseline2048(elem.GetInt16());
+                        if (i < 3) strain1[i++] = elem.GetInt16();
                     }
                 }
 
-                ushort[] strain2 = new ushort[3];
+                short[] strain2 = new short[3];
                 if (root.TryGetProperty("strain2", out var st2Prop) && st2Prop.ValueKind == JsonValueKind.Array)
                 {
                     int i = 0;
                     foreach (var elem in st2Prop.EnumerateArray())
                     {
-                        if (i < 3) strain2[i++] = Protocols.ProtocolCodec.NormalizeStrainToBaseline2048(elem.GetInt16());
+                        if (i < 3) strain2[i++] = elem.GetInt16();
                     }
                 }
 

@@ -1083,7 +1083,6 @@ void FaultError_ClearHallFaultOnZeroing(uint8_t joint_ch_id)
 
 uint8_t FaultError_CheckStrainSensors(uint32_t current_tick)
 {
-    static uint8_t s_strain_disconnect_cnt[3] = {0};
     static uint8_t s_strain_saturate_cnt[3]   = {0};
     uint8_t severe_mask = 0U;
 
@@ -1111,40 +1110,12 @@ uint8_t FaultError_CheckStrainSensors(uint32_t current_tick)
 
         /* 2. 主控端双重校验：当节点在线时，检查反馈的 Strain1 / Strain2 原始采样值 */
         if (g_BendNodes[i].LastUpdateTick != 0U && (current_tick - g_BendNodes[i].LastUpdateTick <= 2000U)) {
-            uint16_t s1 = g_BendNodes[i].Strain1;
-            uint16_t s2 = g_BendNodes[i].Strain2;
+            int16_t s1 = g_BendNodes[i].Strain1;
+            int16_t s2 = g_BendNodes[i].Strain2;
+            int16_t abs_s1 = (s1 >= 0) ? s1 : -s1;
+            int16_t abs_s2 = (s2 >= 0) ? s2 : -s2;
 
-            /* 判定极值断路/短路 (< 25 或 > 4070) */
-            uint8_t raw_disconnect = 0U;
-            uint8_t raw_saturate   = 0U;
-
-            /* 对于 J3 (i=2)，已知硬件 S2 通道损坏，只校验 S1 */
-            if (i == 2U) {
-                if (s1 < 25U || s1 > 4070U) {
-                    raw_disconnect = 1U;
-                } else if ((s1 > 25U && s1 <= 80U) || (s1 >= 4015U && s1 < 4070U)) {
-                    raw_saturate = 1U;
-                }
-            } else {
-                if ((s1 < 25U || s1 > 4070U) && (s2 < 25U || s2 > 4070U)) {
-                    raw_disconnect = 1U; /* 双通道均开路/短路极值 */
-                } else if ((s1 > 25U && s1 <= 80U) || (s1 >= 4015U && s1 < 4070U) ||
-                           (s2 > 25U && s2 <= 80U) || (s2 >= 4015U && s2 < 4070U)) {
-                    raw_saturate = 1U;
-                }
-            }
-
-            if (raw_disconnect) {
-                if (s_strain_disconnect_cnt[i] < 20U) s_strain_disconnect_cnt[i]++;
-                if (s_strain_disconnect_cnt[i] >= 10U) {
-                    is_disconnect = 1U;
-                    sub_reason |= 0x01U;
-                }
-            } else {
-                s_strain_disconnect_cnt[i] = 0U;
-            }
-
-            if (raw_saturate) {
+            if (abs_s1 >= 3800 || (i != 2U && abs_s2 >= 3800)) {
                 if (s_strain_saturate_cnt[i] < 20U) s_strain_saturate_cnt[i]++;
                 if (s_strain_saturate_cnt[i] >= 10U) {
                     is_saturate = 1U;
@@ -1155,7 +1126,7 @@ uint8_t FaultError_CheckStrainSensors(uint32_t current_tick)
             }
         }
 
-        /* 3. 故障上报与数据有效性拦截 */
+        /* 3. �����ϱ���������Ч������ */
         if (is_disconnect) {
             severe_mask |= (uint8_t)(1U << i);
             g_FaultErrMgr.fault_cat_sensor.strain_sub_reason[i] |= sub_reason;
@@ -1181,4 +1152,3 @@ uint8_t FaultError_CheckStrainSensors(uint32_t current_tick)
 
     return severe_mask;
 }
-

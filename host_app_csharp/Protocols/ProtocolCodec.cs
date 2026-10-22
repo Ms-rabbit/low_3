@@ -1,5 +1,6 @@
 using System;
 using System.Buffers.Binary;
+using System.Text;
 using HandHostApp.Protocols.Models;
 
 namespace HandHostApp.Protocols;
@@ -42,8 +43,6 @@ public static class ProtocolCodec
     /// <summary>
     /// 组装系统伺服控制报文 (CMD_SYS_CTRL = 0x01)
     /// </summary>
-    /// <param name="sysCtrl">0x00: 失能; 0x01: 使能; 0x02: 清错; 0x03: 急停</param>
-    /// <param name="jointMask">0x1F 或 0x00: 全部关节; Bit 0~4: 指定 J1~J5 独立控制</param>
     public static byte[] BuildSysCtrlFrame(byte sysCtrl, byte jointMask = ProtocolConstants.JointMaskAll)
     {
         Span<byte> payload = stackalloc byte[ProtocolConstants.LenSysCtrl];
@@ -55,8 +54,6 @@ public static class ProtocolCodec
     /// <summary>
     /// 组装急停控制报文 (CMD_SYS_CTRL = 0x01, sysCtrl = 0x03, FR007)
     /// </summary>
-    /// <param name="stopMode">0: 减速平稳停机 (StopModeSmooth); 1: 快速停机 (StopModeFast)</param>
-    /// <param name="jointMask">0x1F 或 0x00: 全部关节</param>
     public static byte[] BuildEmergencyStopFrame(byte stopMode = ProtocolConstants.StopModeSmooth, byte jointMask = ProtocolConstants.JointMaskAll)
     {
         Span<byte> payload = stackalloc byte[ProtocolConstants.LenSysCtrlWithMode];
@@ -69,8 +66,6 @@ public static class ProtocolCodec
     /// <summary>
     /// 组装 5 自由度目标控制报文 (CMD_TARGET_CTRL = 0x02)
     /// </summary>
-    /// <param name="ctrlMode">0x01: 位置控制; 0x02: 柔顺控制</param>
-    /// <param name="targets">5 关节目标值: 0..2 为弯曲脉冲，3..4 为侧摆角度 (0.01°)</param>
     public static byte[] BuildTargetCtrlFrame(byte ctrlMode, short[] targets)
     {
         Span<byte> payload = stackalloc byte[ProtocolConstants.LenTargetCtrl];
@@ -88,11 +83,6 @@ public static class ProtocolCodec
     /// <summary>
     /// 组装力控参数与场景配置报文 (CMD_FORCE_CTRL = 0x03, FR-FC-006)
     /// </summary>
-    /// <param name="jointMask">目标关节掩码: Bit 0..2 对应 J1..J3, 0x07 为全部弯曲关节</param>
-    /// <param name="maxForceMn">最大夹持力限制 (单位: mN, 范围 200~20000mN, 即 0.2N~20.0N)</param>
-    /// <param name="stiffnessKp">虚拟力控刚度 (单位: 0.01 N/°, 范围 10~500, 即 0.10~5.00 N/°)</param>
-    /// <param name="sensitivityMn">微力接触响应灵敏度 (单位: mN, 范围 20~500mN, 即 0.02N~0.50N)</param>
-    /// <param name="saveToFlash">是否固化保存</param>
     public static byte[] BuildForceCtrlFrame(byte jointMask, ushort maxForceMn, ushort stiffnessKp, ushort sensitivityMn, bool saveToFlash = false)
     {
         Span<byte> payload = stackalloc byte[ProtocolConstants.LenForceCtrl];
@@ -107,7 +97,6 @@ public static class ProtocolCodec
     /// <summary>
     /// 组装绝对零位标定报文 (CMD_ZERO_CALIB = 0x04)
     /// </summary>
-    /// <param name="nodeId">0x00: 全手广播标零; 1~5: 指定单关节标零</param>
     public static byte[] BuildZeroCalibFrame(byte nodeId = 0)
     {
         Span<byte> payload = stackalloc byte[ProtocolConstants.LenZeroCalib];
@@ -116,13 +105,71 @@ public static class ProtocolCodec
     }
 
     /// <summary>
-    /// 解析 47 字节状态遥测上报帧 (CMD_STATUS_FEEDBACK = 0x12)
+    /// 组装标定指令扩展报文 (CMD_ZERO_CALIB = 0x04, 支持霍尔标零与应变片去皮)
     /// </summary>
-    public static bool TryParseFeedback(ReadOnlySpan<byte> rawData, out HandStatusFeedback? feedback)
+    public static byte[] BuildZeroCalibExFrame(byte nodeId, byte calibType)
     {
-        feedback = null;
+        Span<byte> payload = stackalloc byte[ProtocolConstants.LenZeroCalibEx];
+        payload[0] = nodeId;
+        payload[1] = calibType;
+        return PackFrame(ProtocolConstants.CmdZeroCalib, payload);
+    }
 
-        // 若 Windows HID 驱动前缀了 0x00 Report ID，自动剥离首字节
+    /// <summary>
+    /// 组装抓取控制指令 (CMD_GRASP_CTRL = 0x05)
+    /// </summary>
+    public static byte[] BuildGraspCtrlFrame(byte graspMode, ushort speedPct = 50, ushort maxForceMn = 5000)
+    {
+        Span<byte> payload = stackalloc byte[ProtocolConstants.LenGraspCtrl];
+        payload[0] = graspMode;
+        BinaryPrimitives.WriteUInt16LittleEndian(payload.Slice(1, 2), speedPct);
+        BinaryPrimitives.WriteUInt16LittleEndian(payload.Slice(3, 2), maxForceMn);
+        return PackFrame(ProtocolConstants.CmdGraspCtrl, payload);
+    }
+
+    /// <summary>
+    /// 组装参数读取指令 (CMD_PARAM_READ = 0x06)
+    /// </summary>
+    public static byte[] BuildParamReadFrame(byte paramId)
+    {
+        Span<byte> payload = stackalloc byte[ProtocolConstants.LenParamRead];
+        payload[0] = paramId;
+        return PackFrame(ProtocolConstants.CmdParamRead, payload);
+    }
+
+    /// <summary>
+    /// 组装参数写入指令 (CMD_PARAM_WRITE = 0x07)
+    /// </summary>
+    public static byte[] BuildParamWriteFrame(byte paramId, int paramVal)
+    {
+        Span<byte> payload = stackalloc byte[ProtocolConstants.LenParamWrite];
+        payload[0] = paramId;
+        BinaryPrimitives.WriteInt32LittleEndian(payload.Slice(1, 4), paramVal);
+        return PackFrame(ProtocolConstants.CmdParamWrite, payload);
+    }
+
+    /// <summary>
+    /// 组装保存所有参数到 Flash 指令
+    /// </summary>
+    public static byte[] BuildSaveParamsToFlashFrame()
+    {
+        return BuildParamWriteFrame(ProtocolConstants.ParamIdSaveToFlash, 1);
+    }
+
+    /// <summary>
+    /// 组装固件/硬件版本查询指令 (CMD_VERSION_QUERY = 0x10)
+    /// </summary>
+    public static byte[] BuildVersionQueryFrame()
+    {
+        return PackFrame(ProtocolConstants.CmdVersionQuery, ReadOnlySpan<byte>.Empty);
+    }
+
+    /// <summary>
+    /// 预处理并校验基本报文格式与 CRC
+    /// </summary>
+    private static bool TryValidateFrame(ref ReadOnlySpan<byte> rawData, byte expectedCmd, out byte length)
+    {
+        length = 0;
         if (rawData.Length > 2 && rawData[0] == 0x00 && rawData[1] == 0xAA && rawData[2] == 0x55)
         {
             rawData = rawData.Slice(1);
@@ -132,131 +179,153 @@ public static class ProtocolCodec
             rawData = rawData.Slice(1);
         }
 
-        if (rawData.Length < ProtocolConstants.MinFeedbackFrameLength)
-        {
-            return false;
-        }
+        if (rawData.Length < 6) return false;
 
-        // 1. 校验同步帧头 0x55AA
         ushort header = BinaryPrimitives.ReadUInt16LittleEndian(rawData.Slice(0, 2));
-        if (header != ProtocolConstants.ProtocolHeader)
-        {
-            return false;
-        }
+        if (header != ProtocolConstants.ProtocolHeader) return false;
 
-        // 2. 校验长度与功能码
-        byte length = rawData[2];
+        length = rawData[2];
         byte command = rawData[3];
+        if (command != expectedCmd) return false;
 
-        if (command != ProtocolConstants.CmdStatusFeedback || 
-            (length != ProtocolConstants.LenStatusFeedback && length != ProtocolConstants.LenStatusFeedbackExtended))
-        {
-            return false;
-        }
-
-        // 3. 校验 CRC16-Modbus
         int bodyLength = 4 + length;
-        if (rawData.Length < bodyLength + 2)
-        {
-            return false;
-        }
+        if (rawData.Length < bodyLength + 2) return false;
 
         ushort receivedCrc = BinaryPrimitives.ReadUInt16LittleEndian(rawData.Slice(bodyLength, 2));
         ushort expectedCrc = Crc16Modbus.Compute(rawData.Slice(0, bodyLength));
 
-        // 严格匹配完整 CRC16；若遇到固件协议栈特定版本未刷新的情况，兼容低字节一致
-        if (receivedCrc != expectedCrc && (receivedCrc & 0xFF) != (expectedCrc & 0xFF))
+        return (receivedCrc == expectedCrc) || ((receivedCrc & 0xFF) == (expectedCrc & 0xFF));
+    }
+
+    /// <summary>
+    /// 解析直接观看状态遥测上报帧 (CMD_STATUS_FEEDBACK = 0x12)
+    /// 支持 V2 (55B，含区分位/预留位/目标角度/接触力/板温) 及向下兼容历史 47B/57B 报文
+    /// </summary>
+    public static bool TryParseFeedback(ReadOnlySpan<byte> rawData, out HandStatusFeedback? feedback)
+    {
+        feedback = null;
+        if (!TryValidateFrame(ref rawData, ProtocolConstants.CmdStatusFeedback, out byte length))
         {
             return false;
         }
 
-        // 4. 解析载荷字段
         ReadOnlySpan<byte> payload = rawData.Slice(4, length);
 
-        byte sysState = payload[0];
-        ushort errCode = BinaryPrimitives.ReadUInt16LittleEndian(payload.Slice(1, 2));
-
+        byte dataType = ProtocolConstants.DataTypeObserve;
+        byte reserved = 0x00;
+        byte sysState;
+        ushort errCode;
+        short[] targetAnglesRaw = new short[5];
+        double[] targetAnglesDeg = new double[5];
         short[] anglesRaw = new short[5];
         double[] anglesDeg = new double[5];
-        for (int i = 0; i < 5; i++)
-        {
-            anglesRaw[i] = BinaryPrimitives.ReadInt16LittleEndian(payload.Slice(3 + i * 2, 2));
-            anglesDeg[i] = anglesRaw[i] / 100.0;
-        }
-
         short[] currents = new short[5];
-        for (int i = 0; i < 5; i++)
-        {
-            currents[i] = BinaryPrimitives.ReadInt16LittleEndian(payload.Slice(13 + i * 2, 2));
-        }
-
         ushort[] tempsRaw = new ushort[5];
         double[] tempsDegC = new double[5];
-        for (int i = 0; i < 5; i++)
-        {
-            tempsRaw[i] = BinaryPrimitives.ReadUInt16LittleEndian(payload.Slice(23 + i * 2, 2));
-            tempsDegC[i] = tempsRaw[i] / 10.0;
-        }
-
-        ushort[] strain1 = new ushort[3];
-        for (int i = 0; i < 3; i++)
-        {
-            short raw1 = BinaryPrimitives.ReadInt16LittleEndian(payload.Slice(33 + i * 2, 2));
-            strain1[i] = NormalizeStrainToBaseline2048(raw1);
-        }
-
-        ushort[] strain2 = new ushort[3];
-        for (int i = 0; i < 3; i++)
-        {
-            short raw2 = BinaryPrimitives.ReadInt16LittleEndian(payload.Slice(39 + i * 2, 2));
-            strain2[i] = NormalizeStrainToBaseline2048(raw2);
-        }
-
-        byte rgbState = payload[45];
-        byte pumpState = payload[46];
-
-        // 5. 解析/还原 5 关节芯片磁编码器绝对物理角度 (KTH7823 霍尔磁编码芯片，非电机内部编码器)
+        short[] strain1 = new short[3];
+        short[] strain2 = new short[3];
+        ushort[] contactForcesMn = new ushort[3];
+        double[] forcesN = new double[3];
+        ushort boardTempRaw = 320;
+        double boardTempDegC = 32.0;
+        byte rgbState = 0;
+        byte pumpState = 0;
         ushort[] magEncodersRaw = new ushort[5];
         double[] magEncodersDeg = new double[5];
 
-        if (length >= ProtocolConstants.LenStatusFeedbackExtended)
+        if (length == ProtocolConstants.LenStatusFeedbackV2)
         {
+            // V2 规范 55 字节载荷解析
+            dataType = payload[0];
+            reserved = payload[1];
+            sysState = payload[2];
+            errCode = BinaryPrimitives.ReadUInt16LittleEndian(payload.Slice(3, 2));
+
             for (int i = 0; i < 5; i++)
             {
-                magEncodersRaw[i] = BinaryPrimitives.ReadUInt16LittleEndian(payload.Slice(47 + i * 2, 2));
-                if (i < 3)
-                {
-                    // 弯曲 1~3 关节板 KTH7823 原始 16 位绝对角度码值转换为物理角度
-                    magEncodersDeg[i] = (magEncodersRaw[i] / 65535.0) * 360.0;
-                    if (magEncodersDeg[i] > 180.0) magEncodersDeg[i] -= 360.0;
-                }
-                else
-                {
-                    // 侧摆 4~5 关节板 KTH7823 0.01° 格式
-                    magEncodersDeg[i] = unchecked((short)magEncodersRaw[i]) / 100.0;
-                }
-            }
-        }
-        else
-        {
-            // 兼容标准 47 字节固件: 
-            // 侧摆(J4, J5)硬件原生无电机编码器，其反馈值直接来自于 KTH7823 磁编码芯片
-            // 弯曲(J1~J3)轴端同样装配 KTH7823 磁编码芯片，在此解耦呈现关节轴端实际磁角度
-            for (int i = 0; i < 5; i++)
-            {
+                targetAnglesRaw[i] = BinaryPrimitives.ReadInt16LittleEndian(payload.Slice(5 + i * 2, 2));
+                targetAnglesDeg[i] = targetAnglesRaw[i] / 100.0;
+
+                anglesRaw[i] = BinaryPrimitives.ReadInt16LittleEndian(payload.Slice(15 + i * 2, 2));
+                anglesDeg[i] = anglesRaw[i] / 100.0;
+
+                currents[i] = BinaryPrimitives.ReadInt16LittleEndian(payload.Slice(25 + i * 2, 2));
+
+                tempsRaw[i] = BinaryPrimitives.ReadUInt16LittleEndian(payload.Slice(35 + i * 2, 2));
+                tempsDegC[i] = tempsRaw[i] / 10.0;
+
                 magEncodersDeg[i] = anglesDeg[i];
                 magEncodersRaw[i] = (ushort)Math.Clamp((int)Math.Round(((anglesDeg[i] + 180.0) / 360.0) * 65535.0), 0, 65535);
             }
-        }
 
-        double[] forcesN = new double[3];
-        for (int i = 0; i < 3; i++)
+            for (int i = 0; i < 3; i++)
+            {
+                contactForcesMn[i] = BinaryPrimitives.ReadUInt16LittleEndian(payload.Slice(45 + i * 2, 2));
+                forcesN[i] = Math.Round(contactForcesMn[i] / 1000.0, 3);
+                strain1[i] = (short)(contactForcesMn[i] / 8);
+                strain2[i] = (short)(contactForcesMn[i] / 8);
+            }
+
+            boardTempRaw = BinaryPrimitives.ReadUInt16LittleEndian(payload.Slice(51, 2));
+            boardTempDegC = boardTempRaw / 10.0;
+
+            rgbState = payload[53];
+            pumpState = payload[54];
+        }
+        else
         {
-            short raw1 = BinaryPrimitives.ReadInt16LittleEndian(payload.Slice(33 + i * 2, 2));
-            short raw2 = BinaryPrimitives.ReadInt16LittleEndian(payload.Slice(39 + i * 2, 2));
-            double maxDelta = Math.Max(Math.Abs((double)raw1), Math.Abs((double)raw2));
-            // 1 count ≈ 0.0085 N (8.5 mN)
-            forcesN[i] = Math.Round(maxDelta * 0.0085, 3);
+            // 兼容历史 47 字节与 57 字节报文
+            sysState = payload[0];
+            errCode = BinaryPrimitives.ReadUInt16LittleEndian(payload.Slice(1, 2));
+
+            for (int i = 0; i < 5; i++)
+            {
+                anglesRaw[i] = BinaryPrimitives.ReadInt16LittleEndian(payload.Slice(3 + i * 2, 2));
+                anglesDeg[i] = anglesRaw[i] / 100.0;
+                targetAnglesRaw[i] = anglesRaw[i];
+                targetAnglesDeg[i] = anglesDeg[i];
+                currents[i] = BinaryPrimitives.ReadInt16LittleEndian(payload.Slice(13 + i * 2, 2));
+                tempsRaw[i] = BinaryPrimitives.ReadUInt16LittleEndian(payload.Slice(23 + i * 2, 2));
+                tempsDegC[i] = tempsRaw[i] / 10.0;
+            }
+
+            for (int i = 0; i < 3; i++)
+            {
+                short s1 = BinaryPrimitives.ReadInt16LittleEndian(payload.Slice(33 + i * 2, 2));
+                short s2 = BinaryPrimitives.ReadInt16LittleEndian(payload.Slice(39 + i * 2, 2));
+                strain1[i] = s1;
+                strain2[i] = s2;
+                contactForcesMn[i] = (ushort)Math.Max(0, (int)Math.Max(Math.Abs(s1), Math.Abs(s2)) * 8);
+                forcesN[i] = Math.Round(Math.Max(Math.Abs(s1), Math.Abs(s2)) * 0.0085, 3);
+            }
+
+            rgbState = payload[45];
+            pumpState = payload[46];
+
+            if (length >= ProtocolConstants.LenStatusFeedbackExtended)
+            {
+                for (int i = 0; i < 5; i++)
+                {
+                    magEncodersRaw[i] = BinaryPrimitives.ReadUInt16LittleEndian(payload.Slice(47 + i * 2, 2));
+                    if (i < 3)
+                    {
+                        magEncodersDeg[i] = (magEncodersRaw[i] / 65535.0) * 360.0;
+                        if (magEncodersDeg[i] > 180.0) magEncodersDeg[i] -= 360.0;
+                    }
+                    else
+                    {
+                        magEncodersDeg[i] = unchecked((short)magEncodersRaw[i]) / 100.0;
+                    }
+                }
+            }
+            else
+            {
+                for (int i = 0; i < 5; i++)
+                {
+                    magEncodersDeg[i] = anglesDeg[i];
+                    magEncodersRaw[i] = (ushort)Math.Clamp((int)Math.Round(((anglesDeg[i] + 180.0) / 360.0) * 65535.0), 0, 65535);
+                }
+            }
         }
 
         bool[] isContacted = new bool[3]
@@ -271,13 +340,20 @@ public static class ProtocolCodec
         feedback = new HandStatusFeedback
         {
             Timestamp = DateTime.Now,
+            DataType = dataType,
+            Reserved = reserved,
             SysStateRaw = sysState,
             ErrCode = errCode,
+            TargetAnglesRaw = targetAnglesRaw,
+            TargetAnglesDeg = targetAnglesDeg,
             AnglesRaw = anglesRaw,
             AnglesDeg = anglesDeg,
             CurrentsMa = currents,
             TemperaturesRaw = tempsRaw,
             TemperaturesDegC = tempsDegC,
+            ContactForcesMn = contactForcesMn,
+            BoardTempRaw = boardTempRaw,
+            BoardTempDegC = boardTempDegC,
             Strain1 = strain1,
             Strain2 = strain2,
             RgbState = rgbState,
@@ -293,25 +369,200 @@ public static class ProtocolCodec
     }
 
     /// <summary>
+    /// 解析科研调试原始数据遥测上报帧 (CMD_RAW_DEBUG_FEEDBACK = 0x15, N=46)
+    /// </summary>
+    public static bool TryParseRawDebugFeedback(ReadOnlySpan<byte> rawData, out HandRawDebugFeedback? feedback)
+    {
+        feedback = null;
+        if (!TryValidateFrame(ref rawData, ProtocolConstants.CmdRawDebugFeedback, out byte length))
+        {
+            return false;
+        }
+
+        if (length < ProtocolConstants.LenRawDebugFeedback) return false;
+
+        ReadOnlySpan<byte> payload = rawData.Slice(4, length);
+        byte dataType = payload[0];
+        byte reserved = payload[1];
+
+        ushort[] rawHall = new ushort[5];
+        for (int i = 0; i < 5; i++)
+        {
+            rawHall[i] = BinaryPrimitives.ReadUInt16LittleEndian(payload.Slice(2 + i * 2, 2));
+        }
+
+        short[] rawStrain1 = new short[3];
+        for (int i = 0; i < 3; i++)
+        {
+            rawStrain1[i] = BinaryPrimitives.ReadInt16LittleEndian(payload.Slice(12 + i * 2, 2));
+        }
+
+        short[] rawStrain2 = new short[3];
+        for (int i = 0; i < 3; i++)
+        {
+            rawStrain2[i] = BinaryPrimitives.ReadInt16LittleEndian(payload.Slice(18 + i * 2, 2));
+        }
+
+        int[] motorPosRaw = new int[3];
+        for (int i = 0; i < 3; i++)
+        {
+            motorPosRaw[i] = BinaryPrimitives.ReadInt32LittleEndian(payload.Slice(24 + i * 4, 4));
+        }
+
+        short[] motorTqeRaw = new short[3];
+        for (int i = 0; i < 3; i++)
+        {
+            motorTqeRaw[i] = BinaryPrimitives.ReadInt16LittleEndian(payload.Slice(36 + i * 2, 2));
+        }
+
+        ushort[] waveRawTemp = new ushort[2];
+        waveRawTemp[0] = BinaryPrimitives.ReadUInt16LittleEndian(payload.Slice(42, 2));
+        waveRawTemp[1] = BinaryPrimitives.ReadUInt16LittleEndian(payload.Slice(44, 2));
+
+        feedback = new HandRawDebugFeedback
+        {
+            Timestamp = DateTime.Now,
+            DataType = dataType,
+            Reserved = reserved,
+            RawHall = rawHall,
+            RawStrain1 = rawStrain1,
+            RawStrain2 = rawStrain2,
+            MotorPosRaw = motorPosRaw,
+            MotorTqeRaw = motorTqeRaw,
+            WaveRawTemp = waveRawTemp
+        };
+
+        return true;
+    }
+
+    /// <summary>
+    /// 解析硬件与固件版本查询应答帧 (CMD_VERSION_QUERY = 0x10)
+    /// </summary>
+    public static bool TryParseVersionInfo(ReadOnlySpan<byte> rawData, out VersionInfoFeedback? info)
+    {
+        info = null;
+        if (!TryValidateFrame(ref rawData, ProtocolConstants.CmdVersionQuery, out byte length))
+        {
+            return false;
+        }
+
+        ReadOnlySpan<byte> payload = rawData.Slice(4, length);
+        if (payload.Length < 7) return false;
+
+        string hw = $"v{payload[0]}.{payload[1]}.{payload[2]}";
+        string fw = $"v{payload[3]}.{payload[4]}.{payload[5]}";
+        byte devType = payload[6];
+
+        string buildDate = "";
+        if (payload.Length >= 19)
+        {
+            buildDate = Encoding.ASCII.GetString(payload.Slice(7, Math.Min(12, payload.Length - 7))).TrimEnd('\0', ' ');
+        }
+
+        string buildTime = "";
+        if (payload.Length >= 28)
+        {
+            buildTime = Encoding.ASCII.GetString(payload.Slice(19, Math.Min(9, payload.Length - 19))).TrimEnd('\0', ' ');
+        }
+
+        info = new VersionInfoFeedback
+        {
+            Timestamp = DateTime.Now,
+            HwVersion = hw,
+            FwVersion = fw,
+            DeviceType = devType,
+            BuildDate = buildDate,
+            BuildTime = buildTime
+        };
+
+        return true;
+    }
+
+    /// <summary>
+    /// 解析标定结果应答包 (CMD_CALIB_ACK = 0x11)
+    /// </summary>
+    public static bool TryParseCalibAck(ReadOnlySpan<byte> rawData, out CalibAckFeedback? ack)
+    {
+        ack = null;
+        if (!TryValidateFrame(ref rawData, ProtocolConstants.CmdCalibAck, out byte length))
+        {
+            return false;
+        }
+
+        ReadOnlySpan<byte> payload = rawData.Slice(4, length);
+        if (payload.Length < 3) return false;
+
+        byte cType = payload[0];
+        byte nId = payload[1];
+        byte st = payload[2];
+
+        short[] cVal = new short[5];
+        if (payload.Length >= 13)
+        {
+            for (int i = 0; i < 5; i++)
+            {
+                cVal[i] = BinaryPrimitives.ReadInt16LittleEndian(payload.Slice(3 + i * 2, 2));
+            }
+        }
+
+        ushort err = 0;
+        if (payload.Length >= 15)
+        {
+            err = BinaryPrimitives.ReadUInt16LittleEndian(payload.Slice(13, 2));
+        }
+
+        ack = new CalibAckFeedback
+        {
+            Timestamp = DateTime.Now,
+            CalibType = cType,
+            NodeId = nId,
+            Status = st,
+            CalibVal = cVal,
+            ErrCode = err
+        };
+
+        return true;
+    }
+
+    /// <summary>
+    /// 解析参数读写应答包 (CMD_PARAM_ACK = 0x16)
+    /// </summary>
+    public static bool TryParseParamAck(ReadOnlySpan<byte> rawData, out ParamAckFeedback? ack)
+    {
+        ack = null;
+        if (!TryValidateFrame(ref rawData, ProtocolConstants.CmdParamAck, out byte length))
+        {
+            return false;
+        }
+
+        ReadOnlySpan<byte> payload = rawData.Slice(4, length);
+        if (payload.Length < 6) return false;
+
+        byte pid = payload[0];
+        byte st = payload[1];
+        int val = BinaryPrimitives.ReadInt32LittleEndian(payload.Slice(2, 4));
+
+        ack = new ParamAckFeedback
+        {
+            Timestamp = DateTime.Now,
+            ParamId = pid,
+            Status = st,
+            ParamVal = val
+        };
+
+        return true;
+    }
+
+    /// <summary>
     /// 解码应变片数据并归一化到 2048 基准线
-    /// 下位机当前由于开机自动去皮 Tare 算法，向外发送的是以 0 为静态平衡点的相对差值 (int16)：
-    /// - 未受力静止时为 0 (±少量噪声)
-    /// - 受力按动时：strains2 为正 (>0)，还原后大于 2048；strains1 为负 (<0)，还原后小于 2048
-    /// - 同时兼容下位机直接发送未去皮的 2048 原始 ADC 绝对读数 (1200~2900)
     /// </summary>
     public static ushort NormalizeStrainToBaseline2048(short valSigned)
     {
         ushort valUnsigned = (ushort)valSigned;
-
-        // 若读数已处于正常 2048 附近的 12 位 ADC 物理范围 (1200 ~ 2900)，说明下位机已在 2048 基准下，直接采纳
         if (valUnsigned >= 1200 && valUnsigned <= 2900)
         {
             return valUnsigned;
         }
-
-        // 否则为以 0 为静态平衡点的相对形变差值 (包括负值补码 63000~65535 以及正向小值 0~1000)
-        // 将其还原到 2048 基准线：2048 + signedDelta
-        // 这样静止时稳定在 2048；受力按动时 strains2 > 2048，strains1 < 2048
         int baselineVal = 2048 + valSigned;
         return (ushort)Math.Clamp(baselineVal, 0, 4095);
     }

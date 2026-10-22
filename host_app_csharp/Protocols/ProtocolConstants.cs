@@ -21,7 +21,17 @@ public static class ProtocolConstants
     public const byte CmdTargetCtrl = 0x02;       // 5 轴目标位置控制 (11B)
     public const byte CmdForceCtrl = 0x03;        // 力控参数与场景配置 (8B, FR-FC-006)
     public const byte CmdZeroCalib = 0x04;        // 关节零位标定 (1B)
-    public const byte CmdStatusFeedback = 0x12;   // 状态反馈回传 (47B)
+    public const byte CmdGraspCtrl = 0x05;        // 抓取控制指令
+    public const byte CmdParamRead = 0x06;        // 通用参数读取指令
+    public const byte CmdParamWrite = 0x07;       // 通用参数配置指令
+    public const byte CmdVersionQuery = 0x10;     // 硬件/固件版本查询指令
+    public const byte CmdCalibAck = 0x11;         // 标定结果应答包
+    public const byte CmdStatusFeedback = 0x12;   // 直接观看数据遥测回传 (55B / 47B)
+    public const byte CmdRawDebugFeedback = 0x15; // 科研调试原始数据上报 (46B)
+    public const byte CmdParamAck = 0x16;         // 参数读写应答包
+
+    public const byte DataTypeObserve = 0x01;     // 直接观看业务数据区分码
+    public const byte DataTypeRawDebug = 0x02;    // 科研调试原始数据区分码
 
     // 系统状态控制子命令 (CMD_SYS_CTRL)
     public const byte SysCtrlDisable = 0x00;      // 停机失能 / 卸力
@@ -45,14 +55,45 @@ public static class ProtocolConstants
     public const byte CtrlModePosition = 0x01;    // 位置控制模式
     public const byte CtrlModeCompliance = 0x02;  // 柔顺控制模式
 
+    // 抓取模式定义 (CMD_GRASP_CTRL)
+    public const byte GraspModeRelease  = 0x00; // 全部张开/释放
+    public const byte GraspModePinch    = 0x01; // 两指/三指轻柔捏取
+    public const byte GraspModeFist     = 0x02; // 强力握紧 (握拳)
+    public const byte GraspModeCylinder = 0x03; // 圆柱包络抓取
+    public const byte GraspModeCustom   = 0x04; // 自定义角度抓取
+
+    // 标定类型定义 (CMD_ZERO_CALIB)
+    public const byte CalibTypeHallZero   = 0x01; // 霍尔关节机械零点标定
+    public const byte CalibTypeStrainTare = 0x02; // 应变片力传感器零点去皮标定 (Tare)
+
+    // 参数 ID 枚举 (CMD_PARAM_READ / CMD_PARAM_WRITE)
+    public const byte ParamIdTelemetryPeriod   = 0x01; // 上报周期 (单位: ms)
+    public const byte ParamIdTelemetryMode     = 0x02; // 上报数据类型 (1:观看, 2:调试, 3:交替)
+    public const byte ParamIdCommTimeoutLimit = 0x03; // 通信超时判定阈值 (单位: ms)
+    public const byte ParamIdTimeoutPolicy     = 0x04; // 超时安全策略 (0:失能释放, 1:保持抓取姿态就地锁止)
+    public const byte ParamIdForceLimitAll     = 0x10; // 最大夹持力上限 (mN)
+    public const byte ParamIdForceKpAll        = 0x11; // 力控刚度 (0.01 N/°)
+    public const byte ParamIdForceSensAll      = 0x12; // 微力灵敏度 (mN)
+    public const byte ParamIdBendLimitMin      = 0x20; // 弯曲关节最小限位
+    public const byte ParamIdBendLimitMax      = 0x21; // 弯曲关节最大限位
+    public const byte ParamIdWaveLimitMin      = 0x22; // 侧摆关节最小限位
+    public const byte ParamIdWaveLimitMax      = 0x23; // 侧摆关节最大限位
+    public const byte ParamIdSaveToFlash       = 0xFF; // 将当前所有配置与标定参数固化至 Flash
+
     // 载荷长度定义
     public const int LenSysCtrl = 2;              // 系统控制载荷 (Byte 0: sysCtrl, Byte 1: jointMask)
     public const int LenSysCtrlWithMode = 3;      // 系统控制带模式载荷 (Byte 0: sysCtrl, Byte 1: jointMask, Byte 2: stopMode)
     public const int LenTargetCtrl = 11;
     public const int LenForceCtrl = 8;            // 力控参数载荷 (Byte 0: mask, 1..2: maxF, 3..4: Kp, 5..6: sens, 7: save)
     public const int LenZeroCalib = 1;
+    public const int LenZeroCalibEx = 2;          // 标定扩展载荷 (Byte 0: nodeId, Byte 1: calibType)
+    public const int LenGraspCtrl = 5;            // 抓取控制载荷 (Byte 0: mode, 1..2: speed, 3..4: maxForce)
+    public const int LenParamRead = 1;            // 参数读取载荷 (Byte 0: paramId)
+    public const int LenParamWrite = 5;           // 参数写入载荷 (Byte 0: paramId, 1..4: paramVal)
     public const int LenStatusFeedback = 47;
     public const int LenStatusFeedbackExtended = 57; // 包含 5 关节 KTH7823 芯片磁编码器原始数据 (10B)
+    public const int LenStatusFeedbackV2 = 55;       // 新版直接观看数据完整载荷 (含区分位/预留位/目标角度/接触力/板温)
+    public const int LenRawDebugFeedback = 46;       // 科研调试原始数据载荷长度 (含区分位/预留位/5路原始霍尔/6路裸ADC)
 
     // 状态反馈最小包长 (Header 2B + Len 1B + Cmd 1B + Payload 47B + CRC 2B = 53B)
     public const int MinFeedbackFrameLength = 53;

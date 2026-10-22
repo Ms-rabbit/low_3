@@ -4,6 +4,7 @@
 #define KTH7823_FULL_SCALE_DEG    360.0f
 
 uint16_t g_hall_angle = 0;
+uint16_t g_kth7823_offset = 0U;
 
 /* 供 STM32CubeMonitor 实时观测波形的全局角度变量 (单位: 度 °) */
 volatile float g_hall_angle_deg = 0.0f;
@@ -23,6 +24,41 @@ static uint8_t  s_first_sample_done = 0U;
 static uint16_t s_last_valid_raw    = 0U;
 static uint16_t s_prev_raw          = 0U;
 
+void kth7823_read_flash_offset(void)
+{
+	uint32_t data = *(uint32_t *)FLASH_USER_START_ADDR;
+	if (data != 0xFFFFFFFFU && (uint16_t)data != 0xFFFFU) {
+		g_kth7823_offset = (uint16_t)data;
+	} else {
+		g_kth7823_offset = 0U;
+	}
+}
+
+void kth7823_save_zero_to_flash(uint16_t offset)
+{
+	g_kth7823_offset = offset;
+
+	HAL_FLASH_Unlock();
+
+	FLASH_EraseInitTypeDef EraseInitStruct;
+	uint32_t PageError;
+
+	EraseInitStruct.TypeErase = FLASH_TYPEERASE_PAGES;
+	EraseInitStruct.Banks = FLASH_BANK_1;
+	EraseInitStruct.Page = FLASH_USER_PAGE;
+	EraseInitStruct.NbPages = 1;
+
+	if (HAL_FLASHEx_Erase(&EraseInitStruct, &PageError) != HAL_OK) {
+		HAL_FLASH_Lock();
+		return;
+	}
+
+	uint64_t double_word = (uint64_t)offset;
+	HAL_FLASH_Program(FLASH_TYPEPROGRAM_DOUBLEWORD, FLASH_USER_START_ADDR, double_word);
+
+	HAL_FLASH_Lock();
+}
+
 void kth7823_init(void)
 {
 	HAL_GPIO_WritePin(SPI1_CS_GPIO_Port, SPI1_CS_Pin, GPIO_PIN_SET);
@@ -35,16 +71,22 @@ void kth7823_init(void)
 	s_jump_cnt                  = 0U;
 	s_first_sample_done         = 0U;
 	s_prev_raw                  = 0U;
+
+	/* 上电读取 Flash 存储的标零偏置参数 */
+	kth7823_read_flash_offset();
 }
 
 /**
- * @brief 将 SPI 采样的原始数据转换为实际角度 (0.0° ~ 360.0°)
+ * @brief 将 SPI 采样的原始数据转换为实际角度 (0.0° ~ 360.0°，含零点标定偏置扣除与环形跳变处理)
  * @param raw_data 16位 SPI 采样原始数据 (0 ~ 65535)
- * @return float 转换后的角度值 (0.0° ~ 360.0°)
+ * @return float 转换后的角度值
  */
 float kth7823_raw_to_angle(uint16_t raw_data)
 {
-	g_hall_angle_deg = ((float)raw_data * KTH7823_FULL_SCALE_DEG) / KTH7823_FULL_SCALE_COUNTS;
+	int32_t diff = (int32_t)raw_data - (int32_t)g_kth7823_offset;
+	while (diff > 32767) diff -= 65536;
+	while (diff < -32768) diff += 65536;
+	g_hall_angle_deg = ((float)diff * KTH7823_FULL_SCALE_DEG) / KTH7823_FULL_SCALE_COUNTS;
 	g_bend_angle = g_hall_angle_deg;
 	return g_hall_angle_deg;
 }
@@ -68,8 +110,16 @@ uint16_t kth7823_read(void)
 	uint8_t  new_fault = HALL_FAULT_NONE;
 	uint8_t  sample_ok = 1U;
 	
+	/* 保证 SPI1 处于 KTH7823 模式 (CPOL=HIGH, CPHA=2EDGE) 并锁死 TMC 片选 */
+	HAL_GPIO_WritePin(TMC_CS_GPIO_Port, TMC_CS_Pin, GPIO_PIN_SET);
+	while (hspi1.Instance->SR & SPI_SR_BSY);
+	CLEAR_BIT(hspi1.Instance->CR1, SPI_CR1_SPE);
+	SET_BIT(hspi1.Instance->CR1, SPI_CR1_CPOL | SPI_CR1_CPHA);
+	SET_BIT(hspi1.Instance->CR1, SPI_CR1_SPE);
+	hspi1.Init.CLKPolarity = SPI_POLARITY_HIGH;
+
 	HAL_GPIO_WritePin(SPI1_CS_GPIO_Port, SPI1_CS_Pin, GPIO_PIN_RESET);
-	status = HAL_SPI_TransmitReceive(&hspi2, tx, rx, sizeof(rx), 2);
+	status = HAL_SPI_TransmitReceive(&hspi1, tx, rx, sizeof(rx), 2);
 	HAL_GPIO_WritePin(SPI1_CS_GPIO_Port, SPI1_CS_Pin, GPIO_PIN_SET);
 	
 	/* 1. 检测霍尔传感器无反馈 (SPI 通信超时/失败) */
@@ -91,10 +141,22 @@ uint16_t kth7823_read(void)
 		s_no_fb_cnt = 0U;
 		raw_angle = ((uint16_t)rx[0] << 8) | rx[1];
 
-		/* 只有在至少检测到一次有效角度后才断定传感器在线，避免未贴片/闲置通道上电误判断线 */
-		if (raw_angle != 0x0000U && raw_angle != 0xFFFFU)
+		/* 传感器初次上线检测：避免未贴片通道上电误判断线 */
+		if (!s_sensor_online)
 		{
-			s_sensor_online = 1U;
+			if (raw_angle != 0x0000U && raw_angle != 0xFFFFU)
+			{
+				s_sensor_online = 1U;
+				s_disc_cnt = 0U;
+				s_prev_raw = raw_angle;
+			}
+			else
+			{
+				sample_ok = 0U;
+			}
+		}
+		else
+		{
 			s_disc_cnt = 0U;
 
 			/* 检测霍尔传感器数据异常 (2ms 内单步物理不可能的突变 > 45°) */
@@ -128,22 +190,6 @@ uint16_t kth7823_read(void)
 				}
 			}
 			s_prev_raw = raw_angle;
-		}
-		else if (s_sensor_online && raw_angle == 0xFFFFU)
-		{
-			sample_ok = 0U;
-			g_hall_err_cnt++;
-			if (s_disc_cnt < 255U) {
-				s_disc_cnt++;
-			}
-			if (s_disc_cnt >= HALL_STUCK_ERR_THRESHOLD) {
-				new_fault |= HALL_FAULT_DISCONNECT;
-			}
-		}
-		else
-		{
-			/* 传感器尚未上线或读到上电瞬态 0x0000 / 0xFFFF，不作为有效首次采样，防止锁死 s_last_valid_raw = 0 */
-			sample_ok = 0U;
 		}
 	}
 
@@ -183,8 +229,6 @@ void kth7823_clear_fault(void)
 	g_hall_fault_status = HALL_FAULT_NONE;
 	g_hall_fault_just_triggered = 0U;
 	g_hall_data_valid = 1U;
-	/* 立即重采样校验一次 */
-	(void)kth7823_read();
 }
 
 /**

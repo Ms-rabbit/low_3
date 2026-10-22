@@ -72,8 +72,8 @@ typedef struct {
 // Bend 节点反馈数据 (对应最新的解析逻辑)
 // ============================================
 typedef struct {
-    uint16_t Strain1;        // 应变片1 (小端传递)
-    uint16_t Strain2;        // 应变片2 (小端传递)
+    int16_t  Strain1;        // 应变片1 (小端传递, 去皮滤波后有符号计数值)
+    int16_t  Strain2;        // 应变片2 (小端传递, 去皮滤波后有符号计数值)
     uint16_t Angle;          // 角度 (小端传递)
     uint16_t Temperature;    // 温度 (小端传递)
     uint32_t LastUpdateTick; // 超时看门狗

@@ -1,0 +1,99 @@
+/**
+  ******************************************************************************
+  * @file    sensor_conversion.h
+  * @brief   大 MCU (Master) 统一传感器数据转换与滤波处理模块
+  *          集成霍尔磁编码、TMC电机位置、应变片力传感、NTC温度的算式与滤波
+  ******************************************************************************
+  */
+#ifndef __SENSOR_CONVERSION_H__
+#define __SENSOR_CONVERSION_H__
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#include "stdint.h"
+#include "stdbool.h"
+#include "math.h"
+
+/* ============================================================
+ * 物理常数与转换系数定义
+ * ============================================================ */
+#define MOTOR_PULSES_PER_REV        1858149.0f  /* TMC6460 电机内部编码器每转脉冲数 */
+#define BEND_GEAR_RATIO             40.0f       /* 弯曲手指机构减速比 (40:1) */
+#define KTH7823_COUNTS_PER_REV      65536.0f    /* KTH7823 芯片磁编码器 16位全量程计数值 */
+#define STRAIN_SCALE_N_PER_COUNT    0.0085f     /* 应变片力换算系数 (1 count ≈ 8.5 mN = 0.0085 N) */
+#define BEND_TORQUE_TO_MA_RATIO     27.594411f  /* TMC6460 力矩寄存器到物理电流 mA 换算系数 */
+
+/* 滤波系数定义 (0.0f ~ 1.0f，权重越大响应越快，越小滤波越强) */
+#define WAVE_HALL_FILTER_ALPHA      0.35f       /* Wave 侧摆霍尔低通滤波系数 */
+#define KTH7823_FILTER_ALPHA        0.30f       /* KTH7823 芯片磁编码平滑滤波系数 */
+#define TEMP_FILTER_ALPHA           0.15f       /* NTC 温度缓慢变化低通滤波系数 */
+
+/**
+ * @brief  初始化数据转换与滤波上下文
+ */
+void SensorConv_Init(void);
+
+/**
+ * @brief  TMC6460 电机 32 位原始脉冲转物理实际关节角度 (用于正常电机闭环位置控制)
+ * @param  motor_pos: TMC6460 real_pos (32位有符号整数)
+ * @retval 物理关节角度 (单位: 度 °)
+ */
+float SensorConv_BendMotorPosToDeg(int32_t motor_pos);
+
+/**
+ * @brief  KTH7823 芯片磁编码 16 位原始码转关节物理角度 (供观测手指实际姿态用，带跳变拦截与滤波)
+ * @param  raw_counts: 16位 SPI 采样值 (0~65535)
+ * @param  bend_idx: 弯曲指索引 (0~2 对应 J1~J3)
+ * @retval 芯片实际测量角度 (单位: 度 °, 0.0° ~ 360.0°)
+ */
+float SensorConv_BendKth7823ToDeg(uint16_t raw_counts, uint8_t bend_idx);
+
+/**
+ * @brief  Wave 侧摆芯片霍尔角度滤波平滑处理 (补齐滤波功能)
+ * @param  raw_angle_0_01deg: 小 MCU 上报的相对角度 (单位: 0.01°)
+ * @param  wave_idx: 侧摆指索引 (0~1 对应 J4~J5)
+ * @retval 滤波平滑后的侧摆角度 (单位: 0.01°)
+ */
+int16_t SensorConv_WaveHallToDeg001(int16_t raw_angle_0_01deg, uint8_t wave_idx);
+
+/**
+ * @brief  NTC 热敏电阻 ADC 采样值转物理摄氏度 (支持 Wave 裸 ADC 与 Bend 统一换算)
+ * @param  adc_raw: 12位 ADC 采样原始值 (0~4095)
+ * @param  node_idx: 节点索引 (0~4 对应 5 个手指)
+ * @retval 物理温度 (单位: 0.1°C，例如 250 代表 25.0°C)
+ */
+int16_t SensorConv_NtcAdcToDegC01(uint16_t adc_raw, uint8_t node_idx);
+
+/**
+ * @brief  应变片双通道采样值融合与物理力 (N) 换算 (含通道健康度隔离与去皮)
+ * @param  strain1: S1 通道读数
+ * @param  strain2: S2 通道读数
+ * @param  joint_idx: 关节索引 (0~2 对应 J1~J3)
+ * @retval 实际接触力 (单位: 牛顿 N)
+ */
+float SensorConv_StrainToForceN(int16_t strain1, int16_t strain2, uint8_t joint_idx);
+
+/**
+ * @brief  TMC6460 电机实际力矩电流转物理电流 mA (RMS)
+ * @param  motor_tqe: 32位力矩寄存器 (高16位为 Iq)
+ * @retval 物理电流 (单位: mA)
+ */
+int16_t SensorConv_BendTorqueToCurrentMa(int32_t motor_tqe);
+
+/**
+ * @brief  Wave 侧摆电机等效负载电流估算 (根据位置偏差与转速动态计算)
+ * @param  target_deg: 目标角度 (°)
+ * @param  actual_deg: 实际角度 (°)
+ * @param  rpm: 实测转速 (RPM)
+ * @param  is_enabled: 是否使能
+ * @retval 估算负载电流 (单位: mA)
+ */
+int16_t SensorConv_WaveEstimateCurrentMa(float target_deg, float actual_deg, float rpm, uint8_t is_enabled);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* __SENSOR_CONVERSION_H__ */

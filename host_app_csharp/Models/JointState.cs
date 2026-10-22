@@ -16,6 +16,36 @@ public partial class JointState : ObservableObject
     public double MaxAngle => IsWaveJoint ? 90.0 : 45.0;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DisplayAngleText))]
+    private ushort _rawHallCount;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DisplayForceText))]
+    private short _rawStrain1Adc;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DisplayForceText))]
+    private short _rawStrain2Adc;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DisplayMotorText))]
+    private int _rawMotorPos;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DisplayMotorText))]
+    private short _rawMotorTqe;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DisplayAngleText))]
+    [NotifyPropertyChangedFor(nameof(DisplayForceText))]
+    [NotifyPropertyChangedFor(nameof(DisplayMagText))]
+    [NotifyPropertyChangedFor(nameof(DisplayMotorText))]
+    [NotifyPropertyChangedFor(nameof(DataModeBadgeText))]
+    [NotifyPropertyChangedFor(nameof(DataModeBadgeBg))]
+    [NotifyPropertyChangedFor(nameof(DataModeBadgeFg))]
+    private bool _isRawViewMode;
+
+    [ObservableProperty]
     private double _targetAngleDeg;
 
     /// <summary>
@@ -42,30 +72,36 @@ public partial class JointState : ObservableObject
     public double CurrentVelocityDegS { get; set; } = 0.0;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DisplayAngleText))]
     private double _currentAngleDeg;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DisplayMotorText))]
     private short _currentMa;
 
     [ObservableProperty]
     private double _temperatureDegC;
 
     [ObservableProperty]
-    private ushort _strain1;
+    [NotifyPropertyChangedFor(nameof(DisplayForceText))]
+    private short _strain1;
 
     [ObservableProperty]
-    private ushort _strain2;
+    [NotifyPropertyChangedFor(nameof(DisplayForceText))]
+    private short _strain2;
 
     /// <summary>
     /// 关节输出轴端 KTH7823 芯片磁编码绝对角度 (°)
     /// </summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DisplayMagText))]
     private double _magEncoderAngleDeg;
 
     /// <summary>
     /// 关节输出轴端 KTH7823 芯片磁编码 16 位原始绝对码值 (0~65535)
     /// </summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DisplayMagText))]
     private ushort _magEncoderRaw;
 
     [ObservableProperty]
@@ -152,7 +188,40 @@ public partial class JointState : ObservableObject
     /// 指尖实时解算物理作用力 (单位: N, FR-FC-007)
     /// </summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DisplayForceText))]
     private double _forceN = 0.0;
+
+    /// <summary>
+    /// 根据当前数据流模式（实际数据 vs 原始数据）格式化展示角度或原始霍尔计数
+    /// </summary>
+    public string DisplayAngleText => IsRawViewMode 
+        ? $"霍尔原始: {RawHallCount} cts" 
+        : $"实测: {CurrentAngleDeg:F1}°";
+
+    /// <summary>
+    /// 根据当前数据流模式格式化展示指尖解算作用力或惠斯通电桥裸 ADC
+    /// </summary>
+    public string DisplayForceText => IsRawViewMode 
+        ? $"原始应变: S1={RawStrain1Adc} | S2={RawStrain2Adc}" 
+        : $"应变: S1={Strain1} | S2={Strain2} ({ForceN:F2}N)";
+
+    /// <summary>
+    /// 芯片磁编码展示
+    /// </summary>
+    public string DisplayMagText => IsRawViewMode 
+        ? $"磁编: {MagEncoderRaw} raw" 
+        : $"磁编: {MagEncoderAngleDeg:F1}°";
+
+    /// <summary>
+    /// 电机原始状态或工作电流展示
+    /// </summary>
+    public string DisplayMotorText => IsRawViewMode 
+        ? (IsWaveJoint ? $"舵机温度: {RawMotorPos} ADC" : $"脉冲: {RawMotorPos} | 扭矩: {RawMotorTqe}") 
+        : (IsWaveJoint ? "状态: 正常" : $"电流: {CurrentMa} mA");
+
+    public string DataModeBadgeText => IsRawViewMode ? "🔬 原始数据" : "👁️ 实际数据";
+    public string DataModeBadgeBg => IsRawViewMode ? "#F3E8FF" : "#EFF6FF";
+    public string DataModeBadgeFg => IsRawViewMode ? "#7E22CE" : "#2563EB";
 
     /// <summary>
     /// 运动状态文本描述 (融合到位判定与实时角速度/正反转方向 - FR-ANG-005)

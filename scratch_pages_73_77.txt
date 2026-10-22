@@ -1,0 +1,516 @@
+
+
+=== PAGE 73 ===
+
+ 
+TMC6460 
+Fully-Integrated Field-Oriented Control Brushless 
+DC Driver
+ 
+www.analog.com 
+ 
+Analog Devices | 73
+ 
+Frequency Velocity Meter 
+The frequency velocity meter works by measuring the change of the angle value at a constant, configurable rate. This 
+meter is more suitable for very high motor velocities, and not recommended for very low velocities. The frequency velocity 
+meter is configured through the FEEDBACK.VELOCITY_FRQ_CONF register. 
+The update rate of the frequency velocity meter 𝑓𝑣𝑒𝑙 is defined by the active PWM frequency and the down sampling factor 
+from the VELOCITY_SAMPLING field of the FEEDBACK.VELOCITY_FRQ_CONF register and the following formula: 
+𝑓𝑣𝑒𝑙=
+𝑓𝑃𝑊𝑀
+𝑉𝐸𝐿𝑂𝐶𝐼𝑇𝑌_𝑆𝐴𝑀𝑃𝐿𝐼𝑁𝐺+ 1 
+Note that the VELOCITY_SAMPLING field also defines the update rate of the whole velocity controller. So, its value must 
+be considered even if only the period velocity meter is used. 
+The frequency velocity meter has an additional scaling factor configured through the VELOCITY_SCALING field of the 
+FEEDBACK.VELOCITY_FRQ_CONF register. It is recommended to use the scaling factor for the frequency velocity 
+meter so that its output and the one from the period velocity meter match. Only then is it possible to switch between both 
+the meters dynamically during operation. Use the following formula to choose the right scaling factor: 
+𝑉𝐸𝐿𝑂𝐶𝐼𝑇𝑌_𝑆𝐶𝐴𝐿𝐼𝑁𝐺= 224 × 𝑓𝑣𝑒𝑙
+𝑓𝑆𝑌𝑆
+ 𝑤𝑖𝑡ℎ 𝑓𝑆𝑌𝑆= 60𝑀𝐻𝑧 
+The frequency velocity meter’s calculated value can always be read from the FEEDBACK.VELOCITY_FRQ register. 
+Velocity Meters Comparison 
+The period velocity meter is more accurate than the frequency velocity meter in most scenarios. There are some limitations 
+for the period velocity meter when the update frequency of the feedback is very high. This usually only occurs when using 
+high-resolution ABN encoders in combination with high motor velocities. 
+In the following equations, counts_per_mrev refers to the equivalent counts per mechanical revolution as if calculated on 
+the 16-bit conversion module (see the formula above). Note that this value is not used for the configuration of the IC, but 
+only to aid the velocity meter comparison. This value depends on the configuration in the SRC_SEL_x and CPR_INV_x 
+fields of the FEEDBACK.CONF_CH_x registers (with x = A, B) for the corresponding channel, as well as whether the 
+feedback source produces a mechanical angle or an electrical angle. A few example values are as following: 
+• If SRC_SEL_x = ABN_1_FREE and CPR_INV_x = 256 (for a 4096-line ABN encoder): 
+counts_per_mrev = 16384 
+• If SRC_SEL_x = PHI_EXT_A and CPR_INV_x = 1024 (for a 14-bit SPI encoder): 
+counts_per_mrev = 65536 
+• If SRC_SEL_x = HALL_FREE and CPR_INV_x = 256: 
+counts_per_mrev = 6 × 𝑁𝑝𝑜𝑙𝑒𝑝𝑎𝑖𝑟𝑠 
+• If SRC_SEL_x = HALL_FREE and CPR_INV_x = 4096: 
+counts_per_mrev = 96 × 𝑁𝑝𝑜𝑙𝑒𝑝𝑎𝑖𝑟𝑠 
+• If SRC_SEL_x = ANALOG_SENSOR and CPR_INV_x = 256: 
+counts_per_mrev = 216 × 𝑁𝑝𝑜𝑙𝑒𝑝𝑎𝑖𝑟𝑠 
+The following formula can be used to calculate the maximum motor velocity in RPM the period velocity meter can measure 
+without distortion when the meter’s moving average filter is disabled, that is, when the value in the FILTER_WIDTH field 
+of the FEEDBACK.VELOCITY_PER_FILTER register is set to 0b. 
+𝑣𝑃𝐸𝑅,𝑚𝑎𝑥= 𝑓𝑆𝑌𝑆× 𝑃𝑂𝑆_𝐷𝐸𝑉_𝑀𝐼𝑁× 60
+53 × counts_per_mrev
+[𝑟𝑝𝑚]  𝑤𝑖𝑡ℎ 𝑓𝑆𝑌𝑆= 60𝑀𝐻𝑧 
+The following formula can be used to calculate the maximum motor velocity in RPM the period velocity meter can measure 
+without distortion when the meter’s moving average filter is enabled, that is, when the value in the FILTER_WIDTH field 
+of the FEEDBACK.VELOCITY_PER_FILTER register is set to anything other than 0b. 
+𝑣𝑃𝐸𝑅,𝑚𝑎𝑥= 𝑓𝑆𝑌𝑆× 𝑃𝑂𝑆_𝐷𝐸𝑉_𝑀𝐼𝑁× 60
+105 × counts_per_mrev
+[𝑟𝑝𝑚]  𝑤𝑖𝑡ℎ 𝑓𝑆𝑌𝑆= 60𝑀𝐻𝑧 
+ 
+
+
+=== PAGE 74 ===
+
+ 
+TMC6460 
+Fully-Integrated Field-Oriented Control Brushless 
+DC Driver
+ 
+www.analog.com 
+ 
+Analog Devices | 74
+ 
+If the velocity for the given application is expected to reach anywhere close to the calculated 𝑣𝑃𝐸𝑅,𝑚𝑎𝑥, then it is 
+recommended to either increase the value in the POS_DEV_MIN field or switch the velocity controller’s input to the 
+frequency velocity meter. The real value of 𝑣𝑃𝐸𝑅,𝑚𝑎𝑥 may vary from the calculations depending on the actual setup and 
+configuration. 
+The performance of the period velocity meter decreases the higher the velocity gets, while the performance of the 
+frequency velocity meter is constant. The following equation can be used to calculate the crossover point (vCOP) at which 
+the performance of the period velocity meter falls behind that of the frequency velocity meter. 
+𝑣𝐶𝑂𝑃= 60 × 𝑓𝑣𝑒𝑙+ √𝑓𝑣𝑒𝑙
+2 + 𝑓𝑣𝑒𝑙× 𝑓𝑆𝑌𝑆× 𝑃𝑂𝑆_𝐷𝐸𝑉_𝑀𝐼𝑁× 4
+2 × counts_per_mrev
+[𝑟𝑝𝑚]   𝑤𝑖𝑡ℎ 𝑓𝑆𝑌𝑆= 60𝑀𝐻𝑧 
+Note that the equation of 𝑣𝐶𝑂𝑃 assumes ideal position feedback from the feedback. Its resulting value is therefore only 
+meant as a guide. The period velocity meter is sensitive to noisy or inaccurate angle feedback. This means the actual 
+crossover point may be lower in the real application. If the intended velocity range of the application includes velocities 
+close to the calculated 𝑣𝐶𝑂𝑃, it is recommended that the actual performance of both meters is measured experimentally, 
+and the crossover point decided based on the real measurements. 
+Figure 36 displays a curve representing measurement noise for increasing motor velocities for both velocity meters. In 
+this case, a low measurement noise is desirable. 
+ 
+Figure 36. Velocity Meters Measurement Noise for Increasing Motor Velocities 
+Depending on the configuration, 𝑣𝐶𝑂𝑃 can be higher or lower compared to 𝑣𝑃𝐸𝑅,𝑚𝑎𝑥. This means both thresholds must be 
+considered when evaluating the velocity meter to use. 
+Position Acquisition 
+To enable position control, it is required to configure the feedback path for the position acquisition. The POSITION_SRC 
+field of the FEEDBACK.OUTPUT_CONF register is used to select the source from one of the two feedback channels. 
+If using an ABN encoder or a digital Hall sensor for position tracking, the input source for the used feedback channel 
+should be one of the ABN_1_FREE, ABN_2_FREE, or HALL_FREE options, respectively (SRC_SEL_x fields of the 
+FEEDBACK.CONF_CH_x registers, with x = A, B). This is especially true for Hall sensors and for ABN encoders whose 
+CPR is not a power of two. Note that the feedback channel used for phi_e calculation must still use the normal ABN_1, 
+ABN_2, or HALL options. This results in the necessity of both feedback channels A and B even if only a single feedback 
+source (ABN encoder or Hall sensor) is used. 
+Real-World Unit Conversion 
+The TMC6460 can use an internal oscillator or an external clock signal as reference for the system clock fSYS. Velocity 
+measurement, as well the ramp generator motion profiles, are referenced to the system clock. So, it is recommended to 
+use an external quartz oscillator, or to provide an external clock signal from a microcontroller for best stability and 
+reproducibility of the measurements and the ramp motion profiles. 
+The TMC6460 uses an internal scaling for the different PI controllers, as well as for the ramp generator. This section 
+provides formulas to convert internal values into real-world units during closed-loop operation (when the 
+RAMP_USE_PHI_E bit of the MCC_CONFIG.MOTOR_MOTION register is not set). 
+For real-world unit conversion in the open-loop mode, see the Open-Loop Real-Word Unit Conversion section. 
+        
+          
+              
+     
+        
+       
+              
+            
+       
+     
+ 
+
+
+=== PAGE 75 ===
+
+ 
+TMC6460 
+Fully-Integrated Field-Oriented Control Brushless 
+DC Driver
+ 
+www.analog.com 
+ 
+Analog Devices | 75
+ 
+Position Conversion 
+The position scaling depends on the configuration in the SRC_SEL_x and CPR_INV_x fields of the 
+FEEDBACK.CONF_CH_x registers (with x = A, B) for the corresponding channel. Table 18 provides the equations to 
+convert from the internal rotor position 𝑃𝑖𝑛𝑡 to the mechanical rotor revolutions 𝑃𝑚𝑒𝑐ℎ for different SRC_SEL_x options. 
+Table 18. Position Real-World Unit Conversion Equations 
+SRC_SEL_x 
+Pmech[rev] 
+ 
+ABN_1_FREE/ABN_2_FREE 
+𝑃𝑖𝑛𝑡×
+256
+𝐶𝑃𝑅_𝐼𝑁𝑉_𝑥× 𝐶𝑃𝑅𝐴𝐵𝑁
+ 
+ 
+ANALOG_SENSOR, ANA_MODE = UVW 
+𝑃𝑖𝑛𝑡×
+256
+𝐶𝑃𝑅_𝐼𝑁𝑉_𝑥× 216 × 𝑁𝑝𝑜𝑙𝑒𝑝𝑎𝑖𝑟𝑠
+ 
+ 
+ANALOG_SENSOR, ANA_MODE = XY 
+𝑃𝑖𝑛𝑡×
+256
+𝐶𝑃𝑅_𝐼𝑁𝑉_𝑥× 216 
+ 
+HALL_FREE 
+𝑃𝑖𝑛𝑡×
+256
+𝐶𝑃𝑅_𝐼𝑁𝑉_𝑥× 6 × 𝑁𝑝𝑜𝑙𝑒𝑝𝑎𝑖𝑟𝑠
+ 
+ 
+PHI_EXT_A/PHI_EXT_B 
+𝑃𝑖𝑛𝑡×
+256
+𝐶𝑃𝑅_𝐼𝑁𝑉_𝑥× 𝐶𝑃𝑅𝐸𝑋𝑇
+ 
+ 
+In this table, 𝐶𝑃𝑅𝐴𝐵𝑁 refers to the counts per revolution of the ABN encoder, 𝐶𝑃𝑅𝐸𝑋𝑇 refers to the counts per revolution of 
+the externally written angle value, and 𝑁𝑝𝑜𝑙𝑒𝑝𝑎𝑖𝑟𝑠 is the number of pole pairs of the motor. 𝑃𝑖𝑛𝑡 refers to the value of any 
+position register that uses the internal position scaling. This includes but is not limited to: FOC.PID_POSITION_ACTUAL, 
+FOC. PID_POSITION_TARGET, and RAMPER.POSITION. 
+Velocity Conversion 
+Use the following formula and scaling factor 𝑘 to convert internal velocity values into rotor velocities in RPM. 
+𝑣 [𝑟𝑝𝑚] = 𝑣𝑖𝑛𝑡
+𝑘 
+In this case, 𝑣𝑖𝑛𝑡 refers to the value of any velocity register that uses the internal velocity scaling. This includes but is not 
+limited 
+to: 
+FEEDBACK.VELOCITY_FRQ, 
+FEEDBACK.VELOCITY_PER, 
+FOC.PID_VELOCITY_ACTUAL, 
+and 
+FOC.PID_VELOCITY_TARGET, as well as any velocity parameter from the ramp generator registers. 
+The scaling factor 𝑘 depends on the configuration in the SRC_SEL_x and CPR_INV_x fields of the 
+FEEDBACK.CONF_CH_x registers (with x = A, B) for the corresponding channel. Additionally, when using 
+SRC_SEL_x = ANALOG_SENSOR, the configuration in the ANA_MODE field of the HALL.ANA_CONFIG is also 
+considered. 
+Table 19 provides the equations to calculate the scaling factor for each variation. Here, 𝑘𝑃𝐸𝑅 and 𝑘𝐹𝑅𝑄 refer to the scaling 
+factors for the frequency and period velocity meters, respectively. Note that when using the recommended value for the 
+VELOCITY_SCALING field, as described above, both velocity scaling factors 𝑘𝑃𝐸𝑅 and 𝑘𝐹𝑅𝑄 are the same. 
+Table 19. Velocity Real-World Unit Scaling Factors 
+SRC_SEL_x 
+kPER 
+kFRQ 
+ABN_1_FREE/ABN_2_FREE 
+𝐶𝑃𝑅𝐴𝐵𝑁× 𝐶𝑃𝑅_𝐼𝑁𝑉_𝑥× 224
+256 × 𝑓𝑆𝑌𝑆× 60
+ 
+𝐶𝑃𝑅𝐴𝐵𝑁× 𝐶𝑃𝑅_𝐼𝑁𝑉_𝑥× 𝑉𝐸𝐿𝑂𝐶𝐼𝑇𝑌_𝑆𝐶𝐴𝐿𝐼𝑁𝐺
+256 × 𝑓𝑣𝑒𝑙× 60
+ 
+ANALOG_SENSOR, 
+ANA_MODE = UVW 
+216 × 𝑁𝑝𝑜𝑙𝑒𝑝𝑎𝑖𝑟𝑠× 𝐶𝑃𝑅_𝐼𝑁𝑉_𝑥× 224
+256 × 𝑓𝑆𝑌𝑆× 60
+ 
+216 × 𝑁𝑝𝑜𝑙𝑒𝑝𝑎𝑖𝑟𝑠× 𝐶𝑃𝑅_𝐼𝑁𝑉_𝑥× 𝑉𝐸𝐿𝑂𝐶𝐼𝑇𝑌_𝑆𝐶𝐴𝐿𝐼𝑁𝐺
+256 × 𝑓𝑣𝑒𝑙× 60
+ 
+ANALOG_SENSOR, 
+ANA_MODE = XY 
+216 × 𝐶𝑃𝑅_𝐼𝑁𝑉× 224
+256 × 𝑓𝑆𝑌𝑆× 60
+ 
+216 × 𝑁𝑝𝑜𝑙𝑒𝑝𝑎𝑖𝑟𝑠× 𝐶𝑃𝑅_𝐼𝑁𝑉_𝑥× 𝑉𝐸𝐿𝑂𝐶𝐼𝑇𝑌_𝑆𝐶𝐴𝐿𝐼𝑁𝐺
+256 × 𝑓𝑣𝑒𝑙× 60
+ 
+HALL_FREE 
+6 × 𝑁𝑝𝑜𝑙𝑒𝑝𝑎𝑖𝑟𝑠× 𝐶𝑃𝑅_𝐼𝑁𝑉_𝑥× 224
+256 × 𝑓𝑆𝑌𝑆× 60
+ 
+6 × 𝑁𝑝𝑜𝑙𝑒𝑝𝑎𝑖𝑟𝑠× 𝐶𝑃𝑅_𝐼𝑁𝑉_𝑥× 𝑉𝐸𝐿𝑂𝐶𝐼𝑇𝑌_𝑆𝐶𝐴𝐿𝐼𝑁𝐺
+256 × 𝑓𝑣𝑒𝑙× 60
+ 
+PHI_EXT_A/PHI_EXT_B 
+𝐶𝑃𝑅𝐸𝑋𝑇× 𝐶𝑃𝑅_𝐼𝑁𝑉_𝑥× 224
+256 × 𝑓𝑆𝑌𝑆× 60
+ 
+𝐶𝑃𝑅𝐸𝑋𝑇× 𝐶𝑃𝑅_𝐼𝑁𝑉_𝑥× 𝑉𝐸𝐿𝑂𝐶𝐼𝑇𝑌_𝑆𝐶𝐴𝐿𝐼𝑁𝐺
+256 × 𝑓𝑣𝑒𝑙× 60
+ 
+ 
+
+
+=== PAGE 76 ===
+
+ 
+TMC6460 
+Fully-Integrated Field-Oriented Control Brushless 
+DC Driver
+ 
+www.analog.com 
+ 
+Analog Devices | 76
+ 
+Here 𝑓𝑣𝑒𝑙 is the update rate of the frequency velocity meter, as described above. 𝐶𝑃𝑅𝐴𝐵𝑁 refers to the counts per revolution 
+of the ABN encoder, 𝐶𝑃𝑅𝐸𝑋𝑇 refers to the counts per revolution of the externally written angle value, 𝑁𝑝𝑜𝑙𝑒𝑝𝑎𝑖𝑟𝑠 is the 
+number of pole pairs of the motor, and 𝑓𝑆𝑌𝑆= 60𝑀𝐻𝑧. 
+Acceleration Conversion 
+In contrast to velocity and position, acceleration values are used exclusively through the ramp generator block. 
+The acceleration conversion depends only on the system clock frequency fSYS and velocity scaling factor 𝑘. The velocity 
+scaling factor must be chosen according to the used velocity meter and feedback channel configurations, as described 
+above. Use the following to convert internal acceleration values 𝑎𝑖𝑛𝑡 into rotor accelerations in rev/s2. 
+𝑎[𝑟𝑒𝑣
+𝑠2 ] = 𝑎𝑖𝑛𝑡×
+𝑓𝑆𝑌𝑆
+𝑘× 60 × 217  𝑤𝑖𝑡ℎ 𝑓𝑆𝑌𝑆= 60𝑀𝐻𝑧 
+In this case, 𝑎𝑖𝑛𝑡 refers to the value of any of the acceleration parameters from the ramp generator registers. Some 
+examples include: RAMPER.A1, RAMPER.D_MAX, and RAMPER.ACCELERATION. 
+ 
+Motor Control Core 
+The TMC6460 integrates an advanced motor control core (MCC) that implements the FOC method including torque and 
+flux control loops, as well as velocity and position control loops, and a pulse-width modulation (PWM) generator. 
+Current Acquisition 
+The current is measured inside the TMC6460 using lossless current sensing on all three low-side MOSFETs. 
+Measurements for the ADCs are triggered at the start of a new PWM period, as typically all low-side switches are turned 
+on at this point. 
+Raw current values I1, I2, and I3 bitfields of the ADC.I2_I1_RAW and ADC.VM_I3_RAW registers are calculated by 
+automatically taking the current-sense amplifier (CSA) gain into account. This means, for a given measured current, 
+setting different CSA gain values does not change the resulting raw current value in I1, I2, and I3. 
+The real-world units current-sense values ICSx (with x = 1, 2, 3) depend only on the low-side resistor setting in the 
+LS_RES_ON field of the MCC_CONFIG.GDRV register and can be calculated from the raw current values I1, I2, and I3 
+with the formulas shown in Table 20. 
+Table 20. Current Sense Calculation 
+LS_RES_ON[1:0] 
+CURRENT VALUE CALCULATION (WITH X = 1, 2, 3) 
+ 
+00 
+ICSx [A] = Ix × 0.00164 [A] / 8 × 1/4 × 1.000  
+ 
+01 
+ICSx [A] = Ix × 0.00164 [A] / 8 × 2/4 × 0.992 
+ 
+10 
+ICSx [A] = Ix × 0.00164 [A] / 8 × 3/4 × 0.988 
+ 
+11 
+ICSx [A] = Ix × 0.00164 [A] / 8 × 4/4 × 0.982 
+ 
+Note that these formulas are chosen depending on the LS_RES_ON setting. However, they are not directly derived from 
+the output low-side ON-resistance RON,LS value, which also changes according to the value in the LS_RES_ON field. 
+All three current values, I1, I2, and I3, are summed up in the I123 field of the ADC.I123 register. Too much deviation from 
+the ideal sum value of 0 indicates an inaccurate current measurement. This might be caused when measuring the current 
+on phases with duty cycles close to 100%. It is possible to counteract this inaccurate measurement using the auto 
+Kirchhoff feature, explained as following. 
+A new value can be defined for the I123_LIMIT field of the ADC.I123 register. If the absolute value of I123 exceeds the 
+value in the I123_LIMIT field, the I123_FAIL bit of the ADC.STATUS register is set. Additionally, if any of the raw current 
+values I1, I2, or I3 are clipped because their current exceeds the ADC range, the corresponding I1_CLIPPED, 
+I2_CLIPPED, or I3_CLIPPED bits of the ADC.STATUS register are set. These bits are also merged into the 
+I_CLIPPED_STATUS bit of the CHIP.STATUS_FLAGS register and latched into the corresponding I_CLIPPED_EVENT 
+bit of the CHIP.EVENTS register. The individual event bits in the ADC.STATUS register must be cleared before 
+I_CLIPPED_EVENT can be cleared. 
+Current-Sense Amplifier Gain 
+As stated above, CSA gain settings are transparent for the raw current values I1, I2, and I3. Higher gain values result in 
+higher resolution of the raw values measured by the internal ADC, whereas lower gain values allow for a higher current 
+ 
+
+
+=== PAGE 77 ===
+
+ 
+TMC6460 
+Fully-Integrated Field-Oriented Control Brushless 
+DC Driver
+ 
+www.analog.com 
+ 
+Analog Devices | 77
+ 
+to be measured. The CSA gain value in case of static gain setup is defined through the CSA_GAIN field of the 
+MCC_ADC.CSA_GAIN register. Table 21 shows the absolute value of the equivalent maximum current that can be 
+measured by the ADC for different LS_RES_ON and CSA_GAIN values. 
+Table 21. Maximum Measurable Current for Different Gain Settings 
+CSA_GAIN[1:0] 
+SENSE CURRENT 
+MULTIPLIER 
+(gain_factor) 
+ABSOLUTE MAXIMUM SENSE CURRENT [A] DEPENDENT ON 
+LS_RES_ON[1:0]: 
+00 
+01 
+10 
+11 
+ 
+00 (Default) 
+1x 
+1.68 
+3.33 
+4.98 
+6.60 
+ 
+01 
+2x 
+0.84 
+1.67 
+2.49 
+3.30 
+ 
+10 
+3x 
+0.56 
+1.11 
+1.67 
+2.20 
+ 
+11 
+4x 
+0.42 
+0.83 
+1.24 
+1.65 
+These values correspond only to the ADC measuring limits. Be aware that the output stage of the TMC6460 is qualified 
+for 3ARMS and 5AFS at most. See Table 28 for the full-scale current for each LS_RES_ON value. 
+The raw current values I1, I2, or I3 get clipped if the limits for a given LS_RES_ON and CSA_GAIN combination are 
+exceeded. The absolute raw value at which the current is clipped is defined by 215/gain_factor. 
+Current-Sense Amplifier Dynamic Gain 
+It might be useful for some applications to adapt the CSA gain during operation. The TMC6460 supports a dynamic gain 
+mode. For this to work, the needed gain values must be individually enabled through the DYN_GAIN_2X_EN, 
+DYN_GAIN_3X_EN, and DYN_GAIN_4X_EN fields of the MCC_ADC.CSA_GAIN register. There is no individual bit for 
+the gain_factor of 1x as this one is always available when using the dynamic gain mode. 
+In addition to enabling the individual dynamic gain factors, there is also a need to set a hysteresis value bigger than 0 in 
+the DYN_GAIN_HYST field of the MCC_ADC.CSA_GAIN register. The hysteresis value relates to the allowable current 
+change during one PWM cycle that does not trigger a gain change during the dynamic gain mode. As an example, if PWM 
+frequency fPWM = 25kHz, the theoretical maximum current change during one PWM cycle of a motor with L = 0.5mH at a 
+supply of 24V is defined by: di = V/L × dt = 24V/0.0005H × 40µs = 1.92A. 
+The current value to monitor during the dynamic gain mode is the bigger of the actual and target current values of the 
+current controller. During the dynamic gain mode, the maximum possible enabled gain is automatically assigned 
+according to the monitored current value. The currently assigned gain during the dynamic gain mode can be read from 
+the CSA_GAIN field of the MCC_ADC.CSA_GAIN register. 
+To decide which CSA_GAIN value is selected during the dynamic gain mode, the current limit for the used gain values 
+must 
+be 
+defined: 
+DYN_GAIN_LIMIT_2X 
+field 
+of 
+the 
+MCC_ADC.DYN_GAIN_LIMIT_2X 
+register 
+and 
+DYN_GAIN_LIMIT_3X and DYN_GAIN_LIMIT_4X fields of the MCC_ADC.DYN_GAIN_LIMITS_4X_3X register. If any of 
+the target or actual current values exceed a certain limit, the next lower CSA_GAIN is selected, assuming that particular 
+gain is enabled for the dynamic gain change. If the limits of all enabled gains are exceeded, then CSA_GAIN = 00b is 
+assigned. 
+Auto Kirchhoff 
+As the current can only be measured when the low-side MOSFET is on, it can occur that at very high high-side duty 
+cycles, the current cannot be acquired by the ADC with sufficient accuracy. In this case, the measurement with the highest 
+duty cycle can be replaced using Kirchhoff’s law using the other two measurements. 
+This feature can be switched on by setting the MEAS_MODE filed of the MCC_ADC.I_GEN_CONFIG register. The 
+corresponding STATUS field of the same register indicates a measurement is replaced. The AUTO_KIRCHHOFF_LIM 
+field of the MCC_CONFIG.PWM_PERIOD register specifies the duty cycle value compared to the UU, UV, and UW fields 
+of the FOC.FOC_UW_UU and FOC.FOC_UV registers. In case any of the three duty cycle values exceeds 
+AUTO_KIRCHHOFF_LIM, the auto Kirchhoff feature is used for the phase with the highest duty cycle. 
+Measured currents after the auto Kirchhoff calculation can be monitored in the IU, IV, and IW fields of the 
+MCC_ADC.IW_IU and MCC_ADC.IV registers. Table 22 shows the relation between the MCC current values and ADC 
+raw current values if none of the values are taken from the auto Kirchhoff calculation. 
+ 
+
+
+=== PAGE 78 ===
+
+ 
+TMC6460 
+Fully-Integrated Field-Oriented Control Brushless 
+DC Driver
+ 
+www.analog.com 
+ 
+Analog Devices | 78
+ 
+Table 22. ADC Current Values vs. MCC_ADC Raw Values 
+MCC_ADC REGISTER FIELD 
+CORRESPONDING ADC REGISTER 
+FIELD 
+ 
+ 
+ 
+MCC_ADC.IW_IU::IU 
+ 
+ 
+ADC.I2_I1_RAW::I1 
+ 
+ 
+ 
+MCC_ADC.IV::IV 
+ 
+ 
+ADC.I2_I1_RAW::I2 
+ 
+ 
+ 
+MCC_ADC.IW_IU::IW 
+ 
+ 
+ADC.VM_I3_RAW::I3 
+ 
+The equations to calculate the AUTO_KIRCHOFF_LIM are provided in the following PWM Engine section. 
+PWM Engine 
+The switching frequency for the PWM-generated output can be configured through the MAX_COUNT field of the 
+MCC_CONFIG.PWM_PERIOD register. It is not recommended to change the PWM frequency during operation, as it is 
+the base frequency of all control loops and might result in loop instability. The reset value of MAX_COUNT = 4800 results 
+in a PWM frequency of 25kHz. The PWM frequency can be calculated using the following equation. The maximum 
+supported PWM frequency is 200kHz. Above this frequency, the current sensing and the control loop may work incorrectly. 
+𝑓𝑃𝑊𝑀=
+𝑓𝑃𝐿𝐿
+𝑀𝐴𝑋_𝐶𝑂𝑈𝑁𝑇  𝑤𝑖𝑡ℎ 𝑓𝑃𝐿𝐿= 120𝑀𝐻𝑧 
+For test purposes, the PWM chopper scheme can be manipulated through the CHOP field of the MCC_CONFIG.PWM 
+register. Note that proper operation of the motor is only possible when the CHOP field is set to CENTERED. 
+In normal operation, when driving a BLDC motor, the duty cycle for each output is calculated based on the target output 
+voltage, which in turn is calculated as an output of the current controller after the FOC output transformation. See the 
+Current Control Loop section for more detailed information. The calculated output voltage can be constrained by setting 
+a limit value in the PID_UQ_UD_LIMITS field of the FOC.PID_UQ_UD_LIMITS register. 
+To ensure the calculated output duty cycle never exceeds 100%, the output voltage has an internal maximum value in 
+addition to the user-defined limit value. The internal maximum value depends on the modulation scheme currently in use. 
+One among four different modulation schemes can be selected by setting a value in the SV_MODE field of the 
+MCC_CONFIG.PWM register. Table 23 provides a brief description of the different modulation schemes along with the 
+internal maximum output voltage value. 
+Table 23. Space Vector PWM Modes 
+SV_MODE[1:0] 
+SVPWM MODE 
+OUTPUT 
+VOLTAGE 
+INTERNAL 
+MAXIMUM 
+VALUE 
+DESCRIPTION 
+00 
+DISABLED 
+16383 
+Sine PWM mode. Space vector modulation is disabled. 
+01 
+HARMONIC 
+18900 
+Space vector modulation is enabled, and third harmonic injection is 
+added to the duty cycle. This enables an effective peak voltage 
+higher than the supply voltage VS inside the motor. 
+01 
+BOTTOM 
+18900 
+Space vector modulation is enabled as in HARMONIC mode. The 
+lowest phase voltage is subtracted from all phases so that one 
+phase is always at 0% duty cycle. 
+11 
+BOTTOM_OFFSET 
+18900 
+Same as BOTTOM with an optional offset that can be added to all 
+phases using the FLAT_BOTTOM_OFFSET field of the 
+MCC_CONFIG.PWM register. 
+The default modulation scheme is the HARMONIC mode. 
+Figure 37 is a representation of the generated PWM duty cycle value for the different modulation schemes described 
+above. When using SV_MODE = 00b (DISABLED), a PWM duty cycle of 100% (65535) is generated when the calculated 
+output voltage value peaks at the limit value of 16383. Conversely, when using any other SV_MODE, a PWM duty cycle 
+of 100% is generated when the calculated output voltage peaks at 18900. A PWM duty cycle of 100% represents a voltage 
+equal to the supply voltage VS. 
+ 
