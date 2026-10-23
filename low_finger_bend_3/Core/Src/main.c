@@ -163,20 +163,19 @@ int main(void)
   Strains_StartTare(&hstrains2, 100);
 	/* ?????? (??,???? Update ?? 1ms ?????,????? 100ms) */
 	kth7823_init();
+	HAL_Delay(10);
+	g_hall_angle = kth7823_read(); // 上电第一时间完成霍尔角度初次有效读取，供外环对齐开机姿态
 	Temperature_Init();
 	TMC_Control_Init();
-	// +++ 新增：在此处执行一次性电机驱动初始化 +++
-	HAL_GPIO_WritePin(DRV_EN_GPIO_Port, DRV_EN_Pin, GPIO_PIN_SET); 
-	HAL_Delay(5); // 给驱动芯片上电准备时间
 	
 	/* 启动 FDCAN 通信 */
 	CAN_App_Init();
 	
-  HAL_Delay(150);
+	HAL_Delay(50);
 
-  // 上电默认确保处于停机卸力状态，电机保持原有姿态不动
-  TMC_Set_Motor_Cmd(MOTOR_MODE_STOP, 0.0f);
-  TMC_Motor_Execute_1ms();
+	// 上电默认确保处于停机卸力状态 (DRV_EN=0, PWM_OFF, 三态完全泄力，电机保持原有物理姿态不动)
+	TMC_Set_Motor_Cmd(MOTOR_MODE_STOP, 0.0f);
+	TMC_Motor_Execute_1ms();
 
 #if ENABLE_SWING_TEST
   /* 手指3摆动测试初始化：将上电当前位置设为0度机械零点，并开始向 +90度 目标运动 */
@@ -240,6 +239,8 @@ int main(void)
 		              CAN_Send_Error_Code(0x0401U, 2U, g_hall_fault_status); /* 0x0401 ERR_HALL_DISCONNECT [FAULT] */
 		          }
 		      }
+				      /* 2ms 周期执行关节末端全闭环控制 (基于 KTH7823 霍尔磁编码实际角度，驱动 TMC6460 速度环) */
+		      TMC_OuterLoop_Process(g_hall_angle_deg, current_tick);
 		}
 		if (current_tick - tick_5ms >= 5)
 		{
@@ -262,7 +263,7 @@ int main(void)
 		if (current_tick - tick_20ms >= 20)
 		{
 			  tick_20ms = current_tick;
-
+			  
 		}
 		
 		if (current_tick - tick_50ms >= 50)

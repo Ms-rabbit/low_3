@@ -85,21 +85,23 @@ volatile float g_SysVoltage = 24.0f;
 // 关节负载力矩、堵转与外力干涉保护参数
 // ==========================================
 // 各关节独立阈值 (mA):
-// 关节 0 (Bend 1): 硬件限幅 1187mA -> 降力 750mA, 堵转 950mA, 恢复 450mA
-// 关节 1 (Bend 2): 硬件限幅  900mA (过流能力更弱) -> 降力 550mA, 堵转 720mA, 恢复 320mA
-// 关节 2 (Bend 3): 硬件限幅 1187mA -> 降力 750mA, 堵转 950mA, 恢复 450mA
+// 关节 0 (Bend 1): 硬件限幅 1187mA -> 降力 900mA, 堵转 1050mA, 恢复 550mA
+// 关节 1 (Bend 2): 硬件限幅  900mA (过流能力更弱) -> 降力 820mA, 堵转 860mA, 恢复 480mA
+// 关节 2 (Bend 3): 硬件限幅 1187mA -> 降力 900mA, 堵转 1050mA, 恢复 550mA
 // 关节 3 (Wave 4): 直流侧摆电机     -> 降力 450mA, 堵转 650mA, 恢复 250mA
 // 关节 4 (Wave 5): 直流侧摆电机     -> 降力 450mA, 堵转 650mA, 恢复 250mA
-static const int32_t JOINT_CURRENT_DERATE_THRES[5]  = { 750, 550, 750, 450, 450 };
-static const int32_t JOINT_CURRENT_STALL_THRES[5]   = { 950, 720, 950, 650, 650 };
-static const int32_t JOINT_CURRENT_RECOVER_THRES[5] = { 450, 320, 450, 250, 250 };
+static const int32_t JOINT_CURRENT_DERATE_THRES[5]  = { 900, 820, 900, 450, 450 };
+static const int32_t JOINT_CURRENT_STALL_THRES[5]   = { 1050, 860, 1050, 650, 650 };
+static const int32_t JOINT_CURRENT_RECOVER_THRES[5] = { 550, 480, 550, 250, 250 };
 
-#define DERATE_DURATION_MS              80    // 持续 80ms 触发一级顺应降力 (灵敏响应碰撞与干涉)
-#define OVERCURRENT_DURATION_MS         400   // 持续 400ms 触发二级死卡停机保护
+#define DERATE_DURATION_MS              80    // 弯曲电机持续 80ms 触发一级顺应降力 (灵敏响应碰撞与干涉)
+#define OVERCURRENT_DURATION_MS         400   // 弯曲电机持续 400ms 触发二级死卡停机保护
 
-// 侧摆电机 (J4~J5 直流电机，转速与目标偏差估算)
-#define WAVE_STALL_POS_ERR_DEG          1.2f  // 侧摆堵转位置误差阈值 (度)
-#define WAVE_STALL_RPM_THRESH           100.0f// 侧摆堵转转速上限 (RPM)
+// 侧摆电机 (J4~J5 微型减速直流电机，转速与目标偏差估算)
+#define WAVE_DERATE_DURATION_MS         1500  // 侧摆电机持续受阻 1500ms 触发顺应降力保持 (避免正常运动起步与调速误触发)
+#define WAVE_OVERCURRENT_DURATION_MS    2500  // 侧摆电机持续受阻 2500ms 触发严重堵转停机保护
+#define WAVE_STALL_POS_ERR_DEG          2.5f  // 侧摆堵转位置误差阈值 (度)
+#define WAVE_STALL_RPM_THRESH           50.0f // 侧摆堵转转速上限 (RPM)
 
 uint32_t over_current_start[5] = {0};
 uint32_t derate_start[5] = {0};
@@ -108,6 +110,7 @@ volatile uint8_t g_joint_derated[5] = {0};       // 0: 正常刚度伺服, 1: �
 static float s_derate_latched_pos[5] = {0.0f};  // 降力触发时静态锁存的物理接触角度
 static int8_t s_derate_dir[5] = {0};
 static int16_t s_wave_zero_offset[2] = {0, 0};            // 受阻运动方向: +1(正向推进受阻), -1(负向推进受阻)
+static uint32_t s_zero_calib_blind_tick = 0;              // 标零防抖盲区时间戳 (ms)，避免标零瞬间误判堵转
 
 // ==========================================
 // ST-Link 实时调试专用的变量
@@ -269,8 +272,11 @@ void StartCANRouterTask(void *argument)
 
     // 3. 从外设获取真实的反馈状态 (大 MCU 统一换算模块集成)
     for (int i = 0; i < 3; i++) {
-        // [电机控制角度] 将 TMC6460 的原始 32 位电机位置转换为物理关节角度 (用于正常的电机控制闭环与限位判定)
-        float real_angle = SensorConv_BendMotorPosToDeg(g_BendNodes[i].MotorPos);
+        // [电机控制角度] 基于 KTH7823 磁编码换算关节物理实际角度 (对齐下位机全闭环，支持开机姿态无缝自锁与到位判定)
+        float real_angle = 0.0f;
+        if (g_BendNodes[i].LastUpdateTick != 0U) {
+            real_angle = SensorConv_BendKth7823ToDeg(g_BendNodes[i].Angle, (uint8_t)i);
+        }
         g_sys_feedback.cur_p[i] = (int16_t)(real_angle * 100.0f);
         
         // 提取 TMC6460 力矩电流 Iq 并转换为实际物理电流 mA RMS
@@ -308,7 +314,8 @@ void StartCANRouterTask(void *argument)
     }
     for (int i = 0; i < 2; i++) {
         // [侧摆霍尔滤波] 通过统一滤波函数 SensorConv_WaveHallToDeg001 补齐侧摆手指滤波平滑功能
-        int16_t rel_wave_angle = g_WaveNodes[i].Angle - s_wave_zero_offset[i];
+        // [侧摆霍尔滤波] 侧摆小板 Flash 已固化零点偏置并上报相对角度(0.01°)，主控直读不再重复扣除偏置
+        int16_t rel_wave_angle = g_WaveNodes[i].Angle;
         int16_t filtered_angle = SensorConv_WaveHallToDeg001(rel_wave_angle, (uint8_t)i);
         g_sys_feedback.cur_p[3+i]   = filtered_angle; 
         g_sys_feedback.mag_raw[3+i] = (uint16_t)filtered_angle;
@@ -454,7 +461,7 @@ void StartCANRouterTask(void *argument)
             float cur_force = g_joint_force_cfg[i].current_force_N;
             uint8_t force_limit_hit = (cur_force >= g_joint_force_cfg[i].max_force_N) ? 1 : 0;
 
-            if ((current_ma >= JOINT_CURRENT_DERATE_THRES[i] && pos_err >= 0.8f) || force_limit_hit) {
+            if ((current_ma >= JOINT_CURRENT_DERATE_THRES[i] && pos_err >= 0.8f && is_speed_stalled) || force_limit_hit) {
                 if (derate_start[i] == 0) {
                     derate_start[i] = current_tick;
                 } else if (current_tick - derate_start[i] > DERATE_DURATION_MS) {
@@ -497,7 +504,7 @@ void StartCANRouterTask(void *argument)
                 derate_recover_start[i] = 0;
             }
 
-            // 二级严重堵转/超负荷切断: 电流持续超过 STALL 阈值 (电机2为 720mA, 电机1/3为 950mA) 且电机停滞死卡
+            // 二级严重堵转/超负荷切断: 电流持续超过 STALL 阈值 (电机2为 860mA, 电机1/3为 1050mA) 且电机停滞死卡
             if (current_ma >= JOINT_CURRENT_STALL_THRES[i] && pos_err >= 1.0f && is_speed_stalled) {
                 if (over_current_start[i] == 0) {
                     over_current_start[i] = current_tick;
@@ -542,17 +549,34 @@ void StartCANRouterTask(void *argument)
             float pos_err = fabsf(target_ang - actual_ang);
             float rpm = fabsf(g_WaveNodes[i].RPM);
 
-            // 侧摆一级降力判定: 位置误差显著且转速低 (<100RPM) 持续 80ms
-            if (pos_err >= WAVE_STALL_POS_ERR_DEG && rpm < WAVE_STALL_RPM_THRESH) {
+            static float s_last_wave_actual_ang[2] = {0.0f, 0.0f};
+            static uint32_t s_last_wave_progress_tick[2] = {0, 0};
+
+            // 检测关节是否有实际角位移进展 (若在动说明未卡死)
+            if (fabsf(actual_ang - s_last_wave_actual_ang[i]) >= 0.15f) {
+                s_last_wave_actual_ang[i] = actual_ang;
+                s_last_wave_progress_tick[i] = current_tick;
+            }
+
+            // 侧摆真实受阻堵转判据: 误差显著 (>=2.5°)、转速低 (<50RPM) 且在 300ms 内实际角度毫无进展
+            uint8_t wave_is_stalled = ((current_tick - s_zero_calib_blind_tick > 500) &&
+                                       (pos_err >= WAVE_STALL_POS_ERR_DEG) &&
+                                       (rpm < WAVE_STALL_RPM_THRESH) &&
+                                       (current_tick - s_last_wave_progress_tick[i] > 300));
+
+            // 侧摆一级降力判定: 持续受阻死卡 > 1500ms
+            if (wave_is_stalled) {
                 if (derate_start[j_idx] == 0) {
                     derate_start[j_idx] = current_tick;
-                } else if (current_tick - derate_start[j_idx] > DERATE_DURATION_MS) {
+                } else if (current_tick - derate_start[j_idx] > WAVE_DERATE_DURATION_MS) {
                     if (!g_joint_derated[j_idx]) {
                         g_joint_derated[j_idx] = 1;
                         s_derate_latched_pos[j_idx] = actual_ang;
                         s_derate_dir[j_idx] = (target_ang >= actual_ang) ? 1 : -1;
                     }
                 }
+            } else {
+                derate_start[j_idx] = 0;
             }
 
             // 退出降力判断
@@ -566,7 +590,7 @@ void StartCANRouterTask(void *argument)
                     s_derate_dir[j_idx] = 0;
                     derate_start[j_idx] = 0;
                     derate_recover_start[j_idx] = 0;
-                } else if (pos_err < 0.5f || rpm >= WAVE_STALL_RPM_THRESH) {
+                } else if (pos_err < 0.5f) {
                     if (derate_recover_start[j_idx] == 0) {
                         derate_recover_start[j_idx] = current_tick;
                     } else if (current_tick - derate_recover_start[j_idx] > 300) {
@@ -582,11 +606,11 @@ void StartCANRouterTask(void *argument)
                 derate_recover_start[j_idx] = 0;
             }
 
-            // 侧摆二级堵转检测: 持续受阻死卡 > 400ms，或下位机主动上报堵转
-            if (pos_err >= WAVE_STALL_POS_ERR_DEG && rpm < WAVE_STALL_RPM_THRESH) {
+            // 侧摆二级堵转检测: 持续受阻死卡 > 2500ms，或下位机主动上报堵转
+            if (wave_is_stalled) {
                 if (over_current_start[j_idx] == 0) {
                     over_current_start[j_idx] = current_tick;
-                } else if (current_tick - over_current_start[j_idx] > OVERCURRENT_DURATION_MS) {
+                } else if (current_tick - over_current_start[j_idx] > WAVE_OVERCURRENT_DURATION_MS) {
                     is_stall = 1;
                     FaultError_ReportFault(FAULT_MOTOR_STALL_OVERLOAD, (uint8_t)(j_idx + 1), 1U);
                     FaultError_ReportError(ERR_MOTOR_OVER_CURRENT, (uint8_t)(j_idx + 1), 1U);
@@ -698,6 +722,7 @@ void StartMotionPlanTask(void *argument)
           FaultError_ClearHallFaultOnZeroing(target_node);
           for (int i = 0; i < 3; i++) {
               if (target_node == 0 || target_node == (i + 1)) {
+                  g_BendNodes[i].Angle = 0;
                   g_BendNodes[i].MotorPos = 0;
                   g_sys_feedback.cur_p[i] = 0;
                   s_last_sent_bend[i] = 0.0f;
@@ -706,13 +731,21 @@ void StartMotionPlanTask(void *argument)
           }
           for (int i = 0; i < 2; i++) {
               if (target_node == 0 || target_node == (i + 4)) {
-                  s_wave_zero_offset[i] = g_WaveNodes[i].Angle;
+                  g_WaveNodes[i].Angle = 0;
+                  s_wave_zero_offset[i] = 0; // 零位由侧摆小板 Flash 维护，主控无需额外叠加偏移
+                  uint8_t j_idx = 3 + i;
+                  over_current_start[j_idx] = 0;
+                  derate_start[j_idx] = 0;
+                  derate_recover_start[j_idx] = 0;
+                  g_joint_derated[j_idx] = 0;
+                  s_derate_dir[j_idx] = 0;
                   g_sys_feedback.cur_p[3 + i] = 0;
                   s_last_sent_wave[i] = 0.0f;
                   s_last_wave_tick[i] = current_tick;
               }
           }
           Protocol_UpdateFeedback(&g_sys_feedback);
+          s_zero_calib_blind_tick = current_tick; // 激活 300ms 标零防抖盲区，防止过渡期误判堵转
       }
 
       // ==========================================

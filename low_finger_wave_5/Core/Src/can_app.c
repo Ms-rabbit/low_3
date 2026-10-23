@@ -4,6 +4,7 @@
 #include <string.h>
 
 volatile float can_motor_target_angle = 0.0f;
+volatile uint8_t g_zero_calib_pending = 0;
 
 // CAN 滤波器配置和启动
 void CAN_App_Init(void)
@@ -129,14 +130,8 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
                 else if (RxHeader.Identifier == CAN_ID_RX_ZEROING)
                 {
                     // 收到置零报文，执行置零逻辑并校验清除霍尔故障 (BR-GL-063 / BR-GL-064)
-                    hall_clear_fault();
-                    hall_offset = hall_read_angle();
-                    Write_Flash_Raw(hall_offset);
-                    g_hall_zero_offset_fault = 0U;
-                    if (g_hall_fault_status == HALL_FAULT_NONE) {
-                        CAN_Send_Fault_Code(0x0000U, 0U, 0U);
-                        CAN_Send_Error_Code(0x0000U, 0U, 0U);
-                    }
+                    // 标记置零请求，移交前台主循环执行，避免在中断中挂起 CPU
+                    g_zero_calib_pending = 1U;
                 }
                 // ========== 3. 处理主控下发的故障码/错误码查询请求 ==========
                 else if (((RxHeader.Identifier >> 7) & 0x07U) == 4U)

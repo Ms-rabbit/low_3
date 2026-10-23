@@ -166,6 +166,23 @@ int main(void)
     /* USER CODE BEGIN 3 */
 		g_main_loop_cnt++; // 主循环心跳累加
 		uint32_t current_tick = HAL_GetTick();
+
+      /* ==================== 异步绝对零位标定处理 ==================== */
+      if (g_zero_calib_pending)
+      {
+          g_zero_calib_pending = 0U;
+          motor_zero_calib_reset();
+          hall_clear_fault();
+          hall_offset = hall_read_angle();
+          hall_angle  = hall_offset;
+          Write_Flash_Raw(hall_offset);
+          g_hall_zero_offset_fault = 0U;
+          motor_zero_calib_reset();
+          if (g_hall_fault_status == HALL_FAULT_NONE) {
+              CAN_Send_Fault_Code(0x0000U, 0U, 0U);
+              CAN_Send_Error_Code(0x0000U, 0U, 0U);
+          }
+      }
       
       /* ==================== 1ms 周期 ==================== */
       if (current_tick - tick_1ms >= 1)

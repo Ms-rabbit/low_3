@@ -116,6 +116,7 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
                     // 收到置零报文，下发置零模式命令
                     TMC_Set_Motor_Cmd(MOTOR_MODE_ZEROING, 0.0f);
                     g_kth7823_offset = g_hall_angle; // 直接使用主循环已采样的霍尔值，避免在CAN中断内直接发起SPI读取抢占总线
+                    kth7823_save_zero_to_flash(g_hall_angle); // 固化零点到 Flash，确保断电重启不丢失
                     // BR-GL-063: 重新零点标定，校验霍尔正常后清除故障
                     kth7823_clear_fault();
                     if (g_hall_fault_status == HALL_FAULT_NONE) {

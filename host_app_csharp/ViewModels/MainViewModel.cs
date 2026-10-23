@@ -621,6 +621,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
                         Joints[i].TargetAngleDeg = angles[i];
 
+                        Joints[i].CurrentAngleDeg = angles[i];
+
+                        Joints[i].InterpolatedAngleDeg = angles[i];
+
+                        Joints[i].IsJointEnabled = false; // 上位机默认保持泄力/失能态
+
                     }
 
                 }
@@ -786,6 +792,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
         Joints.Add(new JointState { Index = 3, Name = "J4 侧摆手指 4", IsWaveJoint = true, TargetAngleDeg = 0, InPositionToleranceDeg = 1.5 });
 
         Joints.Add(new JointState { Index = 4, Name = "J5 侧摆手指 5", IsWaveJoint = true, TargetAngleDeg = 0, InPositionToleranceDeg = 1.5 });
+
+        // 上电载入历史保存姿态，界面默认保持之前状态，电机全部默认为未使能/泄力状态
+        LoadLastPoseFromFile();
 
 
 

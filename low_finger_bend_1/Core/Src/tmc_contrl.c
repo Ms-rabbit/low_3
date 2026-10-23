@@ -2,6 +2,8 @@
 #include "main.h"  
 #include "tmc_contrl.h"
 #include "PID.h"
+#include <math.h>
+#include "kth7823.h"
 
 extern SPI_HandleTypeDef hspi1; 
 PIDController pos_pid;
@@ -191,7 +193,7 @@ void TMC_Control_Init(void) {
     uint32_t value = 0;
 
     // Ensure system is off before applying settings
-    tmc6460_writeField(icID, TMC6460_MCC_CONFIG_MOTOR_MOTION_MOTION_MODE_FIELD, 1); // PWM_ON
+    tmc6460_writeField(icID, TMC6460_MCC_CONFIG_MOTOR_MOTION_MOTION_MODE_FIELD, 0); // 上电初始化阶段保持 PWM_OFF 泄力三态
 
     // Motor setup
     tmc6460_readRegister(icID, TMC6460_MCC_CONFIG_MOTOR_MOTION, &value);
@@ -357,6 +359,9 @@ void TMC_Control_Init(void) {
     tmc6460_writeField(icID, TMC6460_MCC_CONFIG_TORQUE_FF_VISC_FRIC_CONFIG_RAMP_VEL_SHIFT_FIELD, RAMP_VEL_SHIFT_VAL);
     tmc6460_writeField(icID, TMC6460_MCC_CONFIG_TORQUE_FF_VISC_FRIC_CONFIG_RAMP_VEL_GAIN_FIELD, RAMP_VEL_GAIN_VAL);
 
+    // 初始化关节末端全闭环外环控制器 (五次多项式 S 型规划 + 位置 PI + 速度前馈)
+    TMC_OuterLoop_Init();
+
     // +++ 初始化配置完毕，准备接收控制指令 +++
 }
 
@@ -381,6 +386,273 @@ volatile uint8_t cmd_tail = 0; // Main 读取位置
 // 跟踪当前实际执行的运动模式与目标位置，用于过滤重复指令并保护硬件轨迹规划器 (Ramper)
 static MotorControlMode_t s_current_mode = MOTOR_MODE_STOP;
 static int32_t s_current_target_pos = 0x7FFFFFFF;
+
+// ============================================================================
+// 关节末端全闭环外环控制器实现 (基于 KTH7823 霍尔磁编码绝对角度)
+// 包含五次多项式 S 型插补轨迹发生器 + 位置 PI 控制器 + 速度前馈
+// ============================================================================
+// ============================================================================
+// 关节末端全闭环外环控制器实现 (基于 KTH7823 霍尔磁编码绝对角度)
+// 包含五次多项式 S 型插补轨迹发生器 + 流式前馈跟踪 + 位置 PI + 微分阻尼 + 迟滞防抖
+// ============================================================================
+OuterLoopController_t g_outer_ctrl;
+static float s_user_target_deg = 0.0f;       // 用户/上位机下发的原始目标角度
+static float s_applied_target_deg = 0.0f;    // 实际写入 TMC6460 的目标角度 (备用微调模式)
+static uint32_t s_target_update_tick = 0U;   // 最近一次目标变动的滴答时间
+static uint32_t s_last_process_tick = 0U;    // 上一次外环计算的滴答时间
+static float s_prev_actual_deg = 0.0f;       // 上一拍实际角度 (用于差分计算关节速度)
+static float s_filtered_joint_vel = 0.0f;    // 滤波后的关节实际速度 (°/s)
+static bool  s_in_deadband = false;          // 静止死区状态锁存 (迟滞状态机)
+
+void TMC_OuterLoop_Init(void) {
+    g_outer_ctrl.mode             = OUTER_LOOP_MODE_S_CURVE_VELOCITY; // 默认采用方案 A
+    g_outer_ctrl.Kp               = 2.20f;    // 比例增益 (位置误差度 -> 关节角速度 °/s)
+    g_outer_ctrl.Ki               = 0.20f;    // 积分增益 (平稳消除稳态静差，温和无冲)
+    g_outer_ctrl.Kd               = 0.05f;    // 微分阻尼增益 (抑制端点反冲与超调抖动)
+    g_outer_ctrl.deadband_enter   = 0.20f;    // 进入死区门限：误差在 ±0.20° 内判定到位，主动抱死
+    g_outer_ctrl.deadband_exit    = 0.40f;    // 退出死区门限：误差超过 ±0.40° 重新激活，宽迟滞彻底消除极限环抖动
+    g_outer_ctrl.deadband_deg     = 0.20f;    // 兼容保留字段
+    g_outer_ctrl.max_vel_deg_s    = 80.0f;    // 最大允许关节角速度 80°/s (对应电机约 533 RPM)
+    g_outer_ctrl.max_acc_deg_s2   = 200.0f;   // 最大允许加速度 200°/s²
+    g_outer_ctrl.integral_clamp   = 8.0f;     // 积分限幅 (±8.0°/s，防止积分过饱和)
+    g_outer_ctrl.integral_err     = 0.0f;
+    g_outer_ctrl.current_cmd_vel  = 0.0f;
+    g_outer_ctrl.enable           = true;     // 默认开启全闭环
+
+    // 上电读取霍尔传感器初次实测角度，对齐开机姿态
+    extern volatile float g_hall_angle_deg;
+    float init_pos = g_hall_angle_deg;
+
+    // 初始化五次多项式 S 型规划器
+    g_outer_ctrl.scurve.start_pos       = init_pos;
+    g_outer_ctrl.scurve.target_pos      = init_pos;
+    g_outer_ctrl.scurve.delta_pos       = 0.0f;
+    g_outer_ctrl.scurve.total_time_s    = 0.1f;
+    g_outer_ctrl.scurve.elapsed_time_s  = 0.0f;
+    g_outer_ctrl.scurve.is_planning     = false;
+    g_outer_ctrl.scurve.current_ref_pos = init_pos;
+    g_outer_ctrl.scurve.current_ref_vel = 0.0f;
+
+    s_user_target_deg    = init_pos;
+    s_applied_target_deg = init_pos;
+    s_target_update_tick = 0U;
+    s_last_process_tick  = 0U;
+    s_prev_actual_deg    = init_pos;
+    s_filtered_joint_vel = 0.0f;
+    s_in_deadband        = false;
+}
+
+void TMC_OuterLoop_SetEnable(bool enable) {
+    g_outer_ctrl.enable = enable;
+    if (!enable) {
+        g_outer_ctrl.integral_err = 0.0f;
+        g_outer_ctrl.current_cmd_vel = 0.0f;
+        g_outer_ctrl.scurve.is_planning = false;
+        s_in_deadband = false;
+    }
+}
+
+void TMC_OuterLoop_SetMode(OuterLoopMode_t mode) {
+    g_outer_ctrl.mode = mode;
+    g_outer_ctrl.integral_err = 0.0f;
+    g_outer_ctrl.current_cmd_vel = 0.0f;
+    s_in_deadband = false;
+}
+
+void TMC_OuterLoop_Plan(float current_joint_deg, float target_joint_deg) {
+    QuinticScurve_t *sc = &g_outer_ctrl.scurve;
+    sc->start_pos  = current_joint_deg;
+    sc->target_pos = target_joint_deg;
+    sc->delta_pos  = target_joint_deg - current_joint_deg;
+
+    float abs_delta = sc->delta_pos >= 0.0f ? sc->delta_pos : -sc->delta_pos;
+    if (abs_delta <= g_outer_ctrl.deadband_enter) {
+        sc->current_ref_pos = target_joint_deg;
+        sc->current_ref_vel = 0.0f;
+        sc->is_planning     = false;
+        return;
+    }
+
+    // 五次多项式 S 型时间需求计算:
+    // 峰值速度系数 1.875, 峰值加速度系数 5.7735
+    float t_vel = (1.875f * abs_delta) / g_outer_ctrl.max_vel_deg_s;
+    float t_acc = sqrtf((5.7735f * abs_delta) / g_outer_ctrl.max_acc_deg_s2);
+    sc->total_time_s = (t_vel > t_acc) ? t_vel : t_acc;
+    if (sc->total_time_s < 0.08f) {
+        sc->total_time_s = 0.08f; // 最短不低于 80ms，避免除以零且保证加减速平滑
+    }
+
+    sc->elapsed_time_s  = 0.0f;
+    sc->is_planning     = true;
+    sc->current_ref_pos = current_joint_deg;
+    sc->current_ref_vel = 0.0f;
+    g_outer_ctrl.integral_err = 0.0f; // 仅离散大步跃迁启动时清空历史积分
+    s_in_deadband       = false;      // 退出死区
+}
+
+void TMC_OuterLoop_Process(float actual_joint_deg, uint32_t current_tick) {
+    if (!g_outer_ctrl.enable) {
+        return;
+    }
+
+    // 传感器故障时安全拦截 (遵循 BRGL026: 传感器异常时禁止闭环运算，立即置零停机)
+    extern volatile uint8_t g_hall_fault_status;
+    extern volatile uint8_t g_hall_data_valid;
+    if (!g_hall_data_valid || g_hall_fault_status != 0U) {
+        if (s_current_mode == MOTOR_MODE_POSITION || s_current_mode == MOTOR_MODE_VELOCITY) {
+            tmc6460_writeField(MOTOR_IC_ID, TMC6460_FOC_PID_VELOCITY_TARGET_FIELD, 0);
+        }
+        return;
+    }
+
+    // 计算离散步长 dt
+    if (s_last_process_tick == 0U) {
+        s_last_process_tick = current_tick;
+        s_prev_actual_deg   = actual_joint_deg;
+        return;
+    }
+    uint32_t dt_ms = current_tick - s_last_process_tick;
+    if (dt_ms == 0U) {
+        return; // 防止同一滴答内重复执行
+    }
+    s_last_process_tick = current_tick;
+    float dt = (float)dt_ms * 0.001f;
+    if (dt > 0.05f) dt = 0.002f; // 防止上电或大延时跳变导致积分发散
+
+    // 1. 关节实际角速度计算与滤波 (提供阻尼，消除末端冲过头与反弹)
+    float raw_joint_vel = (actual_joint_deg - s_prev_actual_deg) / dt;
+    s_prev_actual_deg = actual_joint_deg;
+    s_filtered_joint_vel = (0.75f * s_filtered_joint_vel) + (0.25f * raw_joint_vel);
+
+    // ====================================================================
+    // 方案 A: 五次多项式 S 型插补 + 位置 PI + 速度前馈全闭环 (默认推荐)
+    // ====================================================================
+    if (g_outer_ctrl.mode == OUTER_LOOP_MODE_S_CURVE_VELOCITY) {
+        if (s_current_mode != MOTOR_MODE_POSITION && s_current_mode != MOTOR_MODE_VELOCITY) {
+            return;
+        }
+
+        QuinticScurve_t *sc = &g_outer_ctrl.scurve;
+
+        // 2. 五次多项式 S 型轨迹发生器步进 (仅在离散 S 型规划激活时递增)
+        if (sc->is_planning) {
+            sc->elapsed_time_s += dt;
+            float tau = sc->elapsed_time_s / sc->total_time_s;
+            if (tau >= 1.0f) {
+                tau = 1.0f;
+                sc->is_planning     = false;
+                sc->current_ref_pos = sc->target_pos;
+                sc->current_ref_vel = 0.0f;
+            } else {
+                float tau2 = tau * tau;
+                float tau3 = tau2 * tau;
+                float tau4 = tau3 * tau;
+                float tau5 = tau4 * tau;
+
+                // s(tau) = 10*tau^3 - 15*tau^4 + 6*tau^5
+                float s = (10.0f * tau3) - (15.0f * tau4) + (6.0f * tau5);
+                // ds/dt = (30*tau^2 - 60*tau^3 + 30*tau^4) / T_sync
+                float ds = ((30.0f * tau2) - (60.0f * tau3) + (30.0f * tau4)) / sc->total_time_s;
+
+                sc->current_ref_pos = sc->start_pos + (sc->delta_pos * s);
+                sc->current_ref_vel = sc->delta_pos * ds; // 速度前馈量 v_ref (°/s)
+            }
+        }
+
+        // 3. 误差计算与死区迟滞判定 (核心：彻底消除到达目标时的前后振荡/极限环抖动)
+        float err = sc->current_ref_pos - actual_joint_deg;
+        float abs_err = (err >= 0.0f) ? err : -err;
+        float abs_ref_vel = (sc->current_ref_vel >= 0.0f) ? sc->current_ref_vel : -sc->current_ref_vel;
+
+        // 判定死区进入与退出
+        if (!sc->is_planning && abs_ref_vel < 0.50f && abs_err <= g_outer_ctrl.deadband_enter) {
+            s_in_deadband = true;
+        } else if (abs_err > g_outer_ctrl.deadband_exit || sc->is_planning || abs_ref_vel >= 0.50f) {
+            s_in_deadband = false;
+        }
+
+        float v_cmd_joint = 0.0f;
+
+        if (s_in_deadband) {
+            // 已精准到位落在死区内部：速度清零抱死，清空积分，杜绝电机微颤与极限环拉锯
+            g_outer_ctrl.integral_err = 0.0f;
+            v_cmd_joint = 0.0f;
+        } else {
+            // 死区外闭环调节
+            // 积分分离：仅在误差适中 (< 2.5°) 且脱离死区时积分
+            if (abs_err < 2.50f && abs_err > g_outer_ctrl.deadband_enter) {
+                g_outer_ctrl.integral_err += err * (g_outer_ctrl.Ki * dt);
+                if (g_outer_ctrl.integral_err > g_outer_ctrl.integral_clamp) {
+                    g_outer_ctrl.integral_err = g_outer_ctrl.integral_clamp;
+                } else if (g_outer_ctrl.integral_err < -g_outer_ctrl.integral_clamp) {
+                    g_outer_ctrl.integral_err = -g_outer_ctrl.integral_clamp;
+                }
+            } else if (abs_err <= g_outer_ctrl.deadband_enter) {
+                g_outer_ctrl.integral_err *= 0.80f;
+            }
+
+            // 平滑进入死区因子 (在 0.20° ~ 0.50° 之间线性平滑缩放 P 项，防止硬卡断反弹)
+            float p_scale = 1.0f;
+            if (abs_err < 0.50f && !sc->is_planning && abs_ref_vel < 0.50f) {
+                p_scale = (abs_err - g_outer_ctrl.deadband_enter) / (0.50f - g_outer_ctrl.deadband_enter);
+                if (p_scale < 0.15f) p_scale = 0.15f;
+            }
+
+            // 反馈项 = 比例项 + 积分项 - 速度微分阻尼项
+            float v_fb = (err * g_outer_ctrl.Kp * p_scale) + g_outer_ctrl.integral_err - (g_outer_ctrl.Kd * s_filtered_joint_vel);
+
+            // 综合指令 = 速度前馈 + 反馈调节
+            v_cmd_joint = sc->current_ref_vel + v_fb;
+        }
+
+        // 关节速度限幅
+        if (v_cmd_joint > g_outer_ctrl.max_vel_deg_s)  v_cmd_joint = g_outer_ctrl.max_vel_deg_s;
+        if (v_cmd_joint < -g_outer_ctrl.max_vel_deg_s) v_cmd_joint = -g_outer_ctrl.max_vel_deg_s;
+
+        // 传动比换算：关节端速度 (°/s) -> 电机转速 (RPM)
+        float motor_rpm = v_cmd_joint * (GEAR_RATIO_MOTOR_TO_JOINT / 6.0f);
+        if (motor_rpm > 1200.0f)  motor_rpm = 1200.0f;
+        if (motor_rpm < -1200.0f) motor_rpm = -1200.0f;
+        g_outer_ctrl.current_cmd_vel = motor_rpm;
+
+        // 下发到 TMC6460 速度环
+        int32_t velocity_internal = velocity_RPM_to_internal(motor_rpm);
+        tmc6460_writeField(MOTOR_IC_ID, TMC6460_FOC_PID_VELOCITY_TARGET_FIELD, velocity_internal);
+    }
+    // ====================================================================
+    // 方案 B 变体: 原 20ms 位置偏置微调补偿模式 (备用)
+    // ====================================================================
+    else if (g_outer_ctrl.mode == OUTER_LOOP_MODE_TRIM_POSITION) {
+        if (s_current_mode != MOTOR_MODE_POSITION) return;
+        if (current_tick - s_target_update_tick < 300U) return;
+
+        float err = s_user_target_deg - actual_joint_deg;
+        float abs_err = (err >= 0.0f) ? err : -err;
+        if (abs_err <= g_outer_ctrl.deadband_enter) return;
+
+        if (abs_err < 8.0f) {
+            g_outer_ctrl.integral_err += err * (g_outer_ctrl.Ki * dt);
+            if (g_outer_ctrl.integral_err > 5.0f)  g_outer_ctrl.integral_err = 5.0f;
+            if (g_outer_ctrl.integral_err < -5.0f) g_outer_ctrl.integral_err = -5.0f;
+        }
+        float trim = (err * 0.40f) + g_outer_ctrl.integral_err;
+        if (trim > 8.0f)  trim = 8.0f;
+        if (trim < -8.0f) trim = -8.0f;
+
+        float new_motor_target = s_user_target_deg + trim;
+        if (new_motor_target < -50.0f) new_motor_target = -50.0f;
+        if (new_motor_target >  50.0f) new_motor_target =  50.0f;
+
+        float delta = new_motor_target - s_applied_target_deg;
+        if (delta < 0.0f) delta = -delta;
+        if (delta >= 0.10f) {
+            s_applied_target_deg = new_motor_target;
+            int32_t pos_int = position_float_to_internal(new_motor_target);
+            s_current_target_pos = pos_int;
+            tmc6460_writeRegister(MOTOR_IC_ID, TMC6460_FOC_PID_POSITION_TARGET, pos_int);
+        }
+    }
+}
 
 void TMC_Set_Motor_Cmd(MotorControlMode_t mode, float target_val) {
     // 计算下一个写入位置
@@ -421,6 +693,9 @@ void TMC_Motor_Execute_1ms(void) {
         case MOTOR_MODE_STOP:
             s_current_mode = MOTOR_MODE_STOP;
             s_current_target_pos = 0x7FFFFFFF;
+            g_outer_ctrl.scurve.is_planning = false;
+            g_outer_ctrl.integral_err = 0.0f;
+            g_outer_ctrl.current_cmd_vel = 0.0f;
             // 1. 目标力矩直接清零
             tmc6460_writeRegister(MOTOR_IC_ID, TMC6460_FOC_PID_TORQUE_FLUX_TARGET, 0);
             // 2. 运动模式切换为 0: PWM_OFF (彻底关闭 PWM 引擎与控制级联，输出进入三态 Tristate 高阻抗完全卸力)
@@ -472,6 +747,80 @@ void TMC_Motor_Execute_1ms(void) {
             if (target_copy < -45.0f || target_copy > 45.0f) {
                 break;
             }
+
+            // ================================================================
+            // 方案 A: 全闭环五次多项式 S 型规划触发 (默认模式)
+                        // ================================================================
+            // 方案 A: 全闭环五次多项式 S 型规划与流式前馈跟踪
+            // ================================================================
+            if (g_outer_ctrl.mode == OUTER_LOOP_MODE_S_CURVE_VELOCITY) {
+                float target_change = target_copy - s_user_target_deg;
+                float abs_target_change = (target_change >= 0.0f) ? target_change : -target_change;
+                uint32_t now = HAL_GetTick();
+                uint32_t dt_cmd = now - s_target_update_tick;
+
+                // 首次切入位置模式 (唤醒功率级并无缝对齐)
+                if (s_current_mode != MOTOR_MODE_POSITION) {
+                    s_user_target_deg = target_copy;
+                    s_target_update_tick = now;
+
+                    // 1. 唤醒并使能 TMC6460 功率门极
+                    HAL_GPIO_WritePin(DRV_EN_GPIO_Port, DRV_EN_Pin, GPIO_PIN_SET);
+                    tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_GDRV_DRV_EN_BIT_FIELD, 1);
+                    tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_PWM_CHOP_FIELD, 7); // CENTERED
+
+                    // 2. 清零初速度并切入速度模式 (MOTION_MODE = 3)
+                    tmc6460_writeRegister(MOTOR_IC_ID, TMC6460_FOC_PID_VELOCITY_TARGET, 0);
+                    tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_MOTION_MODE_FIELD, 3);
+
+                    // 3. 规划从当前手指磁编码实际角度到新目标的轨迹
+                    extern volatile float g_hall_angle_deg;
+                    float initial_diff = target_copy - g_hall_angle_deg;
+                    if (fabsf(initial_diff) > 0.40f) {
+                        TMC_OuterLoop_Plan(g_hall_angle_deg, target_copy);
+                    } else {
+                        g_outer_ctrl.scurve.start_pos       = g_hall_angle_deg;
+                        g_outer_ctrl.scurve.target_pos      = target_copy;
+                        g_outer_ctrl.scurve.current_ref_pos = target_copy;
+                        g_outer_ctrl.scurve.current_ref_vel = 0.0f;
+                        g_outer_ctrl.scurve.is_planning     = false;
+                        g_outer_ctrl.integral_err           = 0.0f;
+                    }
+
+                    s_current_mode = MOTOR_MODE_POSITION;
+                    break;
+                }
+
+                // 连续位置更新处理 (区分【上位机密集插补点流】与【单步阶跃目标】)
+                if (abs_target_change > 0.02f) {
+                    // 判断是否为上位机高频密集流式插补 (间隔 <= 70ms 且单步微小位移 < 1.5°)
+                    if (dt_cmd <= 70U && abs_target_change < 1.50f) {
+                        // 【流式跟踪模式】：绝不打断/重置时间与积分，直接计算速度前馈跟随！
+                        float dt_s = (float)dt_cmd * 0.001f;
+                        if (dt_s < 0.005f) dt_s = 0.005f;
+                        float v_stream = target_change / dt_s;
+                        if (v_stream > g_outer_ctrl.max_vel_deg_s)  v_stream = g_outer_ctrl.max_vel_deg_s;
+                        if (v_stream < -g_outer_ctrl.max_vel_deg_s) v_stream = -g_outer_ctrl.max_vel_deg_s;
+
+                        QuinticScurve_t *sc = &g_outer_ctrl.scurve;
+                        sc->current_ref_vel = (0.50f * sc->current_ref_vel) + (0.50f * v_stream);
+                        sc->current_ref_pos = target_copy;
+                        sc->target_pos      = target_copy;
+                        sc->is_planning     = false;
+                    } else {
+                        // 【离散阶跃模式】：上位机未做插补或目标突变，在 MCU 内启动完整的五次多项式 S 型规划
+                        extern volatile float g_hall_angle_deg;
+                        TMC_OuterLoop_Plan(g_hall_angle_deg, target_copy);
+                    }
+                    s_user_target_deg = target_copy;
+                    s_target_update_tick = now;
+                }
+                break;
+            }
+
+            // ================================================================
+            // 备用: 原生 TMC6460 硬件位置模式 (MOTION_MODE = 4)
+            // ================================================================
 
             // 将浮点角度 (度) 转换为内部脉冲计数
             int32_t position_internal = position_float_to_internal(target_copy);
@@ -532,6 +881,15 @@ void TMC_Motor_Execute_1ms(void) {
         
         case MOTOR_MODE_ZEROING: {
             s_current_target_pos = 0; // 置零后强制刷新下一次位置目标为0
+            s_user_target_deg    = 0.0f;
+            s_applied_target_deg = 0.0f;
+            g_outer_ctrl.scurve.is_planning     = false;
+            g_outer_ctrl.scurve.start_pos       = 0.0f;
+            g_outer_ctrl.scurve.target_pos      = 0.0f;
+            g_outer_ctrl.scurve.current_ref_pos = 0.0f;
+            g_outer_ctrl.scurve.current_ref_vel = 0.0f;
+            g_outer_ctrl.integral_err           = 0.0f;
+            g_outer_ctrl.current_cmd_vel        = 0.0f;
             // 将 0 写入实际位置寄存器 FOC.PID_POSITION_ACTUAL (0x155)，实现机械零点直接清零
             tmc6460_writeRegister(MOTOR_IC_ID, 0x155 /* TMC6460_FOC_PID_POSITION_ACTUAL */, 0);
             // 关键：同时将目标位置、Ramper起始位置以及速度目标全部清零，消除误差阶跃，杜绝标零瞬间电机暴冲与卡顿！

@@ -123,17 +123,10 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
         uint32_t delta_m1 = current_pulse_count - last_pulse_count; 
         last_pulse_count = current_pulse_count;
 
-        if (delta_m1 == 0) 
+        float raw_RPM = (float)delta_m1 * (1200.0f / 9.0f); // 9个脉冲/圈
+        if (raw_RPM < 20000.0f)
         {
-            motor_real_rpm = 0.0f;
-        }
-        else 
-        {
-            float raw_RPM = (float)delta_m1 * (1200.0f / 9.0f); // 9个脉冲/圈
-            if (raw_RPM < 20000.0f)
-            {
-                motor_real_rpm = (0.25f * raw_RPM) + (0.75f * motor_real_rpm);
-            }
+            motor_real_rpm = (0.25f * raw_RPM) + (0.75f * motor_real_rpm);
         }
     }
 }
@@ -151,18 +144,32 @@ void motor_check_timeout(void)
     float abs_rpm   = fabsf(motor_real_rpm);
     uint32_t now    = HAL_GetTick();
 
-    // 堵转与外力强行干涉判据: 位置跟踪误差显著 (>1.2°) 且 转速被抑制 (<100 RPM)
-    if (abs_error > 1.2f && abs_rpm < 100.0f) {
+    static float s_last_mon_angle = 0.0f;
+    static uint32_t s_last_mon_tick = 0;
+    static uint32_t s_last_progress_tick = 0;
+
+    if (now - s_last_mon_tick >= 100) {
+        if (fabsf(motor_current_angle - s_last_mon_angle) >= 0.15f) {
+            s_last_progress_tick = now;
+        }
+        s_last_mon_angle = motor_current_angle;
+        s_last_mon_tick = now;
+    }
+
+    // 真正堵转与外力强行干涉判据: 误差显著 (>2.5°)、转速被抑制 (<50 RPM) 且 关节在 300ms 内无位移进展
+    uint8_t is_stuck = (abs_error > 2.5f && abs_rpm < 50.0f && (now - s_last_progress_tick > 300));
+
+    if (is_stuck) {
         if (s_wave_stall_start_tick == 0) {
             s_wave_stall_start_tick = now;
         } else {
             uint32_t duration = now - s_wave_stall_start_tick;
-            // 阶段 1 (持续 120ms): 自动顺应降力 (限制最大 PWM 占空比到 25%，降低力矩并减少发热)
-            if (duration >= 120 && duration < 400) {
+            // 阶段 1 (持续受阻 1500ms): 自动顺应降力 (限制最大 PWM 占空比到 60%，提供适度保持力矩并降低发热)
+            if (duration >= 1500 && duration < 2500) {
                 s_wave_derate_active = 1;
             }
-            // 阶段 2 (持续 400ms): 严重卡死/外力强扭不可逆 -> 停止驱动，上报故障
-            else if (duration >= 400) {
+            // 阶段 2 (持续受阻 2500ms): 严重卡死/外力强扭不可逆 -> 停止驱动，上报故障
+            else if (duration >= 2500) {
                 can_motor_enable = 0;
                 s_wave_derate_active = 0;
                 motor_disable();
@@ -173,8 +180,8 @@ void motor_check_timeout(void)
                 CAN_Send_Error_Code(0x0301U, 2U, 0x01U);
             }
         }
-    } else if (abs_error <= 0.5f || abs_rpm >= 100.0f) {
-        // 外力撤去或运动恢复正常，自愈复位
+    } else if (abs_error <= 0.5f) {
+        // 到位自愈复位
         s_wave_stall_start_tick = 0;
         s_wave_derate_active = 0;
     }
@@ -245,6 +252,18 @@ void Wave_Test_Direct_Stop(void)
     motor_disable();
     PIDController_Init(&pos_pid);
     PIDController_Init(&speed_pid);
+}
+
+void motor_zero_calib_reset(void)
+{
+    motor_set_pwm(0);
+    PIDController_Init(&pos_pid);
+    PIDController_Init(&speed_pid);
+    pos_pid.prevMeasurement = 0.0f;
+    can_motor_target_angle = 0.0f;
+    motor_current_angle = 0.0f;
+    s_wave_stall_start_tick = 0;
+    s_wave_derate_active = 0;
 }
 
 void Wave_Test_Hardware_Diagnose(uint8_t test_type)
@@ -363,12 +382,12 @@ void motor_can_ctrl_handler(void)
         abs_pwm = 0.0f;
         pos_pid.integrator = 0.0f; // 清除积分
     } else {
-        // 在 0.3° ~ 1.0° 区间平滑线性注入静摩擦补偿 (0% ~ 10%)，消除突跳冲击
+        // 在 0.3° ~ 1.5° 区间平滑线性注入静摩擦补偿 (0% ~ 16%)，克服静摩擦起步并消除突跳
         float friction_ff = 0.0f;
-        if (abs_error < 1.0f) {
-            friction_ff = 10.0f * (abs_error - 0.3f) / 0.7f;
+        if (abs_error < 1.5f) {
+            friction_ff = 16.0f * (abs_error - 0.3f) / 1.2f;
         } else {
-            friction_ff = 10.0f;
+            friction_ff = 16.0f;
         }
 
         if (abs_pwm < friction_ff) {
@@ -376,8 +395,8 @@ void motor_can_ctrl_handler(void)
         }
     }
 
-    // 动态降力限幅: 遭遇受阻干涉触发一级降力时，将最大占空比限制在 25%，实现柔顺降力保持
-    float max_pwm_limit = (s_wave_derate_active) ? 25.0f : 100.0f;
+    // 动态降力限幅: 遭遇受阻干涉触发一级降力时，将最大占空比限制在 60%，兼顾阻尼柔顺与机构运行
+    float max_pwm_limit = (s_wave_derate_active) ? 60.0f : 100.0f;
     if (abs_pwm > max_pwm_limit) abs_pwm = max_pwm_limit;
 
     motor_set_dir(last_dir);

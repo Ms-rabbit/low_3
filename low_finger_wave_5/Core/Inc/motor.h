@@ -31,6 +31,7 @@ int32_t motor_calc_speed(MotorSpeed_t *m, uint16_t current_angle, float dt);
 void motor_check_timeout(void);
 void motor_cascade_pid_init(void);
 void motor_can_ctrl_handler(void);
+void motor_zero_calib_reset(void);
 
 // ====================================================================
 // Wave 电机单项测试函数 (参考 bend 的 TMC_Test_Direct_Position / Run)
