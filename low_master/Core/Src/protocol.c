@@ -48,6 +48,12 @@ volatile uint8_t g_force_saturated_flag = 0;
 volatile uint8_t g_telemetry_mode = TELEMETRY_MODE_ALTERNATE;
 volatile uint16_t g_telemetry_period_ms = 25;
 
+/* 安全保护与超时策略配置变量 (FRSAF005, FRSAF006, FRSAF007) */
+volatile uint16_t g_comm_timeout_limit_ms = 1000;
+volatile uint8_t  g_comm_timeout_policy   = TIMEOUT_POLICY_HOLD_POSE;
+volatile uint8_t  g_strain_fault_policy   = STRAIN_FAULT_POLICY_STOP_FORCE;
+volatile uint8_t  g_cooling_derate_active = 0;
+
 /* ============================================================
  * 解析器私有状态
  * ============================================================ */
@@ -364,6 +370,10 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
                 if (sys_ctrl == SYS_CTRL_CLEAR_FAULT) {
                     g_target_out_of_range_err = 0;
                     g_estop_active = 0;
+                } else if (sys_ctrl == SYS_CTRL_CLEAR_NON_FATAL) {
+                    /* FRSAF008 / 用户需求：清除非严重故障码，不影响手转动，保留错误码记录 */
+                    FaultError_ClearNonFatalFaults();
+                    g_target_out_of_range_err = 0;
                 } else if (sys_ctrl == SYS_CTRL_DISABLE) {
                     /* 若下发失能指令，允许退出急停并转为失能卸力 */
                     g_estop_active = 0;
@@ -591,6 +601,24 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
                     } else {
                         ack.status = 1;
                     }
+                } else if (p->param_id == PARAM_ID_COMM_TIMEOUT_LIMIT) {
+                    if (p->param_val >= 100 && p->param_val <= 10000) {
+                        g_comm_timeout_limit_ms = (uint16_t)p->param_val;
+                    } else {
+                        ack.status = 1;
+                    }
+                } else if (p->param_id == PARAM_ID_TIMEOUT_POLICY) {
+                    if (p->param_val == TIMEOUT_POLICY_DISABLE || p->param_val == TIMEOUT_POLICY_HOLD_POSE) {
+                        g_comm_timeout_policy = (uint8_t)p->param_val;
+                    } else {
+                        ack.status = 1;
+                    }
+                } else if (p->param_id == PARAM_ID_STRAIN_FAULT_POLICY) {
+                    if (p->param_val == STRAIN_FAULT_POLICY_STOP_FORCE || p->param_val == STRAIN_FAULT_POLICY_KEEP_FORCE) {
+                        g_strain_fault_policy = (uint8_t)p->param_val;
+                    } else {
+                        ack.status = 1;
+                    }
                 }
                 Protocol_SendParamAck(&ack);
             } else {
@@ -609,6 +637,12 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
                     ack.param_val = g_telemetry_mode;
                 } else if (p->param_id == PARAM_ID_TELEMETRY_PERIOD) {
                     ack.param_val = g_telemetry_period_ms;
+                } else if (p->param_id == PARAM_ID_COMM_TIMEOUT_LIMIT) {
+                    ack.param_val = g_comm_timeout_limit_ms;
+                } else if (p->param_id == PARAM_ID_TIMEOUT_POLICY) {
+                    ack.param_val = g_comm_timeout_policy;
+                } else if (p->param_id == PARAM_ID_STRAIN_FAULT_POLICY) {
+                    ack.param_val = g_strain_fault_policy;
                 } else {
                     ack.param_val = 0;
                     ack.status = 1;

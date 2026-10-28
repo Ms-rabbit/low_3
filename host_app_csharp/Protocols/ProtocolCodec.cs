@@ -157,6 +157,25 @@ public static class ProtocolCodec
     }
 
     /// <summary>
+    /// 组装多故障列表主动查询报文 (CMD_FAULT_LIST_REPORT = 0x13, FRSAF008)
+    /// </summary>
+    public static byte[] BuildFaultListQueryFrame()
+    {
+        return PackFrame(ProtocolConstants.CmdFaultListReport, ReadOnlySpan<byte>.Empty);
+    }
+
+    /// <summary>
+    /// 组装清除非严重故障指令 (CMD_SYS_CTRL = 0x01, sysCtrl = 0x04)
+    /// </summary>
+    public static byte[] BuildSysCtrlClearNonFatalFrame(byte jointMask = ProtocolConstants.JointMaskAll)
+    {
+        Span<byte> payload = stackalloc byte[ProtocolConstants.LenSysCtrl];
+        payload[0] = ProtocolConstants.SysCtrlClearNonFatal;
+        payload[1] = jointMask;
+        return PackFrame(ProtocolConstants.CmdSysCtrl, payload);
+    }
+
+    /// <summary>
     /// 组装固件/硬件版本查询指令 (CMD_VERSION_QUERY = 0x10)
     /// </summary>
     public static byte[] BuildVersionQueryFrame()
@@ -548,6 +567,55 @@ public static class ProtocolCodec
             ParamId = pid,
             Status = st,
             ParamVal = val
+        };
+
+        return true;
+    }
+
+    /// <summary>
+    /// 解析多故障并发上报报文 (CMD_FAULT_LIST_REPORT = 0x13, N=32, FRSAF008)
+    /// </summary>
+    public static bool TryParseMultiFaultReport(ReadOnlySpan<byte> rawData, out MultiFaultReportFeedback? report)
+    {
+        report = null;
+        if (!TryValidateFrame(ref rawData, ProtocolConstants.CmdFaultListReport, out byte length))
+        {
+            return false;
+        }
+
+        if (length < 4) return false;
+
+        ReadOnlySpan<byte> payload = rawData.Slice(4, length);
+        byte activeCount = payload[0];
+        byte highestLevel = payload[1];
+        ushort primaryErr = BinaryPrimitives.ReadUInt16LittleEndian(payload.Slice(2, 2));
+
+        var items = new System.Collections.Generic.List<FaultListItem>();
+        int itemOffset = 4;
+        while (itemOffset + 4 <= payload.Length && items.Count < activeCount)
+        {
+            ushort code = BinaryPrimitives.ReadUInt16LittleEndian(payload.Slice(itemOffset, 2));
+            byte level = payload[itemOffset + 2];
+            byte jointId = payload[itemOffset + 3];
+            if (code != 0)
+            {
+                items.Add(new FaultListItem
+                {
+                    Code = code,
+                    FaultLevel = level,
+                    JointChId = jointId
+                });
+            }
+            itemOffset += 4;
+        }
+
+        report = new MultiFaultReportFeedback
+        {
+            Timestamp = DateTime.Now,
+            ActiveCount = activeCount,
+            HighestLevel = highestLevel,
+            PrimaryErr = primaryErr,
+            Items = items
         };
 
         return true;

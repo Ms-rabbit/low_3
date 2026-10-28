@@ -158,6 +158,10 @@ float Strains_GetFilteredValue(Strains_HandleTypeDef *hs) {
   */
 void Strains_StartTare(Strains_HandleTypeDef *hs, uint16_t sample_count) {
     if (hs != NULL && sample_count > 0) {
+        /* 若该通道已判定为断路/开路或校准严重失败，严禁去皮！防止将断线悬空电平吞为正常零点 */
+        if (hs->fault_status & (STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL)) {
+            return;
+        }
         hs->tare_target_cnt = sample_count;
         hs->tare_current_cnt = 0;
         hs->tare_sum = 0.0f;
@@ -186,11 +190,13 @@ uint8_t  calibration_done = 0; /* 0=未校准, 1=已校准,开始动态切换 DA
 uint32_t dac1_value = 2048;    /* 保存 ADC1 对应的 DAC 补偿基准值 */
 uint32_t dac2_value = 2048;    /* 保存 ADC2 对应的 DAC 补偿基准值 */
 
-/* 硬件电气边界阈值定义 (12位 ADC: 0 ~ 4095) */
-#define STRAIN_ADC_OPEN_LOW_TH      25U     /* 低于此值判定为接地短路/断线下拉 (约 0.02V) */
-#define STRAIN_ADC_OPEN_HIGH_TH     4070U   /* 高于此值判定为电源短路/开路悬空 (约 3.28V) */
-#define STRAIN_ADC_SAT_LOW_TH       80U     /* 负向满量程饱和阈值 */
-#define STRAIN_ADC_SAT_HIGH_TH      4015U   /* 正向满量程饱和阈值 */
+/* 硬件电气边界阈值定义 (12位 ADC: 0 ~ 4095, 3.3V)
+ * STM32G4 运放单电源 Rail-to-Rail 饱和压降典型为 50~100mV (对应 60~125 counts)
+ * 故断路开路检测不能设为极端 25/4070，应合理覆盖单轨饱和失衡区 */
+#define STRAIN_ADC_OPEN_LOW_TH      120U    /* <= 120 (约 0.096V) 判定断路/接地短路 */
+#define STRAIN_ADC_OPEN_HIGH_TH     3975U   /* >= 3975 (约 3.20V) 判定开路悬空/电源短路 */
+#define STRAIN_ADC_SAT_LOW_TH       250U    /* 负向满量程受力饱和阈值 */
+#define STRAIN_ADC_SAT_HIGH_TH      3845U   /* 正向满量程受力饱和阈值 */
 #define STRAIN_FAULT_DEBOUNCE_CNT   20U     /* 连续 20 次 (20ms) 异常判定故障，消除瞬态尖峰 */
 
 uint8_t Strains_CheckFaults(Strains_HandleTypeDef *hs, uint16_t adc_val)
@@ -198,7 +204,12 @@ uint8_t Strains_CheckFaults(Strains_HandleTypeDef *hs, uint16_t adc_val)
     if (hs == NULL) return STRAIN_FAULT_NONE;
     uint8_t current_fault = STRAIN_FAULT_NONE;
 
-    /* 1. 断路 / 开路 / 短路检测 (极端轨到轨电平检测) */
+    /* 继承并锁存硬件开机校准失败等严重故障，防止运行中被冲刷覆盖 */
+    if (hs->fault_status & (STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL)) {
+        current_fault |= (hs->fault_status & (STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL));
+    }
+
+    /* 1. 断路 / 开路 / 短路检测 (运放饱和轨边界检测) */
     if (adc_val <= STRAIN_ADC_OPEN_LOW_TH || adc_val >= STRAIN_ADC_OPEN_HIGH_TH) {
         if (hs->stuck_extreme_cnt < 255U) hs->stuck_extreme_cnt++;
         if (hs->stuck_extreme_cnt >= STRAIN_FAULT_DEBOUNCE_CNT) {
@@ -235,11 +246,11 @@ void Strains_Process(void) {
     
     g_strain_fault_status = (f1 & 0x0F) | ((f2 & 0x0F) << 4);
 
-    /* 发生严重断路/短路时阻断无效采样数据污染 EKF，保证闭环稳定性 */
-    if (!(f1 & STRAIN_FAULT_OPEN_CIRCUIT)) {
+    /* 发生严重断路/短路或校准失败时阻断无效采样数据污染 EKF，保证闭环稳定性 */
+    if (!(f1 & (STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL))) {
         Strains_Update(&hstrains1, strain1_val);
     }
-    if (!(f2 & STRAIN_FAULT_OPEN_CIRCUIT)) {
+    if (!(f2 & (STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL))) {
         Strains_Update(&hstrains2, strain2_val);
     }
 }
@@ -343,18 +354,28 @@ void Strains_Hardware_Calibrate(void)
     HAL_DAC_SetValue(&hdac1, DAC_CHANNEL_1, DAC_ALIGN_12B_R, dac1_value);
     HAL_Delay(30);
 
-    /* 校验 DAC 调零是否在逼近极限情况下仍失衡 (判定电桥断路或硬件失调) */
-    if ((dac1_value <= 10 || dac1_value >= 4085) && 
-        (strain1_val < 1700 || strain1_val > 2400)) {
-        hstrains1.fault_status |= STRAIN_FAULT_CALIB_FAIL;
-        g_strain_fault_status |= STRAIN_FAULT_CALIB_FAIL;
+    /* 校验 DAC 调零是否在逼近极限情况下仍失衡，或 ADC 处于轨饱和极端 (判定电桥断路或硬件失调) */
+    if ((dac1_value <= 30 || dac1_value >= 4065) && 
+        (strain1_val < 1748 || strain1_val > 2348)) {
+        hstrains1.fault_status |= (STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL);
+        g_strain_fault_status |= (STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL);
+        g_strain_fault_just_triggered = 1U;
+    }
+    if (strain1_val <= STRAIN_ADC_OPEN_LOW_TH || strain1_val >= STRAIN_ADC_OPEN_HIGH_TH) {
+        hstrains1.fault_status |= (STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL);
+        g_strain_fault_status |= (STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL);
         g_strain_fault_just_triggered = 1U;
     }
 
-    if ((dac2_value <= 10 || dac2_value >= 4085) && 
-        (strain2_val < 1700 || strain2_val > 2400)) {
-        hstrains2.fault_status |= STRAIN_FAULT_CALIB_FAIL;
-        g_strain_fault_status |= (STRAIN_FAULT_CALIB_FAIL << 4);
+    if ((dac2_value <= 30 || dac2_value >= 4065) && 
+        (strain2_val < 1748 || strain2_val > 2348)) {
+        hstrains2.fault_status |= (STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL);
+        g_strain_fault_status |= ((STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL) << 4);
+        g_strain_fault_just_triggered = 1U;
+    }
+    if (strain2_val <= STRAIN_ADC_OPEN_LOW_TH || strain2_val >= STRAIN_ADC_OPEN_HIGH_TH) {
+        hstrains2.fault_status |= (STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL);
+        g_strain_fault_status |= ((STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL) << 4);
         g_strain_fault_just_triggered = 1U;
     }
 

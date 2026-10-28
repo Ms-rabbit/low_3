@@ -1665,7 +1665,33 @@ public partial class MainWindow : Window
 
         if (ViewModel != null) ViewModel.SelectedTabIndex = 5;
 
+        TxtCurrentPageTitle.Text = "🛡️ 安全保护与故障诊断中心";
+
+    }
+
+
+
+    private void OnNavTab7Click(object sender, RoutedEventArgs e)
+
+    {
+
+        if (ViewModel != null) ViewModel.SelectedTabIndex = 6;
+
         TxtCurrentPageTitle.Text = "📜 系统工作与运行日志";
+
+    }
+
+
+
+    private void OnFaultCapsuleMouseDown(object sender, MouseButtonEventArgs e)
+
+    {
+
+        if (ViewModel != null) ViewModel.SelectedTabIndex = 5;
+
+        TxtCurrentPageTitle.Text = "🛡️ 安全保护与故障诊断中心";
+
+        NavTab6.IsChecked = true;
 
     }
 

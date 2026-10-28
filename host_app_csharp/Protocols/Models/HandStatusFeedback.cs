@@ -107,7 +107,11 @@ public sealed class HandStatusFeedback
     /// </summary>
     public bool HasFatalFault => SysStateRaw == 0xFF || IsEstopActive;
 
-    public bool HasFault => HasFatalFault;
+    /// <summary>
+    /// 是否存在任何硬件故障或告警 (包括应变片断线/饱和、过欠压、超温、超时、堵转或保护锁死)
+    /// 用于 UI 状态胶囊着色与告警呈现
+    /// </summary>
+    public bool HasFault => FaultCode != 0 || SysStateRaw == 0xFF;
 
     /// <summary>
     /// 5 关节实时物理角度 (单位: 角度 °, 转换自 raw / 100.0)

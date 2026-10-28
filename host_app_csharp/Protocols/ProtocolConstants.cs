@@ -27,6 +27,8 @@ public static class ProtocolConstants
     public const byte CmdVersionQuery = 0x10;     // 硬件/固件版本查询指令
     public const byte CmdCalibAck = 0x11;         // 标定结果应答包
     public const byte CmdStatusFeedback = 0x12;   // 直接观看数据遥测回传 (55B / 47B)
+    public const byte CmdFaultListReport = 0x13;  // 多故障并发列表查询/上报 (32B, FRSAF008)
+    public const byte CmdFaultSnapshotRead = 0x14;// 历史故障快照读取 (16B, FRSAF008)
     public const byte CmdRawDebugFeedback = 0x15; // 科研调试原始数据上报 (46B)
     public const byte CmdParamAck = 0x16;         // 参数读写应答包
 
@@ -36,8 +38,9 @@ public static class ProtocolConstants
     // 系统状态控制子命令 (CMD_SYS_CTRL)
     public const byte SysCtrlDisable = 0x00;      // 停机失能 / 卸力
     public const byte SysCtrlEnable = 0x01;       // 伺服使能 / 闭环
-    public const byte SysCtrlClearFault = 0x02;   // 清除保护故障
+    public const byte SysCtrlClearFault = 0x02;   // 清除保护故障 (复位全部故障)
     public const byte SysCtrlEStop = 0x03;        // 急停停止控制 (FR007)
+    public const byte SysCtrlClearNonFatal = 0x04;// 清除非严重故障 (不影响手转动，保留错误码记录)
 
     // 停止模式 (FR007 Stop Mode)
     public const byte StopModeSmooth = 0x00;      // 减速平稳停机 (按受控减速度斜坡平滑降速至0并闭环保持)
@@ -70,7 +73,8 @@ public static class ProtocolConstants
     public const byte ParamIdTelemetryPeriod   = 0x01; // 上报周期 (单位: ms)
     public const byte ParamIdTelemetryMode     = 0x02; // 上报数据类型 (1:观看, 2:调试, 3:交替)
     public const byte ParamIdCommTimeoutLimit = 0x03; // 通信超时判定阈值 (单位: ms)
-    public const byte ParamIdTimeoutPolicy     = 0x04; // 超时安全策略 (0:失能释放, 1:保持抓取姿态就地锁止)
+    public const byte ParamIdTimeoutPolicy     = 0x04; // 超时安全策略 (0:失能释放, 1:保持抓取姿态就地锁止, FRSAF007)
+    public const byte ParamIdStrainFaultPolicy = 0x05; // 应变片故障策略 (0:停止力控退回位置模式, 1:保持力控, FRSAF005)
     public const byte ParamIdForceLimitAll     = 0x10; // 最大夹持力上限 (mN)
     public const byte ParamIdForceKpAll        = 0x11; // 力控刚度 (0.01 N/°)
     public const byte ParamIdForceSensAll      = 0x12; // 微力灵敏度 (mN)
@@ -133,4 +137,41 @@ public static class ProtocolConstants
         ErrOverTemperature |
         ErrUsbTimeout
     );
+
+    // ============================================================
+    // 固件标准 16 位故障码枚举 (对齐 3.14 BR-GL-063~078 与 FRSAF004~008)
+    // ============================================================
+    public const ushort FaultHallOpenCircuit    = 0x0101; // [一级严重P0] 霍尔传感器断路/跳变/无反馈 (FRSAF004)
+    public const ushort FaultHallZeroOffset     = 0x0102; // [二级一般P1] 霍尔零点偏移超限
+    public const ushort FaultStrainOpenShort    = 0x0103; // [一级严重P0] 应变片力传感断路/短路 (FRSAF005)
+    public const ushort FaultStrainZeroDrift    = 0x0104; // [二级一般P1] 应变片零点漂移超标 (FRSAF005)
+    public const ushort FaultCanCommTimeout     = 0x0201; // [二级一般P1] CAN/USB通信超时 (FRSAF007)
+    public const ushort FaultPacketCrcErr       = 0x0202; // [三级告警]   报文CRC校验错误
+    public const ushort FaultMotorTempWarn      = 0x0301; // [三级告警]   电机预警高温 (绕组>=110℃)
+    public const ushort FaultMotorTempDerate    = 0x0302; // [一级严重P0] 电机降额高温 (绕组>=120℃)
+    public const ushort FaultMotorTempCutoff    = 0x0303; // [一级严重P0] 电机切断超温 (绕组>=130℃)
+    public const ushort FaultBusVoltageAbnormal = 0x0304; // [二级一般P1] 母线电压异常
+    public const ushort FaultJointPosOverlimit  = 0x0401; // [一级严重P0] 关节正向超程限位
+    public const ushort FaultMotorStallOverload = 0x0402; // [一级严重P0] 电机堵转过载 (FRSAF008)
+
+    // ============================================================
+    // 固件标准 16 位全局错误码枚举 (对齐 3.12 IR-12-ENUM-001)
+    // ============================================================
+    public const ushort ErrOk                   = 0x0000;
+    public const ushort ErrInvalidArg           = 0x0101;
+    public const ushort ErrJointOutLimit        = 0x0102;
+    public const ushort ErrHwEmergencyStop      = 0x0203;
+    public const ushort ErrMotorOverCurrent     = 0x0301;
+    public const ushort ErrMotorTempOver        = 0x0302;
+    public const ushort ErrMotorTempWarn        = 0x0303;
+    public const ushort ErrMotorDriverFault     = 0x0304;
+    public const ushort ErrHallDisconnect       = 0x0401; // [FAULT] 霍尔传感器断线/采样异常 (FRSAF004)
+    public const ushort ErrStrainDisconnect     = 0x0402; // [FAULT] 应变片传感器断线 (FRSAF005)
+    public const ushort ErrStrainSaturate       = 0x0403; // [WARN]  应变片信号溢出饱和 (FRSAF005)
+    public const ushort ErrFanNoSpeed           = 0x0501; // [WARN]  风扇无转速反馈 (FRSAF006)
+    public const ushort ErrCoolingSysFault      = 0x0502; // [FAULT] 水冷散热异常限矩 (FRSAF006)
+    public const ushort ErrCanBusOff            = 0x0601;
+    public const ushort ErrCmdTimeout           = 0x0602; // [WARN]  指令/通信超时 (FRSAF007)
+    public const ushort ErrFlashReadWrite       = 0x0801;
+    public const ushort ErrEsdSurgeDetect       = 0x0802;
 }

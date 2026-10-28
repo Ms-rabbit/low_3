@@ -13,6 +13,12 @@ volatile float motor_current_angle = 0.0f; // 当前的绝对角度 (度)
 static uint32_t s_wave_stall_start_tick = 0;
 static uint8_t  s_wave_derate_active = 0;
 
+// 死区锁存状态机参数与变量 (策略 B: 进入 ±1.5° 死区即停，被外力掰偏超过 ±5.0° 才拉回)
+#define WAVE_DEADBAND_ENTER_DEG  1.5f
+#define WAVE_DEADBAND_EXIT_DEG   5.0f
+static uint8_t  s_wave_in_deadband = 0;
+static float    s_wave_latched_target = 0.0f;
+
 volatile uint8_t  wave_test_mode = 0; // 0: 正常CAN控制, 1: 闭环位置测试, 2: 开环PWM测试
 volatile float    wave_test_target_angle = 180.0f;
 volatile uint8_t  wave_test_dir = 1;
@@ -134,7 +140,7 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 // 6. 实时堵转、过载与外力干涉监测 (由 main.c 10ms 时间片轮询调用)
 void motor_check_timeout(void)
 {
-    if (!can_motor_enable) {
+    if (!can_motor_enable || s_wave_in_deadband) {
         s_wave_stall_start_tick = 0;
         s_wave_derate_active = 0;
         return;
@@ -180,7 +186,7 @@ void motor_check_timeout(void)
                 CAN_Send_Error_Code(0x0301U, 2U, 0x01U);
             }
         }
-    } else if (abs_error <= 0.5f) {
+    } else if (abs_error <= WAVE_DEADBAND_ENTER_DEG) {
         // 到位自愈复位
         s_wave_stall_start_tick = 0;
         s_wave_derate_active = 0;
@@ -249,6 +255,7 @@ void Wave_Test_Direct_Stop(void)
     can_motor_enable = 0;
     s_wave_stall_start_tick = 0;
     s_wave_derate_active = 0;
+    s_wave_in_deadband = 0;
     motor_disable();
     PIDController_Init(&pos_pid);
     PIDController_Init(&speed_pid);
@@ -264,6 +271,8 @@ void motor_zero_calib_reset(void)
     motor_current_angle = 0.0f;
     s_wave_stall_start_tick = 0;
     s_wave_derate_active = 0;
+    s_wave_in_deadband = 0;
+    s_wave_latched_target = 0.0f;
 }
 
 void Wave_Test_Hardware_Diagnose(uint8_t test_type)
@@ -344,6 +353,7 @@ void motor_can_ctrl_handler(void)
         PIDController_Init(&pos_pid);
         pos_pid.prevMeasurement = motor_current_angle;
         PIDController_Init(&speed_pid);
+        s_wave_in_deadband = 0;
         return;
     }
 
@@ -364,35 +374,44 @@ void motor_can_ctrl_handler(void)
     float pos_error = can_motor_target_angle - motor_current_angle;
     if (pos_error > 180.0f) pos_error -= 360.0f;
     else if (pos_error < -180.0f) pos_error += 360.0f;
+    float abs_error = (pos_error >= 0.0f) ? pos_error : -pos_error;
 
-    // 2. PID 计算 (直接当做单环用)
+    // 2. 死区迟滞锁存判定 (策略 B：单指进入 ±1.5° 死区即停，平时不找角度；仅当新目标超出死区或被外力掰偏 > 5.0° 时拉回)
+    float target_diff = fabsf(can_motor_target_angle - s_wave_latched_target);
+    if (target_diff > 0.05f && abs_error > WAVE_DEADBAND_ENTER_DEG) {
+        s_wave_in_deadband = 0;
+    }
+    s_wave_latched_target = can_motor_target_angle;
+
+    if (abs_error <= WAVE_DEADBAND_ENTER_DEG) {
+        s_wave_in_deadband = 1;
+    } else if (abs_error > WAVE_DEADBAND_EXIT_DEG) {
+        s_wave_in_deadband = 0;
+    }
+
+    if (s_wave_in_deadband) {
+        // 死区锁存态：停止 PID 计算与静摩擦补偿，清空积分并关断 PWM，彻底不再找目标角度
+        pos_pid.integrator = 0.0f;
+        pos_pid.prevError = 0.0f;
+        pos_pid.prevMeasurement = motor_current_angle;
+        motor_set_pwm(0);
+        return;
+    }
+
+    // 3. PID 计算 (直接当做单环用)
     float pwm_out = PIDController_Update(&pos_pid, can_motor_target_angle, motor_current_angle);
 
     // 【极性反转】如果你发现转的方向总是远离目标，请把这里的 1.0f 改为 -1.0f
     pwm_out = pwm_out *-1.0f; // 默认使用 1.0f 正向极性
 
-    // 3. 确定方向和占空比
+    // 4. 确定方向和占空比
     float abs_pwm = (pwm_out >= 0.0f) ? pwm_out : -pwm_out;
     uint8_t last_dir = (pwm_out >= 0.0f) ? 1 : 0;
 
-    // 4. 死区与平滑渐进静摩擦补偿 (消除阶跃突跳，杜绝极限环抽搐与共振抖动)
-    float abs_error = (pos_error >= 0.0f) ? pos_error : -pos_error;
-    if (abs_error < 0.3f) {
-        // 在目标 ±0.3° 容差内停机保持，防止静止抖动
-        abs_pwm = 0.0f;
-        pos_pid.integrator = 0.0f; // 清除积分
-    } else {
-        // 在 0.3° ~ 1.5° 区间平滑线性注入静摩擦补偿 (0% ~ 16%)，克服静摩擦起步并消除突跳
-        float friction_ff = 0.0f;
-        if (abs_error < 1.5f) {
-            friction_ff = 16.0f * (abs_error - 0.3f) / 1.2f;
-        } else {
-            friction_ff = 16.0f;
-        }
-
-        if (abs_pwm < friction_ff) {
-            abs_pwm = friction_ff;
-        }
+    // 5. 死区外静摩擦补偿 (克服静摩擦起步)
+    float friction_ff = 16.0f;
+    if (abs_pwm < friction_ff) {
+        abs_pwm = friction_ff;
     }
 
     // 动态降力限幅: 遭遇受阻干涉触发一级降力时，将最大占空比限制在 60%，兼顾阻尼柔顺与机构运行

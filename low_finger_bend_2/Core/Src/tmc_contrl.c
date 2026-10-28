@@ -44,21 +44,21 @@ enum TMC6460BusType tmc6460_getBusType(uint16_t icID) {
 
 // PID_TORQUE_LIMIT 是电机的相电流限幅 (mA RMS)。
 // 兼顾动态提速响应与电源母线稳定性，设为 800mA (既有充足力矩克服肌腱阻力迅速提速，又预留安全裕量杜绝母线欠压断连)
-#define PID_FLUX_LIMIT     900.0f // mA RMS
-#define PID_TORQUE_LIMIT   900.0f // mA RMS
+#define PID_FLUX_LIMIT     1187.45f // mA RMS
+#define PID_TORQUE_LIMIT   1187.45f // mA RMS
 
 // Current PI settings
 #define CURRENT_NORM_P 1  // CUR_P_SHIFT_BY_8
 #define CURRENT_NORM_I 1  // CUR_I_SHIFT_BY_8
-#define FLUX_P         657 
+#define FLUX_P         727 
 #define FLUX_I         59 
-#define TORQUE_P       657 
+#define TORQUE_P       727 
 #define TORQUE_I       59 
 
 // Primary feedback: SPI
 #define SPIENC_INVERT_DIRECTION 1
 #define SPIENC_CPR              63353
-#define PHI_E_OFFSET            25000
+#define PHI_E_OFFSET            30000
 #define SPIENC_DATA_MASK        0x001FFFFF
 #define SPIENC_SEND_DATA        0x30030000
 #define SPIENC_FREQUENCY_CONFIG 29  // 1 MHz
@@ -408,12 +408,12 @@ void TMC_OuterLoop_Init(void) {
     g_outer_ctrl.mode             = OUTER_LOOP_MODE_S_CURVE_VELOCITY; // 默认采用方案 A
     g_outer_ctrl.Kp               = 2.20f;    // 比例增益 (位置误差度 -> 关节角速度 °/s)
     g_outer_ctrl.Ki               = 0.20f;    // 积分增益 (平稳消除稳态静差，温和无冲)
-    g_outer_ctrl.Kd               = 0.05f;    // 微分阻尼增益 (抑制端点反冲与超调抖动)
-    g_outer_ctrl.deadband_enter   = 0.20f;    // 进入死区门限：误差在 ±0.20° 内判定到位，主动抱死
-    g_outer_ctrl.deadband_exit    = 0.40f;    // 退出死区门限：误差超过 ±0.40° 重新激活，宽迟滞彻底消除极限环抖动
-    g_outer_ctrl.deadband_deg     = 0.20f;    // 兼容保留字段
-    g_outer_ctrl.max_vel_deg_s    = 80.0f;    // 最大允许关节角速度 80°/s (对应电机约 533 RPM)
-    g_outer_ctrl.max_acc_deg_s2   = 200.0f;   // 最大允许加速度 200°/s²
+    g_outer_ctrl.Kd               = 0.15f;    // 微分阻尼增益 (抑制端点反冲与超调抖动)
+    g_outer_ctrl.deadband_enter   = 3.0f;    // 进入死区门限：机械结构误差在 ±3.0° 内判定到位，主动抱死
+    g_outer_ctrl.deadband_exit    = 5.0f;    // 退出死区门限 (策略B)：平时在死区内彻底静止不找角度，仅当被外力掰偏超过 ±5.0° 时重新激活拉回
+    g_outer_ctrl.deadband_deg     = 3.0f;    // 兼容保留字段
+    g_outer_ctrl.max_vel_deg_s    = 120.0f;   // 最大允许关节角速度 120°/s (对齐上位机快速/敏捷模式，对应电机约 800 RPM)
+    g_outer_ctrl.max_acc_deg_s2   = 350.0f;   // 最大允许加速度 350°/s² (对齐上位机快速/敏捷模式 300°/s²)
     g_outer_ctrl.integral_clamp   = 8.0f;     // 积分限幅 (±8.0°/s，防止积分过饱和)
     g_outer_ctrl.integral_err     = 0.0f;
     g_outer_ctrl.current_cmd_vel  = 0.0f;
@@ -467,6 +467,7 @@ void TMC_OuterLoop_Plan(float current_joint_deg, float target_joint_deg) {
 
     float abs_delta = sc->delta_pos >= 0.0f ? sc->delta_pos : -sc->delta_pos;
     if (abs_delta <= g_outer_ctrl.deadband_enter) {
+        s_in_deadband       = true;
         sc->current_ref_pos = target_joint_deg;
         sc->current_ref_vel = 0.0f;
         sc->is_planning     = false;
@@ -559,13 +560,31 @@ void TMC_OuterLoop_Process(float actual_joint_deg, uint32_t current_tick) {
             }
         }
 
-        // 3. 误差计算与死区迟滞判定 (核心：彻底消除到达目标时的前后振荡/极限环抖动)
+        // 流式跟踪超时保护：若超过 35ms 未收到新的目标变化，自动清零流式速度前馈，防止前馈残留导致死区失效
+        if (!sc->is_planning && (current_tick - s_target_update_tick > 25U)) {
+            sc->current_ref_vel = 0.0f;
+        }
+
+        // 3. 误差计算与死区迟滞判定 (策略 B：单指到 3.0° 死区即停，平时不找角度，被外力掰偏超过 5.0° 才拉回)
+        float final_err = s_user_target_deg - actual_joint_deg;
+        float abs_final_err = (final_err >= 0.0f) ? final_err : -final_err;
+        if (sc->is_planning && abs_final_err <= g_outer_ctrl.deadband_enter) {
+            sc->is_planning     = false;
+            sc->current_ref_pos = s_user_target_deg;
+            sc->current_ref_vel = 0.0f;
+            s_in_deadband       = true;
+        }
         float err = sc->current_ref_pos - actual_joint_deg;
+        if ((err * sc->current_ref_vel) <= 0.0f) {
+            sc->current_ref_vel = 0.0f;
+        }
         float abs_err = (err >= 0.0f) ? err : -err;
         float abs_ref_vel = (sc->current_ref_vel >= 0.0f) ? sc->current_ref_vel : -sc->current_ref_vel;
 
         // 判定死区进入与退出
-        if (!sc->is_planning && abs_ref_vel < 0.50f && abs_err <= g_outer_ctrl.deadband_enter) {
+        if (!sc->is_planning && (abs_ref_vel < 0.50f || (current_tick - s_target_update_tick > 20U)) && abs_err <= g_outer_ctrl.deadband_enter) {
+            sc->current_ref_vel = 0.0f;
+            abs_ref_vel         = 0.0f;
             s_in_deadband = true;
         } else if (abs_err > g_outer_ctrl.deadband_exit || sc->is_planning || abs_ref_vel >= 0.50f) {
             s_in_deadband = false;
@@ -579,22 +598,29 @@ void TMC_OuterLoop_Process(float actual_joint_deg, uint32_t current_tick) {
             v_cmd_joint = 0.0f;
         } else {
             // 死区外闭环调节
+            if ((err * g_outer_ctrl.integral_err) < 0.0f) {
+                g_outer_ctrl.integral_err = 0.0f;
+            }
             // 积分分离：仅在误差适中 (< 2.5°) 且脱离死区时积分
-            if (abs_err < 2.50f && abs_err > g_outer_ctrl.deadband_enter) {
-                g_outer_ctrl.integral_err += err * (g_outer_ctrl.Ki * dt);
+            if (abs_err <= 6.00f && abs_err > g_outer_ctrl.deadband_enter) {
+                float ki_scale = 1.0f;
+                if (abs_err > 4.00f) {
+                    ki_scale = 1.0f - 0.65f * ((abs_err - 4.00f) / 2.00f);
+                }
+                g_outer_ctrl.integral_err += err * (g_outer_ctrl.Ki * ki_scale * dt);
                 if (g_outer_ctrl.integral_err > g_outer_ctrl.integral_clamp) {
                     g_outer_ctrl.integral_err = g_outer_ctrl.integral_clamp;
                 } else if (g_outer_ctrl.integral_err < -g_outer_ctrl.integral_clamp) {
                     g_outer_ctrl.integral_err = -g_outer_ctrl.integral_clamp;
                 }
             } else if (abs_err <= g_outer_ctrl.deadband_enter) {
-                g_outer_ctrl.integral_err *= 0.80f;
+                g_outer_ctrl.integral_err = 0.0f;
             }
 
             // 平滑进入死区因子 (在 0.20° ~ 0.50° 之间线性平滑缩放 P 项，防止硬卡断反弹)
             float p_scale = 1.0f;
-            if (abs_err < 0.50f && !sc->is_planning && abs_ref_vel < 0.50f) {
-                p_scale = (abs_err - g_outer_ctrl.deadband_enter) / (0.50f - g_outer_ctrl.deadband_enter);
+            if (abs_err < (g_outer_ctrl.deadband_enter + 1.0f) && !sc->is_planning && abs_ref_vel < 0.50f) {
+                p_scale = (abs_err - g_outer_ctrl.deadband_enter) / 1.0f;
                 if (p_scale < 0.15f) p_scale = 0.15f;
             }
 
@@ -602,7 +628,12 @@ void TMC_OuterLoop_Process(float actual_joint_deg, uint32_t current_tick) {
             float v_fb = (err * g_outer_ctrl.Kp * p_scale) + g_outer_ctrl.integral_err - (g_outer_ctrl.Kd * s_filtered_joint_vel);
 
             // 综合指令 = 速度前馈 + 反馈调节
-            v_cmd_joint = sc->current_ref_vel + v_fb;
+            // 综合指令 = 速度前馈 + 反馈调节
+            float v_ff = sc->current_ref_vel;
+            if (!sc->is_planning && abs_err < g_outer_ctrl.deadband_enter) {
+                v_ff *= (abs_err / g_outer_ctrl.deadband_enter);
+            }
+            v_cmd_joint = v_ff + v_fb;
         }
 
         // 关节速度限幅
@@ -776,7 +807,7 @@ void TMC_Motor_Execute_1ms(void) {
                     // 3. 规划从当前手指磁编码实际角度到新目标的轨迹
                     extern volatile float g_hall_angle_deg;
                     float initial_diff = target_copy - g_hall_angle_deg;
-                    if (fabsf(initial_diff) > 0.40f) {
+                    if (fabsf(initial_diff) > g_outer_ctrl.deadband_enter) {
                         TMC_OuterLoop_Plan(g_hall_angle_deg, target_copy);
                     } else {
                         g_outer_ctrl.scurve.start_pos       = g_hall_angle_deg;
@@ -785,6 +816,7 @@ void TMC_Motor_Execute_1ms(void) {
                         g_outer_ctrl.scurve.current_ref_vel = 0.0f;
                         g_outer_ctrl.scurve.is_planning     = false;
                         g_outer_ctrl.integral_err           = 0.0f;
+                        s_in_deadband                       = true;
                     }
 
                     s_current_mode = MOTOR_MODE_POSITION;
@@ -792,18 +824,48 @@ void TMC_Motor_Execute_1ms(void) {
                 }
 
                 // 连续位置更新处理 (区分【上位机密集插补点流】与【单步阶跃目标】)
+                extern volatile float g_hall_angle_deg;
+                float diff_to_actual = target_copy - g_hall_angle_deg;
+                float abs_diff_to_actual = (diff_to_actual >= 0.0f) ? diff_to_actual : -diff_to_actual;
+                if (abs_target_change <= 0.02f) {
+                    if (!g_outer_ctrl.scurve.is_planning) {
+                        g_outer_ctrl.scurve.current_ref_vel = 0.0f;
+                    }
+                    break;
+                }
+                if (s_in_deadband && abs_diff_to_actual <= g_outer_ctrl.deadband_enter) {
+                    QuinticScurve_t *sc = &g_outer_ctrl.scurve;
+                    sc->current_ref_pos = target_copy;
+                    sc->target_pos      = target_copy;
+                    sc->current_ref_vel = 0.0f;
+                    sc->is_planning     = false;
+                    s_user_target_deg   = target_copy;
+                    s_target_update_tick = now;
+                    break;
+                }
+                if (dt_cmd <= 70U && abs_diff_to_actual <= g_outer_ctrl.deadband_enter && abs_target_change > 1.20f) {
+                    QuinticScurve_t *sc = &g_outer_ctrl.scurve;
+                    sc->current_ref_vel = 0.0f;
+                    sc->current_ref_pos = target_copy;
+                    sc->target_pos      = target_copy;
+                    sc->is_planning     = false;
+                    s_in_deadband       = true;
+                    s_user_target_deg   = target_copy;
+                    s_target_update_tick = now;
+                    break;
+                }
                 if (abs_target_change > 0.02f) {
                     // 判断是否为上位机高频密集流式插补 (间隔 <= 70ms 且单步微小位移 < 1.5°)
-                    if (dt_cmd <= 70U && abs_target_change < 1.50f) {
+                    if (dt_cmd <= 70U && abs_target_change < 5.00f) {
                         // 【流式跟踪模式】：绝不打断/重置时间与积分，直接计算速度前馈跟随！
                         float dt_s = (float)dt_cmd * 0.001f;
-                        if (dt_s < 0.005f) dt_s = 0.005f;
-                        float v_stream = target_change / dt_s;
+                        if (dt_s < 0.025f) dt_s = 0.025f;
+                        float v_stream = (target_change / dt_s) * 0.60f;
                         if (v_stream > g_outer_ctrl.max_vel_deg_s)  v_stream = g_outer_ctrl.max_vel_deg_s;
                         if (v_stream < -g_outer_ctrl.max_vel_deg_s) v_stream = -g_outer_ctrl.max_vel_deg_s;
 
                         QuinticScurve_t *sc = &g_outer_ctrl.scurve;
-                        sc->current_ref_vel = (0.50f * sc->current_ref_vel) + (0.50f * v_stream);
+                        sc->current_ref_vel = (0.40f * sc->current_ref_vel) + (0.60f * v_stream);
                         sc->current_ref_pos = target_copy;
                         sc->target_pos      = target_copy;
                         sc->is_planning     = false;

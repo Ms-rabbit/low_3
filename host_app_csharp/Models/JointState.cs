@@ -170,7 +170,7 @@ public partial class JointState : ObservableObject
     /// 到位判定容差门限 (°)，弯曲默认 0.5°，侧摆默认 1.5° (可通过上位机界面独立调整)
     /// </summary>
     [ObservableProperty]
-    private double _inPositionToleranceDeg = 0.5;
+    private double _inPositionToleranceDeg = 3.0;
 
     /// <summary>
     /// 实时跟踪误差绝对值 (度)

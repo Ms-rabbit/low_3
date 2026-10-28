@@ -13,6 +13,12 @@ volatile float motor_current_angle = 0.0f; // 当前的绝对角度 (度)
 static uint32_t s_wave_stall_start_tick = 0;
 static uint8_t  s_wave_derate_active = 0;
 
+// 策略 B 迟滞死区锁存状态 (进入: ±1.5°，外力拉回唤醒: > 5.0°)
+#define WAVE_DEADBAND_ENTER_DEG  (1.5f)
+#define WAVE_DEADBAND_EXIT_DEG   (5.0f)
+static uint8_t  s_wave_in_deadband = 0;
+static float    s_wave_latched_target = 0.0f;
+
 volatile uint8_t  wave_test_mode = 0; // 0: 正常CAN控制, 1: 闭环位置测试, 2: 开环PWM测试
 volatile float    wave_test_target_angle = 180.0f;
 volatile uint8_t  wave_test_dir = 1;
@@ -134,7 +140,7 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 // 6. 实时堵转、过载与外力干涉监测 (由 main.c 10ms 时间片轮询调用)
 void motor_check_timeout(void)
 {
-    if (!can_motor_enable) {
+    if (!can_motor_enable || s_wave_in_deadband) {
         s_wave_stall_start_tick = 0;
         s_wave_derate_active = 0;
         return;
@@ -180,7 +186,7 @@ void motor_check_timeout(void)
                 CAN_Send_Error_Code(0x0301U, 2U, 0x01U);
             }
         }
-    } else if (abs_error <= 0.5f) {
+    } else if (abs_error <= WAVE_DEADBAND_ENTER_DEG) {
         // 到位自愈复位
         s_wave_stall_start_tick = 0;
         s_wave_derate_active = 0;
@@ -249,6 +255,7 @@ void Wave_Test_Direct_Stop(void)
     can_motor_enable = 0;
     s_wave_stall_start_tick = 0;
     s_wave_derate_active = 0;
+    s_wave_in_deadband = 0;
     motor_disable();
     PIDController_Init(&pos_pid);
     PIDController_Init(&speed_pid);
@@ -264,6 +271,8 @@ void motor_zero_calib_reset(void)
     motor_current_angle = 0.0f;
     s_wave_stall_start_tick = 0;
     s_wave_derate_active = 0;
+    s_wave_in_deadband = 0;
+    s_wave_latched_target = 0.0f;
 }
 
 void Wave_Test_Hardware_Diagnose(uint8_t test_type)
@@ -344,6 +353,7 @@ void motor_can_ctrl_handler(void)
         PIDController_Init(&pos_pid);
         pos_pid.prevMeasurement = motor_current_angle;
         PIDController_Init(&speed_pid);
+        s_wave_in_deadband = 0;
         return;
     }
 
@@ -364,6 +374,35 @@ void motor_can_ctrl_handler(void)
     float pos_error = can_motor_target_angle - motor_current_angle;
     if (pos_error > 180.0f) pos_error -= 360.0f;
     else if (pos_error < -180.0f) pos_error += 360.0f;
+    float abs_error = (pos_error >= 0.0f) ? pos_error : -pos_error;
+
+    // 策略 B 迟滞死区判定：
+    // - 当上位机目标发生变化且新目标超出进入死区 (1.5°) 时唤醒
+    // - 进入死区 (<= 1.5°) 后锁存，不再计算 PID 或寻找目标角度；仅当外力掰偏超过 5.0° 时唤醒拉回
+    if (fabsf(can_motor_target_angle - s_wave_latched_target) > 0.05f) {
+        s_wave_latched_target = can_motor_target_angle;
+        if (abs_error > WAVE_DEADBAND_ENTER_DEG) {
+            s_wave_in_deadband = 0;
+        }
+    }
+
+    if (!s_wave_in_deadband) {
+        if (abs_error <= WAVE_DEADBAND_ENTER_DEG) {
+            s_wave_in_deadband = 1;
+        }
+    } else {
+        if (abs_error > WAVE_DEADBAND_EXIT_DEG) {
+            s_wave_in_deadband = 0;
+        }
+    }
+
+    if (s_wave_in_deadband) {
+        pos_pid.integrator = 0.0f;
+        pos_pid.prevError = 0.0f;
+        pos_pid.prevMeasurement = motor_current_angle;
+        motor_set_pwm(0);
+        return;
+    }
 
     // 2. PID 计算 (直接当做单环用)
     float pwm_out = PIDController_Update(&pos_pid, can_motor_target_angle, motor_current_angle);
@@ -376,7 +415,6 @@ void motor_can_ctrl_handler(void)
     uint8_t last_dir = (pwm_out >= 0.0f) ? 1 : 0;
 
     // 4. 死区与平滑渐进静摩擦补偿 (消除阶跃突跳，杜绝极限环抽搐与共振抖动)
-    float abs_error = (pos_error >= 0.0f) ? pos_error : -pos_error;
     if (abs_error < 0.3f) {
         // 在目标 ±0.3° 容差内停机保持，防止静止抖动
         abs_pwm = 0.0f;

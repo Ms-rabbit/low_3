@@ -90,17 +90,17 @@ volatile float g_SysVoltage = 24.0f;
 // 关节 2 (Bend 3): 硬件限幅 1187mA -> 降力 900mA, 堵转 1050mA, 恢复 550mA
 // 关节 3 (Wave 4): 直流侧摆电机     -> 降力 450mA, 堵转 650mA, 恢复 250mA
 // 关节 4 (Wave 5): 直流侧摆电机     -> 降力 450mA, 堵转 650mA, 恢复 250mA
-static const int32_t JOINT_CURRENT_DERATE_THRES[5]  = { 900, 820, 900, 450, 450 };
-static const int32_t JOINT_CURRENT_STALL_THRES[5]   = { 1050, 860, 1050, 650, 650 };
-static const int32_t JOINT_CURRENT_RECOVER_THRES[5] = { 550, 480, 550, 250, 250 };
+static const int32_t JOINT_CURRENT_DERATE_THRES[5]  = { 900, 950, 900, 450, 450 };
+static const int32_t JOINT_CURRENT_STALL_THRES[5]   = { 1050, 1050, 1050, 650, 650 };
+static const int32_t JOINT_CURRENT_RECOVER_THRES[5] = { 550, 550, 550, 250, 250 };
 
-#define DERATE_DURATION_MS              80    // 弯曲电机持续 80ms 触发一级顺应降力 (灵敏响应碰撞与干涉)
+#define DERATE_DURATION_MS              150   // 弯曲电机持续 150ms 触发一级顺应降力 (避开快速起步 80~100ms 动态加速峰值，避免误判)
 #define OVERCURRENT_DURATION_MS         400   // 弯曲电机持续 400ms 触发二级死卡停机保护
 
 // 侧摆电机 (J4~J5 微型减速直流电机，转速与目标偏差估算)
 #define WAVE_DERATE_DURATION_MS         1500  // 侧摆电机持续受阻 1500ms 触发顺应降力保持 (避免正常运动起步与调速误触发)
 #define WAVE_OVERCURRENT_DURATION_MS    2500  // 侧摆电机持续受阻 2500ms 触发严重堵转停机保护
-#define WAVE_STALL_POS_ERR_DEG          2.5f  // 侧摆堵转位置误差阈值 (度)
+#define WAVE_STALL_POS_ERR_DEG          5.5f  // 侧摆堵转位置误差阈值 (度，需大于策略B死区外力唤醒阈值 5.0°)
 #define WAVE_STALL_RPM_THRESH           50.0f // 侧摆堵转转速上限 (RPM)
 
 uint32_t over_current_start[5] = {0};
@@ -264,11 +264,43 @@ void StartCANRouterTask(void *argument)
   {
     uint32_t current_tick = HAL_GetTick();
 
-    // 2. 巡检 5 路霍尔与 3 路弯曲指应变片状态 (满足 FR-TAC-009 / BR-GL-063 / BR-GL-065 / BRGL026)
+    // 2. 巡检 5 路霍尔与 3 路弯曲指应变片状态 (满足 FRSAF004 / FRSAF005 / BR-GL-063 / BR-GL-065)
     uint8_t hall_fault_mask = FaultError_CheckHallSensors(current_tick);
-    (void)hall_fault_mask;
+    /* FRSAF004 霍尔传感器故障检测：停止对应关节输出，上报霍尔异常故障码 */
+    for (int i = 0; i < 5; i++) {
+        if ((hall_fault_mask & (1 << i)) != 0 || g_FaultErrMgr.fault_cat_sensor.hall_data_valid[i] == 0) {
+            if (g_joint_enable[i]) {
+                g_joint_enable[i] = 0; /* 停止对应故障关节输出 */
+                if (i < 3) {
+                    CAN_Send_BendMotor_Stop(i + 1);
+                } else {
+                    CAN_Send_Motor_Ctrl(i + 1, 0, 0, 0);
+                }
+            }
+        }
+    }
+
     uint8_t strain_fault_mask = FaultError_CheckStrainSensors(current_tick);
-    (void)strain_fault_mask;
+    /* FRSAF005 应变片传感故障检测：可配置停止力控模式并上报故障码 */
+    if (g_strain_fault_policy == STRAIN_FAULT_POLICY_STOP_FORCE) {
+        for (int i = 0; i < 3; i++) {
+            if ((strain_fault_mask & (1 << i)) != 0 || g_FaultErrMgr.fault_cat_sensor.strain_data_valid[i] == 0) {
+                if (g_joint_derated[i]) {
+                    g_joint_derated[i] = 0; /* 退出力控自动降力/力饱和 */
+                    s_derate_dir[i] = 0;
+                }
+                g_joint_force_cfg[i].contact_state = 0;
+                g_joint_force_cfg[i].current_force_N = 0.0f;
+            }
+        }
+    }
+
+    /* FRSAF006 散热系统故障监测：检测风扇工作状态、识别水冷回路异常，散热部件异常时限制电机最大输出力矩 */
+    uint16_t max_module_temp = g_sys_feedback.temp[0];
+    for (int k = 1; k < 5; k++) {
+        if (g_sys_feedback.temp[k] > max_module_temp) max_module_temp = g_sys_feedback.temp[k];
+    }
+    FaultError_CheckCoolingSystem(current_tick, g_sys_feedback.pump_state, max_module_temp);
 
     // 3. 从外设获取真实的反馈状态 (大 MCU 统一换算模块集成)
     for (int i = 0; i < 3; i++) {
@@ -369,7 +401,8 @@ void StartCANRouterTask(void *argument)
         }
     }
 
-    if (any_joint_active && (current_tick - g_last_host_cmd_tick > 1000)) {
+    /* FRSAF007 通信异常安全保护：通信超时判定阈值可配置 (默认 1000ms) */
+    if (any_joint_active && (current_tick - g_last_host_cmd_tick > g_comm_timeout_limit_ms)) {
         if (new_state == PROTECT_NONE) {
             new_state = PROTECT_COMM_LOSS;
         }
@@ -461,7 +494,16 @@ void StartCANRouterTask(void *argument)
             float cur_force = g_joint_force_cfg[i].current_force_N;
             uint8_t force_limit_hit = (cur_force >= g_joint_force_cfg[i].max_force_N) ? 1 : 0;
 
-            if ((current_ma >= JOINT_CURRENT_DERATE_THRES[i] && pos_err >= 0.8f && is_speed_stalled) || force_limit_hit) {
+            /* FRSAF006 限制电机最大输出力矩：散热异常时降额阈值自动下调 40%~50% */
+            int32_t derate_th = JOINT_CURRENT_DERATE_THRES[i];
+            int32_t stall_th  = JOINT_CURRENT_STALL_THRES[i];
+            if (g_cooling_derate_active || g_FaultErrMgr.power_derate_active) {
+                derate_th = derate_th * 6 / 10;
+                stall_th  = stall_th * 6 / 10;
+            }
+            if (!((current_ma >= derate_th && pos_err >= 3.8f && is_speed_stalled) || force_limit_hit)) {
+                derate_start[i] = 0;
+            } else {
                 if (derate_start[i] == 0) {
                     derate_start[i] = current_tick;
                 } else if (current_tick - derate_start[i] > DERATE_DURATION_MS) {
@@ -505,7 +547,7 @@ void StartCANRouterTask(void *argument)
             }
 
             // 二级严重堵转/超负荷切断: 电流持续超过 STALL 阈值 (电机2为 860mA, 电机1/3为 1050mA) 且电机停滞死卡
-            if (current_ma >= JOINT_CURRENT_STALL_THRES[i] && pos_err >= 1.0f && is_speed_stalled) {
+            if (current_ma >= stall_th && pos_err >= 3.8f && is_speed_stalled) {
                 if (over_current_start[i] == 0) {
                     over_current_start[i] = current_tick;
                 } else if (current_tick - over_current_start[i] > OVERCURRENT_DURATION_MS) {
@@ -590,7 +632,7 @@ void StartCANRouterTask(void *argument)
                     s_derate_dir[j_idx] = 0;
                     derate_start[j_idx] = 0;
                     derate_recover_start[j_idx] = 0;
-                } else if (pos_err < 0.5f) {
+                } else if (pos_err <= 1.5f) {
                     if (derate_recover_start[j_idx] == 0) {
                         derate_recover_start[j_idx] = current_tick;
                     } else if (current_tick - derate_recover_start[j_idx] > 300) {
@@ -752,8 +794,13 @@ void StartMotionPlanTask(void *argument)
       // 处理故障清除/人工复位指令 (遵循 IR-12-004: 故障源已消除才允许清除 FAULT/FATAL)
       // ==========================================
       static uint32_t s_last_clear_seq = 0;
-      if (g_sys_ctrl_seq != s_last_clear_seq && cmd.sys_ctrl == SYS_CTRL_CLEAR_FAULT) {
+      if (g_sys_ctrl_seq != s_last_clear_seq && (cmd.sys_ctrl == SYS_CTRL_CLEAR_FAULT || cmd.sys_ctrl == SYS_CTRL_CLEAR_NON_FATAL)) {
           s_last_clear_seq = g_sys_ctrl_seq;
+          if (cmd.sys_ctrl == SYS_CTRL_CLEAR_NON_FATAL) {
+              /* 需求2 / FRSAF008: 清除非严重故障码，不影响手转动，保留错误码记录 */
+              FaultError_ClearNonFatalFaults();
+              g_target_out_of_range_err = 0;
+          } else {
           uint8_t fault_src_present = 0U;
           if (g_SysVoltage < SYS_VOLTAGE_MIN || g_SysVoltage > SYS_VOLTAGE_MAX) {
               fault_src_present = 1U;
@@ -788,12 +835,52 @@ void StartMotionPlanTask(void *argument)
               g_estop_active            = 0;
               s_estop_prev_active       = 0;
           }
+          }
       }
 
       // 根据安全状态覆盖指令或执行保护动作
-      if (g_protect_state != PROTECT_NONE) {
+      if (g_protect_state == PROTECT_COMM_LOSS && g_comm_timeout_policy == TIMEOUT_POLICY_HOLD_POSE) {
+          // =================================================================
+          // FRSAF007: 通信链路超时触发安全策略 -> 支持可配置：保持当前姿态就地锁死
+          // =================================================================
+          static uint8_t s_comm_hold_inited = 0;
+          static float s_comm_hold_pos[5] = {0.0f};
+          static uint32_t s_last_comm_hold_tick = 0;
+
+          if (!s_comm_hold_inited) {
+              s_comm_hold_inited = 1;
+              for (int i = 0; i < 3; i++) {
+                  float cur_ang = (float)g_sys_feedback.cur_p[i] / 100.0f;
+                  if (cur_ang < JOINT_BEND_MIN_LIMIT_DEG) cur_ang = JOINT_BEND_MIN_LIMIT_DEG;
+                  if (cur_ang > JOINT_BEND_MAX_LIMIT_DEG) cur_ang = JOINT_BEND_MAX_LIMIT_DEG;
+                  s_comm_hold_pos[i] = cur_ang;
+                  g_joint_enable[i] = 1;
+                  CAN_Send_BendMotor_Position(i + 1, cur_ang);
+              }
+              for (int i = 0; i < 2; i++) {
+                  float cur_ang = (float)g_sys_feedback.cur_p[3 + i] / 100.0f;
+                  if (cur_ang < JOINT_WAVE_MIN_LIMIT_DEG) cur_ang = JOINT_WAVE_MIN_LIMIT_DEG;
+                  if (cur_ang > JOINT_WAVE_MAX_LIMIT_DEG) cur_ang = JOINT_WAVE_MAX_LIMIT_DEG;
+                  s_comm_hold_pos[3 + i] = cur_ang;
+                  g_joint_enable[3 + i] = 1;
+                  CAN_Send_WaveMotor_Position(4 + i, cur_ang);
+              }
+              s_last_comm_hold_tick = current_tick;
+          } else {
+              if (current_tick - s_last_comm_hold_tick >= 50) {
+                  s_last_comm_hold_tick = current_tick;
+                  for (int i = 0; i < 3; i++) {
+                      CAN_Send_BendMotor_Position(i + 1, s_comm_hold_pos[i]);
+                  }
+                  for (int i = 0; i < 2; i++) {
+                      CAN_Send_WaveMotor_Position(4 + i, s_comm_hold_pos[3 + i]);
+                  }
+              }
+          }
+      }
+      else if (g_protect_state != PROTECT_NONE) {
           s_estop_prev_active = 0;
-          // 任何故障/保护/失联/超限状态：一律强制失能卸力停机保持，绝不自主驱动或回零
+          // 其他故障或失能策略 (TIMEOUT_POLICY_DISABLE): 强制失能卸力停机保持，绝不自主驱动或回零
           for (int i = 0; i < 5; i++) {
               g_joint_enable[i] = 0;
           }
@@ -920,6 +1007,11 @@ void StartMotionPlanTask(void *argument)
 
           // 3. 驱动 1, 2, 3 号 Bend 弯曲电机
           for (int i = 0; i < 3; i++) {
+              /* FRSAF004: 霍尔传感器故障时停止对应关节输出 */
+              if (g_FaultErrMgr.fault_cat_sensor.hall_open_circuit & (1 << i)) {
+                  CAN_Send_BendMotor_Stop(i + 1);
+                  continue;
+              }
               if (g_joint_enable[i]) {
                   float target_bend = (float)cmd.target_val[i] / 100.0f;
                   float actual_bend = (float)g_sys_feedback.cur_p[i] / 100.0f;
@@ -979,6 +1071,11 @@ void StartMotionPlanTask(void *argument)
 
           // 4. 驱动 4, 5 号 Wave 侧摆电机
           for (int i = 0; i < 2; i++) {
+              /* FRSAF004: 霍尔传感器故障时停止对应关节输出 */
+              if (g_FaultErrMgr.fault_cat_sensor.hall_open_circuit & (1 << (3 + i))) {
+                  CAN_Send_Motor_Ctrl(4 + i, 0, 0, 0);
+                  continue;
+              }
               if (g_joint_enable[3 + i]) {
                   float target_wave = (float)cmd.target_val[3 + i] / 100.0f;
                   float actual_wave = (float)g_sys_feedback.cur_p[3 + i] / 100.0f;

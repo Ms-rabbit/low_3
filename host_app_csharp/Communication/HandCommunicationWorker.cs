@@ -49,6 +49,7 @@ public sealed class HandCommunicationWorker : IDisposable
     public event Action<VersionInfoFeedback>? VersionInfoReceived;
     public event Action<CalibAckFeedback>? CalibAckReceived;
     public event Action<ParamAckFeedback>? ParamAckReceived;
+    public event Action<MultiFaultReportFeedback>? FaultListReceived; // FRSAF008 多故障列表通知
     public event Action<string>? LogMessage;
 
     public bool IsConnected => ActiveChannel == CommunicationChannel.WebSocket 
@@ -309,11 +310,31 @@ public sealed class HandCommunicationWorker : IDisposable
         _priorityCommandQueue.Enqueue((byte[])frame.Clone());
     }
 
+    /// <summary>
+    /// 投递多故障列表主动查询报文 (CMD_FAULT_LIST_REPORT = 0x13, FRSAF008)
+    /// </summary>
+    public void PostFaultListQuery()
+    {
+        byte[] frame = ProtocolCodec.BuildFaultListQueryFrame();
+        _priorityCommandQueue.Enqueue(frame);
+    }
+
+    /// <summary>
+    /// 投递清除非严重故障指令 (CMD_SYS_CTRL = 0x01, sysCtrl = 0x04)
+    /// 不影响手转动，保留错误码记录
+    /// </summary>
+    public void PostClearNonFatalFault(byte jointMask = ProtocolConstants.JointMaskAll)
+    {
+        byte[] frame = ProtocolCodec.BuildSysCtrlClearNonFatalFrame(jointMask);
+        _priorityCommandQueue.Enqueue(frame);
+    }
+
     private void UsbWorkerLoop()
     {
         bool lastConnectionState = false;
         var stopwatch = new Stopwatch();
         const int targetPeriodMs = 25; // 25ms 对应 40Hz
+        int faultQueryCounter = 0;
 
         while (!_cts.IsCancellationRequested)
         {
@@ -352,6 +373,13 @@ public sealed class HandCommunicationWorker : IDisposable
 
             // 2. 准备本周期下发的 64 字节报文 (恒定 40Hz 心跳帧驱动，激活下位机应答机制)
             byte[]? frameToSend = null;
+
+            // 周期性查询下位机多故障并发列表 (每 20 个周期 = 500ms 触发一次)
+            if (++faultQueryCounter >= 20)
+            {
+                faultQueryCounter = 0;
+                PostFaultListQuery();
+            }
             if (_priorityCommandQueue.TryDequeue(out var priorityFrame))
             {
                 frameToSend = priorityFrame;
@@ -423,6 +451,13 @@ public sealed class HandCommunicationWorker : IDisposable
                             if (ProtocolCodec.TryParseParamAck(span, out var paramAck) && paramAck != null)
                             {
                                 ParamAckReceived?.Invoke(paramAck);
+                            }
+                            break;
+
+                        case ProtocolConstants.CmdFaultListReport:
+                            if (ProtocolCodec.TryParseMultiFaultReport(span, out var multiFault) && multiFault != null)
+                            {
+                                FaultListReceived?.Invoke(multiFault);
                             }
                             break;
                     }

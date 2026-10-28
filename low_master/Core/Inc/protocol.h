@@ -31,8 +31,17 @@ extern "C" {
 /* 参数 ID 枚举 (CMD_PARAM_READ / CMD_PARAM_WRITE) */
 #define PARAM_ID_TELEMETRY_PERIOD   0x01 /* 上报周期 (单位: ms) */
 #define PARAM_ID_TELEMETRY_MODE     0x02 /* 上报数据类型 (1:观看, 2:调试, 3:交替) */
-#define PARAM_ID_COMM_TIMEOUT_LIMIT 0x03 /* 通信超时判定阈值 (单位: ms) */
-#define PARAM_ID_TIMEOUT_POLICY     0x04 /* 超时安全策略 (0:失能释放, 1:保持姿态) */
+#define PARAM_ID_COMM_TIMEOUT_LIMIT 0x03 /* 通信超时判定阈值 (单位: ms, FRSAF007) */
+#define PARAM_ID_TIMEOUT_POLICY     0x04 /* 超时安全策略 (0:失能释放, 1:保持姿态, FRSAF007) */
+#define PARAM_ID_STRAIN_FAULT_POLICY 0x05 /* 应变片故障策略 (0:停止力控退回位置模式, 1:保持力控, FRSAF005) */
+
+/* 通信超时策略定义 (FRSAF007) */
+#define TIMEOUT_POLICY_DISABLE          0x00 /* 电机失能释放 */
+#define TIMEOUT_POLICY_HOLD_POSE        0x01 /* 保持当前姿态就地锁死 */
+
+/* 应变片故障策略定义 (FRSAF005) */
+#define STRAIN_FAULT_POLICY_STOP_FORCE  0x00 /* 停止力控模式退回纯位置控制 */
+#define STRAIN_FAULT_POLICY_KEEP_FORCE  0x01 /* 维持力控模式继续运行 */
 #define PARAM_ID_FORCE_LIMIT_ALL    0x10 /* 最大夹持力上限 (mN) */
 #define PARAM_ID_FORCE_KP_ALL       0x11 /* 力控刚度 (0.01 N/°) */
 #define PARAM_ID_FORCE_SENS_ALL     0x12 /* 微力灵敏度 (mN) */
@@ -49,8 +58,9 @@ extern "C" {
 /* System Control Values */
 #define SYS_CTRL_DISABLE        0x00
 #define SYS_CTRL_ENABLE         0x01
-#define SYS_CTRL_CLEAR_FAULT    0x02
-#define SYS_CTRL_ESTOP          0x03 /* 急停停止控制 (FR007) */
+#define SYS_CTRL_CLEAR_FAULT        0x02
+#define SYS_CTRL_ESTOP              0x03 /* 急停停止控制 (FR007) */
+#define SYS_CTRL_CLEAR_NON_FATAL    0x04 /* 清除非严重故障码 (不影响手转动，保留错误码记录) */
 
 /* 停止模式配置 (FR007 Stop Mode) */
 #define STOP_MODE_SMOOTH        0x00 /* 减速平稳停机 (按受控减速度斜坡平滑降速至0并闭环保持) */
@@ -308,6 +318,10 @@ extern volatile uint8_t  g_target_out_of_range_err;
 /** 急停状态与停止模式 (FR007: 0: 减速平稳停机, 1: 快速停机) */
 extern volatile uint8_t  g_estop_active;
 extern volatile uint8_t  g_estop_mode;
+extern volatile uint16_t g_comm_timeout_limit_ms; /* FRSAF007: 通信超时判定阈值 (ms) */
+extern volatile uint8_t  g_comm_timeout_policy;   /* FRSAF007: 超时策略 (0:失能释放, 1:保持姿态) */
+extern volatile uint8_t  g_strain_fault_policy;   /* FRSAF005: 应变片故障策略 (0:停止力控, 1:保持) */
+extern volatile uint8_t  g_cooling_derate_active; /* FRSAF006: 散热异常降额限矩生效标志 */
 
 /**
  * @brief 力控参数与实时微力感知结构体 (FR-FC-006 / FR-FC-007)

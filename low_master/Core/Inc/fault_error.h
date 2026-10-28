@@ -489,6 +489,20 @@ uint8_t FaultError_CheckStrainSensors(uint32_t current_tick);
  */
 void FaultError_ClearHallFaultOnZeroing(uint8_t joint_ch_id);
 
+/**
+ * @brief 散热系统周期巡检 (满足 FRSAF006: 检测风扇工作状态、识别水冷回路异常，散热部件异常时上报故障并限制电机最大输出力矩)
+ * @param current_tick   当前系统滴答 (HAL_GetTick ms)
+ * @param fan_running    风扇期望工作状态 (1:开启, 0:关闭)
+ * @param max_temp_0_1c  当前最高驱动/板载温度 (0.1℃)
+ * @retval 1: 散热系统异常 (限制电机最大输出力矩), 0: 正常
+ */
+uint8_t FaultError_CheckCoolingSystem(uint32_t current_tick, uint8_t fan_running, uint16_t max_temp_0_1c);
+
+/**
+ * @brief 清除非严重故障码 (满足需求：非严重故障码可清除，不影响手转动，但保留错误码记录)
+ */
+void FaultError_ClearNonFatalFaults(void);
+
 #ifdef __cplusplus
 }
 #endif

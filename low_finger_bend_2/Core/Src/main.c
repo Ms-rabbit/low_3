@@ -152,26 +152,35 @@ int main(void)
  // HAL_ADC_Start_DMA(&hadc1, (uint32_t *)adc1_buf, 1); // adc1 has no DMA configured!
   HAL_ADC_Start_DMA(&hadc2, (uint32_t *)adc2_buf,1);
 
-  HAL_Delay(50);
-	Strains_Hardware_Calibrate();
-	HAL_Delay(100); 
-	
+  /* 启动 FDCAN 通信，确保硬件自检与故障具备对外传输链路 */
+  CAN_App_Init();
+  HAL_Delay(20);
+
+  /* 初始化应变片基础结构体与滤波器 */
   Strains_Init(&hstrains1);
   Strains_Init(&hstrains2);
-	/* 收集 100 个点去皮 */
-  Strains_StartTare(&hstrains1, 100);
-  Strains_StartTare(&hstrains2, 100);
-	/* ?????? (??,???? Update ?? 1ms ?????,????? 100ms) */
-	kth7823_init();
-	HAL_Delay(10);
-	g_hall_angle = kth7823_read(); // 上电第一时间完成霍尔角度初次有效读取，供外环对齐开机姿态
-	Temperature_Init();
-	TMC_Control_Init();
+
+  /* 硬件 DAC 动态乒乓补偿校准与断线/失衡自检 */
+  HAL_Delay(30);
+  Strains_Hardware_Calibrate();
+  HAL_Delay(50); 
 	
-	/* 启动 FDCAN 通信 */
-	CAN_App_Init();
+  /* 仅在通道未出现断线或校准失败时，启动去皮 (断线通道严禁去皮，防止掩盖故障) */
+  if (!(hstrains1.fault_status & (STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL))) {
+      Strains_StartTare(&hstrains1, 100);
+  }
+  if (!(hstrains2.fault_status & (STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL))) {
+      Strains_StartTare(&hstrains2, 100);
+  }
+
+  /* 传感器与电机驱动初始化 */
+  kth7823_init();
+  HAL_Delay(10);
+  g_hall_angle = kth7823_read(); // 上电第一时间完成霍尔角度初次有效读取，供外环对齐开机姿态
+  Temperature_Init();
+  TMC_Control_Init();
 	
-	HAL_Delay(50);
+  HAL_Delay(50);
 
 	// 上电默认确保处于停机卸力状态 (DRV_EN=0, PWM_OFF, 三态完全泄力，电机保持原有物理姿态不动)
 	TMC_Set_Motor_Cmd(MOTOR_MODE_STOP, 0.0f);

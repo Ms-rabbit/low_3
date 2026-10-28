@@ -2,6 +2,10 @@ using System;
 
 using System.Collections.ObjectModel;
 
+using System.Collections.Generic;
+
+using System.Linq;
+
 using System.IO;
 
 using System.Text;
@@ -83,8 +87,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
 
     // 到位状态与稳态判定
-
     private readonly long[] _jointInTolTimestamps = new long[5];
+    private readonly double[] _lastEvaluatedTargets = new double[5];
+    private readonly bool[] _jointTrajectoryDone = new bool[5];
 
 
 
@@ -719,6 +724,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
                 {
 
+                    bool needResave = false;
+
                     for (int i = 0; i < Joints.Count; i++)
 
                     {
@@ -731,9 +738,33 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
                         {
 
-                            Joints[i].InPositionToleranceDeg = limits[i].InPositionTolerance;
+                            if (!Joints[i].IsWaveJoint && limits[i].InPositionTolerance < 2.0)
+
+                            {
+
+                                Joints[i].InPositionToleranceDeg = 3.0;
+
+                                needResave = true;
+
+                            }
+
+                            else
+
+                            {
+
+                                Joints[i].InPositionToleranceDeg = limits[i].InPositionTolerance;
+
+                            }
 
                         }
+
+                    }
+
+                    if (needResave)
+
+                    {
+
+                        SaveJointLimitsToFile();
 
                     }
 
@@ -763,13 +794,13 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
             joint.MaxAccelerationDegS2 = 90.0;
 
-            joint.InPositionToleranceDeg = joint.IsWaveJoint ? 1.5 : 0.5;
+            joint.InPositionToleranceDeg = joint.IsWaveJoint ? 1.5 : 3.0;
 
         }
 
         SaveJointLimitsToFile();
 
-        AddLog("CMD", "运动限速", "已将所有 5 关节运动限速与到位门限重置为默认值 (弯曲±0.5°, 侧摆±1.5°)");
+        AddLog("CMD", "运动限速", "已将所有 5 关节运动限速与到位门限重置为默认值 (弯曲±3.0°, 侧摆±1.5°)");
 
     }
 
@@ -781,13 +812,13 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
         // 1. 初始化 5 关节模型 (0..2 弯曲, 3..4 侧摆)
 
-        // 侧摆关节(J4, J5)机械减速精度相对弯曲较低且存在固有齿隙死区，默认到位门限设为 ±1.5°，弯曲关节保持高精度 ±0.5°
+        // 弯曲关节机械结构死区与到位门限设为 ±3.0°，侧摆设为 ±1.5°
 
-        Joints.Add(new JointState { Index = 0, Name = "J1 弯曲手指 1", IsWaveJoint = false, TargetAngleDeg = 0, InPositionToleranceDeg = 0.5 });
+        Joints.Add(new JointState { Index = 0, Name = "J1 弯曲手指 1", IsWaveJoint = false, TargetAngleDeg = 0, InPositionToleranceDeg = 3.0 });
 
-        Joints.Add(new JointState { Index = 1, Name = "J2 弯曲手指 2", IsWaveJoint = false, TargetAngleDeg = 0, InPositionToleranceDeg = 0.5 });
+        Joints.Add(new JointState { Index = 1, Name = "J2 弯曲手指 2", IsWaveJoint = false, TargetAngleDeg = 0, InPositionToleranceDeg = 3.0 });
 
-        Joints.Add(new JointState { Index = 2, Name = "J3 弯曲手指 3", IsWaveJoint = false, TargetAngleDeg = 0, InPositionToleranceDeg = 0.5 });
+        Joints.Add(new JointState { Index = 2, Name = "J3 弯曲手指 3", IsWaveJoint = false, TargetAngleDeg = 0, InPositionToleranceDeg = 3.0 });
 
         Joints.Add(new JointState { Index = 3, Name = "J4 侧摆手指 4", IsWaveJoint = true, TargetAngleDeg = 0, InPositionToleranceDeg = 1.5 });
 
@@ -813,6 +844,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _worker.CalibAckReceived += OnCalibAckReceived;
 
         _worker.ParamAckReceived += OnParamAckReceived;
+
+        _worker.FaultListReceived += OnMultiFaultReportReceived;
 
         _worker.LogMessage += msg =>
 
@@ -1272,6 +1305,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
                 FaultDetail = ParseFaultSummary(fb);
 
+                SyncTelemetryFaults(fb);
+
 
 
                 // 故障保护锁死时，强制切断使能；若处于待机失能且非最近使能过渡期，同步关节为失能
@@ -1579,11 +1614,21 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
             joint.TrackingErrorDeg = Math.Round(error, 1);
 
+            if (Math.Abs(joint.TargetAngleDeg - _lastEvaluatedTargets[i]) > 0.01)
+            {
+                _lastEvaluatedTargets[i] = joint.TargetAngleDeg;
+                if (error > joint.InPositionToleranceDeg)
+                {
+                    joint.IsReached = false;
+                    _jointInTolTimestamps[i] = 0;
+                }
+            }
 
+            // 策略 B 迟滞死区判定：进入死区 <= InPositionToleranceDeg，到位锁存后外力偏离 > 5.0° 才退出到位状态
+            double exitTol = Math.Max(5.0, joint.InPositionToleranceDeg);
+            double effectiveTol = joint.IsReached ? exitTol : joint.InPositionToleranceDeg;
 
-            // 判断误差是否落入到位容差区间 (默认 ±0.5°)
-
-            if (error <= joint.InPositionToleranceDeg)
+            if (error <= effectiveTol)
 
             {
 
@@ -2035,11 +2080,13 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
 
 
-                        if (Math.Abs(targetPos[i] - _lastCoordinatedTargets[i]) > 0.005)
+                        if (Math.Abs(targetPos[i] - _lastCoordinatedTargets[i]) > 0.005 || !_isCoordinatedPlannerInit)
 
                         {
 
                             targetChanged = true;
+                            double initErr = Math.Abs(targetPos[i] - joint.CurrentAngleDeg);
+                            _jointTrajectoryDone[i] = (initErr <= joint.InPositionToleranceDeg);
 
                         }
 
@@ -2072,8 +2119,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
 
                 var (nextPositions, nextVelocities) = _coordinatedPlanner.Step(dt);
-
-
+                bool allEnabledInDeadband = true;
 
                 for (int i = 0; i < 5; i++)
 
@@ -2088,10 +2134,24 @@ public partial class MainViewModel : ObservableObject, IDisposable
                         if (joint.IsJointEnabled)
 
                         {
+                            double errToFinal = Math.Abs(targetPos[i] - joint.CurrentAngleDeg);
+                            if (errToFinal <= joint.InPositionToleranceDeg)
+                            {
+                                _jointTrajectoryDone[i] = true;
+                            }
 
-                            joint.InterpolatedAngleDeg = nextPositions[i];
-
-                            joint.CurrentVelocityDegS = nextVelocities[i];
+                            // 单指到了死区单指先停：直接锁存最终目标角，停止该指插补推进
+                            if (_jointTrajectoryDone[i])
+                            {
+                                joint.InterpolatedAngleDeg = targetPos[i];
+                                joint.CurrentVelocityDegS = 0.0;
+                            }
+                            else
+                            {
+                                joint.InterpolatedAngleDeg = nextPositions[i];
+                                joint.CurrentVelocityDegS = nextVelocities[i];
+                                allEnabledInDeadband = false;
+                            }
 
                         }
 
@@ -2109,6 +2169,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
                     }
 
+                }
+
+                // 全手到了死区上位机停止插补
+                if (allEnabledInDeadband && !_coordinatedPlanner.IsCompleted)
+                {
+                    _coordinatedPlanner.Reset(targetPos);
                 }
 
             }
@@ -2666,18 +2732,366 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
 
     [RelayCommand]
-
     private void ClearFault()
-
     {
-
         _worker.PostSysCtrl(ProtocolConstants.SysCtrlClearFault);
-
-        AddLog("CMD", "控制指令", "下发【清除系统故障 (Clear Fault)】命令 (SysState=0x02)");
-
+        _clearedNonFatalFaultCodes.Clear();
+        ActiveFaults.Clear();
+        UpdateFaultCounters();
+        AddLog("CMD", "控制指令", "下发【全量系统故障复位 (Clear Fault)】命令 (SysState=0x02)");
     }
 
+    [RelayCommand]
+    private void ClearAllNonFatalFaults()
+    {
+        _worker.PostClearNonFatalFault();
+        int clearedCount = 0;
+        foreach (var item in ActiveFaults)
+        {
+            if (item.IsClearable && !item.IsFatal)
+            {
+                item.IsCleared = true;
+                item.StatusText = "🟡 已清除非严重限制 (手转动已放行，保留错误码)";
+                item.StatusColor = "#D97706";
+                _clearedNonFatalFaultCodes.Add(item.Code);
+                clearedCount++;
+            }
+        }
 
+        UpdateFaultCounters();
+        AddLog("CMD", "安全保护", $"已向主控下发【清除非严重故障 (SYS_CTRL_CLEAR_NON_FATAL 0x04)】命令，处理了 {clearedCount} 项非严重故障。电机旋转控制通道已恢复放行，故障代码已保留供排查与显示。");
+        ParamStatusText = "非严重故障已解除，电机通道恢复转动，故障码保留显示";
+    }
+
+    [RelayCommand]
+    private void ClearSingleFault(FaultItemModel? item)
+    {
+        if (item == null) return;
+        if (item.IsFatal)
+        {
+            MessageBox.Show(Application.Current?.MainWindow,
+                $"故障 [{item.CodeHex}] {item.Name} 属于致命级停机保护 (P0)，必须在排除物理隐患后执行【全量系统故障复位】！",
+                "安全保护提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        _worker.PostClearNonFatalFault();
+        item.IsCleared = true;
+        item.StatusText = "🟡 已清除非严重限制 (手转动已放行，保留错误码)";
+        item.StatusColor = "#D97706";
+        _clearedNonFatalFaultCodes.Add(item.Code);
+        UpdateFaultCounters();
+        AddLog("CMD", "安全保护", $"已针对非严重故障 [{item.CodeHex}] {item.Name} 执行清除放行，手部转动恢复正常");
+    }
+
+    [RelayCommand]
+    private void ApplySafetySettings()
+    {
+        _worker.PostParamWrite(ProtocolConstants.ParamIdCommTimeoutLimit, CommTimeoutLimitMs);
+        _worker.PostParamWrite(ProtocolConstants.ParamIdTimeoutPolicy, SelectedTimeoutPolicy);
+        _worker.PostParamWrite(ProtocolConstants.ParamIdStrainFaultPolicy, SelectedStrainFaultPolicy);
+        ParamStatusText = $"已应用安全配置: 超时 {CommTimeoutLimitMs}ms, 超时策略: {(SelectedTimeoutPolicy == 1 ? "保持当前抓取姿态就地锁止" : "电机失能释放")}, 力传感策略: {(SelectedStrainFaultPolicy == 1 ? "保持当前顺应力控" : "停止力控退回位置模式")}";
+        AddLog("CMD", "安全策略", ParamStatusText);
+    }
+
+    [RelayCommand]
+    private void RefreshFaultList()
+    {
+        _worker.PostFaultListQuery();
+        AddLog("CMD", "故障诊断", "已向主控发送多故障并发列表查询指令 (CMD_FAULT_LIST_REPORT = 0x13)");
+    }
+
+    [RelayCommand]
+    private void ClearFaultHistory()
+    {
+        FaultHistory.Clear();
+        AddLog("INFO", "故障日志", "已清空故障历史记录流水列表");
+    }
+
+    [RelayCommand]
+    private void NavigateToFaults()
+    {
+        SelectedTabIndex = 5;
+    }
+
+    private void OnMultiFaultReportReceived(MultiFaultReportFeedback report)
+    {
+        Application.Current?.Dispatcher?.InvokeAsync(() =>
+        {
+            UpdateMultiFaultList(report);
+        });
+    }
+
+    private void UpdateMultiFaultList(MultiFaultReportFeedback report)
+    {
+        IsCoolingDerateActive = report.DerateActive;
+        DerateStatusText = report.DerateActive ? "⚠️ 散热部件异常，电机最大输出力矩降额 50% 保护中" : "正常输出 (未限矩)";
+        CoolingStatusText = report.DerateActive ? "⚠️ 散热部件故障 (风扇/水冷回路异常)" : "散热系统正常 (风扇/水冷回路正常)";
+
+        var currentCodes = new HashSet<ushort>();
+        foreach (var f in report.Faults)
+        {
+            if (f.Code == 0) continue;
+            currentCodes.Add(f.Code);
+
+            var existing = ActiveFaults.FirstOrDefault(x => x.Code == f.Code && x.JointId == f.JointId);
+            if (existing != null)
+            {
+                if (_clearedNonFatalFaultCodes.Contains(f.Code) && !existing.IsFatal)
+                {
+                    existing.IsCleared = true;
+                    existing.StatusText = "🟡 已清除非严重限制 (手转动已放行，保留错误码)";
+                    existing.StatusColor = "#D97706";
+                }
+                else
+                {
+                    existing.IsCleared = false;
+                    existing.StatusText = existing.IsFatal ? "🔴 严重致命锁止" : "🟠 激活限制中";
+                    existing.StatusColor = existing.IsFatal ? "#DC2626" : "#EA580C";
+                }
+            }
+            else
+            {
+                var item = CreateFaultItem(f.Code, f.FaultLevel, f.JointId, f.Timestamp);
+                if (_clearedNonFatalFaultCodes.Contains(f.Code) && !item.IsFatal)
+                {
+                    item.IsCleared = true;
+                    item.StatusText = "🟡 已清除非严重限制 (手转动已放行，保留错误码)";
+                    item.StatusColor = "#D97706";
+                }
+                ActiveFaults.Add(item);
+
+                // 历史记录仅保留最新 200 条
+                FaultHistory.Insert(0, CreateFaultItem(f.Code, f.FaultLevel, f.JointId, f.Timestamp));
+                if (FaultHistory.Count > 200) FaultHistory.RemoveAt(FaultHistory.Count - 1);
+            }
+        }
+
+        // 移除下位机已恢复不再上报的故障
+        for (int i = ActiveFaults.Count - 1; i >= 0; i--)
+        {
+            if (!currentCodes.Contains(ActiveFaults[i].Code))
+            {
+                ActiveFaults.RemoveAt(i);
+            }
+        }
+
+        UpdateFaultCounters();
+    }
+
+    private FaultItemModel CreateFaultItem(ushort code, byte level, byte jointId, uint timestamp)
+    {
+        var item = new FaultItemModel
+        {
+            Code = code,
+            CodeHex = $"0x{code:X4}",
+            JointId = jointId,
+            TargetJoint = jointId > 0 ? $"关节 J{jointId}" : "整机/主控",
+            TriggerTime = DateTime.Now
+        };
+
+        switch (code)
+        {
+            case ProtocolConstants.FaultHallOpenCircuit:
+            case ProtocolConstants.ErrHallDisconnect:
+                item.RequirementId = "FRSAF004";
+                item.Name = $"J{jointId} 霍尔传感器断线/采样跳变异常";
+                item.Category = "传感器故障";
+                item.Level = "严重致命 (P0)";
+                item.LevelBadgeBg = "#FEE2E2";
+                item.LevelBadgeFg = "#DC2626";
+                item.IsFatal = true;
+                item.IsClearable = false;
+                item.ActionTaken = $"已切断 J{jointId} 驱动输出，其余健康关节正常运转";
+                item.Description = "实时监测霍尔编码器信号，出现信号丢失、数据跳变异常立即保护";
+                break;
+
+            case ProtocolConstants.FaultHallZeroOffset:
+                item.RequirementId = "FRSAF004";
+                item.Name = $"J{jointId} 霍尔零点偏移超限";
+                item.Category = "传感器告警";
+                item.Level = "非严重告警 (P1)";
+                item.LevelBadgeBg = "#FEF3C7";
+                item.LevelBadgeFg = "#B45309";
+                item.IsFatal = false;
+                item.IsClearable = true;
+                item.ActionTaken = "记录零位偏移告警，允许继续运转";
+                item.Description = "霍尔机械零位与标定值存在偏差，建议适时校准";
+                break;
+
+            case ProtocolConstants.FaultStrainOpenShort:
+                item.RequirementId = "FRSAF005";
+                item.Name = $"J{jointId} 应变片力传感器断线/短路";
+                item.Category = "力传感故障";
+                item.Level = "非严重故障 (P1)";
+                item.LevelBadgeBg = "#FEF3C7";
+                item.LevelBadgeFg = "#B45309";
+                item.IsFatal = false;
+                item.IsClearable = true;
+                item.ActionTaken = SelectedStrainFaultPolicy == 1 ? "保持当前顺应力控继续运行" : "已退出顺应力控模式，退回位置控制";
+                item.Description = "监测应变片采集通道状态，出现断线或短路异常，可配置退出力控";
+                break;
+
+            case ProtocolConstants.FaultStrainZeroDrift:
+            case ProtocolConstants.ErrStrainSaturate:
+                item.RequirementId = "FRSAF005";
+                item.Name = $"J{jointId} 应变片采集饱和/零点漂移";
+                item.Category = "力传感警告";
+                item.Level = "非严重告警 (P2)";
+                item.LevelBadgeBg = "#FEF3C7";
+                item.LevelBadgeFg = "#B45309";
+                item.IsFatal = false;
+                item.IsClearable = true;
+                item.ActionTaken = "力控数据饱和滤波限制，可清除非严重限制恢复转动";
+                item.Description = "监测采样溢出或零位漂移，识别力传感异常";
+                break;
+
+            case ProtocolConstants.ErrFanNoSpeed:
+                item.RequirementId = "FRSAF006";
+                item.Name = "散热风扇异常 (无转速反馈/堵转)";
+                item.Category = "散热系统故障";
+                item.Level = "保护降额 (P1)";
+                item.LevelBadgeBg = "#E0F2FE";
+                item.LevelBadgeFg = "#0284C7";
+                item.IsFatal = false;
+                item.IsClearable = true;
+                item.ActionTaken = "限制电机最大输出力矩(降额50%)，防止过热";
+                item.Description = "检测风扇工作状态，风扇故障时限制电机最大输出力矩";
+                break;
+
+            case ProtocolConstants.ErrCoolingSysFault:
+                item.RequirementId = "FRSAF006";
+                item.Name = "水冷回路异常 / 散热系统超温";
+                item.Category = "散热系统故障";
+                item.Level = "保护降额 (P1)";
+                item.LevelBadgeBg = "#E0F2FE";
+                item.LevelBadgeFg = "#0284C7";
+                item.IsFatal = false;
+                item.IsClearable = true;
+                item.ActionTaken = "限制电机最大输出力矩(降额50%)，支持非严重清除";
+                item.Description = "识别水冷回路异常与温升过快，限制电机输出力矩";
+                break;
+
+            case ProtocolConstants.FaultCanCommTimeout:
+            case ProtocolConstants.ErrCmdTimeout:
+            case ProtocolConstants.ErrUsbTimeout:
+                item.RequirementId = "FRSAF007";
+                item.Name = "上位机通信链路超时离线保护";
+                item.Category = "通信异常保护";
+                item.Level = "安全策略保护";
+                item.LevelBadgeBg = "#F3E8FF";
+                item.LevelBadgeFg = "#7E22CE";
+                item.IsFatal = false;
+                item.IsClearable = true;
+                item.ActionTaken = SelectedTimeoutPolicy == 1 ? "触发安全策略：就地锁定当前抓取姿态" : "触发安全策略：电机失能释放";
+                item.Description = "通信超时触发安全策略，支持配置保持当前姿态或电机失能释放";
+                break;
+
+            case ProtocolConstants.FaultMotorStallOverload:
+            case ProtocolConstants.ErrMotorOverCurrent:
+                item.RequirementId = "FRSAF008";
+                item.Name = $"J{jointId} 电机堵转过载 / 相电流过流";
+                item.Category = "执行机构保护";
+                item.Level = "严重致命 (P0)";
+                item.LevelBadgeBg = "#FEE2E2";
+                item.LevelBadgeFg = "#DC2626";
+                item.IsFatal = true;
+                item.IsClearable = false;
+                item.ActionTaken = "硬件过流切断PWM输出，系统故障保护锁死";
+                item.Description = "过流保护瞬时停机，必须排查堵转卡死后全量复位";
+                break;
+
+            case ProtocolConstants.FaultMotorTempCutoff:
+            case ProtocolConstants.ErrMotorTempOver:
+                item.RequirementId = "FRSAF008";
+                item.Name = "电机驱动超温保护 (>120℃)";
+                item.Category = "热过载保护";
+                item.Level = "严重致命 (P0)";
+                item.LevelBadgeBg = "#FEE2E2";
+                item.LevelBadgeFg = "#DC2626";
+                item.IsFatal = true;
+                item.IsClearable = false;
+                item.ActionTaken = "超温切断驱动输出，进入保护锁死";
+                item.Description = "发生过热故障，停机保护防止元件烧毁";
+                break;
+
+            default:
+                item.RequirementId = "FRSAF008";
+                item.Name = $"系统复合故障码 0x{code:X4}";
+                item.Category = "系统异常";
+                item.Level = level == 0 ? "严重致命 (P0)" : "一般告警 (P1)";
+                item.LevelBadgeBg = level == 0 ? "#FEE2E2" : "#FEF3C7";
+                item.LevelBadgeFg = level == 0 ? "#DC2626" : "#B45309";
+                item.IsFatal = (level == 0);
+                item.IsClearable = (level != 0);
+                item.ActionTaken = level == 0 ? "执行停机保护" : "上报故障码，允许清除恢复";
+                item.Description = "底层主控上报的硬件故障或状态异常";
+                break;
+        }
+
+        return item;
+    }
+
+    private void SyncTelemetryFaults(HandStatusFeedback fb)
+    {
+        // 1. 若 ActiveFaults 已由 CMD_FAULT_LIST_REPORT (0x13) 精确维护，以底层主控权威列表为准，杜绝二次盲目合成与同码冲突
+        if (ActiveFaults.Count > 0)
+        {
+            return;
+        }
+
+        // 2. 仅在底层尚未回传 0x13 多故障列表且遥测字明确报出特定故障时，做单包基础兜底
+        if (fb.IsStrainSensorFault && !ActiveFaults.Any(x => x.RequirementId == "FRSAF005"))
+        {
+            // 使用标准的 0x0103 (FaultStrainOpenShort) 映射应变片故障，杜绝 0x0402 同码冲突
+            var item = CreateFaultItem(ProtocolConstants.FaultStrainOpenShort, 1, 1, (uint)Environment.TickCount);
+            if (_clearedNonFatalFaultCodes.Contains(item.Code))
+            {
+                item.IsCleared = true;
+                item.StatusText = "🟡 已清除非严重限制 (手转动已放行，保留错误码)";
+                item.StatusColor = "#D97706";
+            }
+            ActiveFaults.Add(item);
+            UpdateFaultCounters();
+        }
+
+        if (fb.IsOverTemperature && !ActiveFaults.Any(x => x.RequirementId == "FRSAF006"))
+        {
+            var item = CreateFaultItem(ProtocolConstants.ErrCoolingSysFault, 1, 0, (uint)Environment.TickCount);
+            if (_clearedNonFatalFaultCodes.Contains(item.Code))
+            {
+                item.IsCleared = true;
+                item.StatusText = "🟡 已清除非严重限制 (手转动已放行，保留错误码)";
+                item.StatusColor = "#D97706";
+            }
+            ActiveFaults.Add(item);
+            UpdateFaultCounters();
+        }
+    }
+
+    private void UpdateFaultCounters()
+    {
+        ActiveFaultCount = ActiveFaults.Count;
+        FatalFaultCount = ActiveFaults.Count(x => x.IsFatal);
+        WarningFaultCount = ActiveFaults.Count(x => !x.IsFatal && !x.IsCleared);
+
+        if (ActiveFaultCount == 0)
+        {
+            FaultOverviewSummary = "系统运行正常，无活跃故障";
+        }
+        else if (FatalFaultCount > 0)
+        {
+            FaultOverviewSummary = $"检测到 {FatalFaultCount} 项严重致命故障，系统已执行安全停机！请排查物理故障后全量复位。";
+        }
+        else if (WarningFaultCount > 0)
+        {
+            FaultOverviewSummary = $"检测到 {WarningFaultCount} 项非严重故障，可点击【清除非严重故障】恢复手部转动。";
+        }
+        else
+        {
+            FaultOverviewSummary = $"存在 {ActiveFaultCount} 项非严重故障 (手部转动已放行恢复，保留错误码观测记录)。";
+        }
+    }
 
     [RelayCommand]
 
@@ -3727,6 +4141,31 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
 
 
+    // ============================================================
+    // 多故障并发监测与安全保护中心 (FRSAF004 ~ FRSAF008)
+    // ============================================================
+    public ObservableCollection<FaultItemModel> ActiveFaults { get; } = new();
+
+    public ObservableCollection<FaultItemModel> FaultHistory { get; } = new();
+
+    private readonly HashSet<ushort> _clearedNonFatalFaultCodes = new();
+
+    [ObservableProperty] private int _activeFaultCount = 0;
+
+    [ObservableProperty] private int _fatalFaultCount = 0;
+
+    [ObservableProperty] private int _warningFaultCount = 0;
+
+    [ObservableProperty] private string _faultOverviewSummary = "系统运行正常，无活跃故障";
+
+    [ObservableProperty] private bool _isCoolingDerateActive = false;
+
+    [ObservableProperty] private string _derateStatusText = "正常输出 (未限矩)";
+
+    [ObservableProperty] private string _coolingStatusText = "散热系统正常 (风扇/水冷回路正常)";
+
+    [ObservableProperty] private int _selectedStrainFaultPolicy = 0; // 0: 退出顺应力控, 1: 保持当前力控 (FRSAF005)
+
     // 全局数据流类型选择 (实际数据 vs 原始裸数据 vs 交替轮询)
 
     [ObservableProperty] private bool _isViewActualData = true;
@@ -4015,6 +4454,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _worker.PostParamRead(ProtocolConstants.ParamIdCommTimeoutLimit);
 
         _worker.PostParamRead(ProtocolConstants.ParamIdTimeoutPolicy);
+
+        _worker.PostParamRead(ProtocolConstants.ParamIdStrainFaultPolicy);
 
         ParamStatusText = "已发送参数批量查询指令...";
 
@@ -4414,6 +4855,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
             }
 
+            else if (ack.ParamId == ProtocolConstants.ParamIdStrainFaultPolicy)
+            {
+                SelectedStrainFaultPolicy = ack.ParamVal != 0 ? 1 : 0;
+            }
+
 
 
             ParamStatusText = $"{ack.StatusText} [{ack.ParamName} = {ack.ParamVal}]";
@@ -4429,6 +4875,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public void Dispose()
 
     {
+
+        _worker.FaultListReceived -= OnMultiFaultReportReceived;
 
         SaveLastPoseToFile();
 
