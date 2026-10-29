@@ -400,6 +400,8 @@ extern FaultError_Manager_t g_FaultErrMgr;
  * ============================================================================ */
 
 /** 初始化错误码与故障码管理器 */
+#define MASTER_HALL_FB_TIMEOUT_MS       1000U /* 霍尔传感器反馈超时阈值 (1000ms) */
+
 void FaultError_Init(void);
 
 /** 根据全局错误码查询其对应的致命等级 (Fault_Level_t) */

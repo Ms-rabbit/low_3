@@ -178,9 +178,14 @@ public static class ProtocolCodec
     /// <summary>
     /// 组装固件/硬件版本查询指令 (CMD_VERSION_QUERY = 0x10)
     /// </summary>
-    public static byte[] BuildVersionQueryFrame()
+    public static byte[] BuildVersionQueryFrame(byte nodeId = 0)
     {
-        return PackFrame(ProtocolConstants.CmdVersionQuery, ReadOnlySpan<byte>.Empty);
+        if (nodeId == 0)
+        {
+            return PackFrame(ProtocolConstants.CmdVersionQuery, ReadOnlySpan<byte>.Empty);
+        }
+        Span<byte> payload = stackalloc byte[1] { nodeId };
+        return PackFrame(ProtocolConstants.CmdVersionQuery, payload);
     }
 
     /// <summary>
@@ -484,6 +489,14 @@ public static class ProtocolCodec
             buildTime = Encoding.ASCII.GetString(payload.Slice(19, Math.Min(9, payload.Length - 19))).TrimEnd('\0', ' ');
         }
 
+        byte nodeId = 0;
+        string chipUid = string.Empty;
+        if (payload.Length >= 41)
+        {
+            nodeId = payload[28];
+            chipUid = Convert.ToHexString(payload.Slice(29, 12));
+        }
+
         info = new VersionInfoFeedback
         {
             Timestamp = DateTime.Now,
@@ -491,7 +504,9 @@ public static class ProtocolCodec
             FwVersion = fw,
             DeviceType = devType,
             BuildDate = buildDate,
-            BuildTime = buildTime
+            BuildTime = buildTime,
+            NodeId = nodeId,
+            ChipUid = chipUid
         };
 
         return true;

@@ -25,6 +25,15 @@ void CAN_App_Init(void)
     {
         Error_Handler();
     }
+
+    /* 添加广播 ID 过滤 (FilterIndex = 1, 匹配 DevID = 0) */
+    sFilterConfig.FilterIndex = 1;
+    sFilterConfig.FilterID1 = (CAN_DIR_HOST_TO_BOARD << CAN_ID_DIR_SHIFT) | 0x00;
+    sFilterConfig.FilterID2 = (1 << CAN_ID_DIR_SHIFT) | 0x1F;
+    if (HAL_FDCAN_ConfigFilter(&hfdcan1, &sFilterConfig) != HAL_OK)
+    {
+        Error_Handler();
+    }
     
     // 拒绝其他不匹配的报文
     HAL_FDCAN_ConfigGlobalFilter(&hfdcan1, FDCAN_REJECT, FDCAN_REJECT, FDCAN_REJECT_REMOTE, FDCAN_REJECT_REMOTE);
@@ -46,6 +55,8 @@ void CAN_App_Init(void)
     {
         Error_Handler();
     }
+
+    // 上电初始化完成后主动向主控推送一次本节点的硬件 UID、固件版本与真实零偏
 }
 // FDCAN 接收中断回调函数
 void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
@@ -123,6 +134,7 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
                         CAN_Send_Fault_Code(0x0000U, 0U, 0U);
                         CAN_Send_Error_Code(0x0000U, 0U, 0U);
                     }
+                    CAN_Send_Version_Report(); // 立即向主控同步最新的 Flash 物理零偏
                 }
                 // ========== 处理主控下发的故障码/错误码查询请求 ==========
                 else if (msg_type == MSG_TYPE_FAULT_CODE)
@@ -141,9 +153,78 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
                         CAN_Send_Error_Code(0x0000U, 0U, 0U);
                     }
                 }
+                // ========== 处理版本与参数配置同步报文 ==========
+                else if (msg_type == MSG_TYPE_VERSION_PARAM)
+                {
+                    uint8_t subcmd = RxData[0];
+                    if (subcmd == 0x01) // 查询版本信息与 96-bit 硬件 UID
+                    {
+                        CAN_Send_Version_Report();
+                    }
+                    else if (subcmd == 0x02) // 参数同步
+                    {
+                        uint8_t param_id = RxData[1];
+                        int32_t val = (int32_t)(RxData[2] | (RxData[3] << 8) | (RxData[4] << 16) | (RxData[5] << 24));
+                        if (param_id == (0x40 + (CAN_DEVICE_ID - 1))) {
+                            g_kth7823_offset = (uint16_t)val;
+                        } else if (param_id == 0x53) {
+                            tune_q = (float)val / 1000.0f;
+                        } else if (param_id == 0x54) {
+                            tune_r = (float)val / 100.0f;
+                        } else if (param_id == 0x31) {
+                            hstrains1.scale_factor = (float)val / 10000.0f;
+                            hstrains2.scale_factor = (float)val / 10000.0f;
+                        }
+                    }
+                    else if (subcmd == 0x03) // 固化至本地 Flash
+                    {
+                        kth7823_save_zero_to_flash(g_kth7823_offset);
+                        CAN_Send_Version_Report();
+                    }
+                }
             }
         }
     }
+}
+
+// ============================================================================
+// 发送硬件 UID、版本信息与本地 Flash 零点标定偏置 (48字节 CAN-FD)
+// ============================================================================
+void CAN_Send_Version_Report(void)
+{
+    FDCAN_TxHeaderTypeDef TxHeader;
+    uint8_t TxData[48] = {0};
+
+    TxHeader.Identifier = (CAN_DIR_BOARD_TO_HOST << CAN_ID_DIR_SHIFT) | (MSG_TYPE_VERSION_PARAM << CAN_ID_MSG_TYPE_SHIFT) | CAN_DEVICE_ID;
+    TxHeader.IdType = FDCAN_STANDARD_ID;
+    TxHeader.TxFrameType = FDCAN_DATA_FRAME;
+    TxHeader.DataLength = FDCAN_DLC_BYTES_48;
+    TxHeader.ErrorStateIndicator = FDCAN_ESI_ACTIVE;
+    TxHeader.BitRateSwitch = FDCAN_BRS_ON;
+    TxHeader.FDFormat = FDCAN_FD_CAN;
+    TxHeader.TxEventFifoControl = FDCAN_NO_TX_EVENTS;
+    TxHeader.MessageMarker = 0;
+
+    TxData[0] = 0x01;
+    TxData[1] = 1; TxData[2] = 0; TxData[3] = 0; // HW v1.0.0
+    TxData[4] = 2; TxData[5] = 1; TxData[6] = 0; // FW v2.1.0
+    TxData[7] = 2; // dev_type: 弯曲指
+
+    uint32_t uid0 = HAL_GetUIDw0();
+    uint32_t uid1 = HAL_GetUIDw1();
+    uint32_t uid2 = HAL_GetUIDw2();
+    memcpy(&TxData[8], &uid0, 4);
+    memcpy(&TxData[12], &uid1, 4);
+    memcpy(&TxData[16], &uid2, 4);
+    strncpy((char *)&TxData[20], __DATE__, 12);
+    strncpy((char *)&TxData[32], __TIME__, 9);
+    TxData[41] = 0;
+    TxData[42] = (uint8_t)(g_kth7823_offset & 0xFF);
+    TxData[43] = (uint8_t)((g_kth7823_offset >> 8) & 0xFF);
+
+    uint32_t wait_count = 4000;
+    while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan1) == 0) && (--wait_count > 0)) { __NOP(); }
+    HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan1, &TxHeader, TxData);
 }
 
 // ============================================================================
@@ -188,7 +269,7 @@ void CAN_Send_Sensor_FB(void)
     TxData[7] = (temp >> 8) & 0xFF;
 
     {
-        uint32_t wait_count = 1000;
+        uint32_t wait_count = 4000;
         while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan1) == 0) && (--wait_count > 0)) { __NOP(); }
     }
     HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan1, &TxHeader, TxData);
@@ -235,7 +316,7 @@ void CAN_Send_Motor_State_FB(void)
     TxData[21] = (g_hall_fault_status != HALL_FAULT_NONE) ? 0x02U : 0x00U; 
 
     {
-        uint32_t wait_count = 1000;
+        uint32_t wait_count = 4000;
         while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan1) == 0) && (--wait_count > 0)) { __NOP(); }
     }
     HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan1, &TxHeader, TxData);
@@ -243,6 +324,12 @@ void CAN_Send_Motor_State_FB(void)
 
 // ============================================================================
 // 发送 8 字节故障码报文 (MSG_TYPE_FAULT_CODE = 4, 严格遵循 IR-12-002 / 3.14.4)
+// Byte 0~1: u16 fault_code (小端, 如 0x0101 单轴霍尔传感器断路)
+// Byte 2:   u8  fault_level (3 = FATAL / 一级严重 P0)
+// Byte 3:   u8  joint_ch_id (本机 CAN_DEVICE_ID)
+// Byte 4~5: s16 触发时刻霍尔原始角度快照
+// Byte 6:   u8  sub_reason (HALL_FAULT_xxx 子原因位掩码: 0x01无反馈, 0x02断线, 0x04数据异常)
+// Byte 7:   u8  触发时刻温度快照 (℃)
 // ============================================================================
 void CAN_Send_Fault_Code(uint16_t fault_code, uint8_t fault_level, uint8_t sub_reason)
 {
@@ -269,7 +356,7 @@ void CAN_Send_Fault_Code(uint16_t fault_code, uint8_t fault_level, uint8_t sub_r
     TxData[7] = (uint8_t)((int16_t)Temperature_GetFiltered() & 0xFF);
 
     {
-        uint32_t wait_count = 1000;
+        uint32_t wait_count = 4000;
         while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan1) == 0) && (--wait_count > 0)) { __NOP(); }
     }
     HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan1, &TxHeader, TxData);
@@ -277,6 +364,12 @@ void CAN_Send_Fault_Code(uint16_t fault_code, uint8_t fault_level, uint8_t sub_r
 
 // ============================================================================
 // 发送 8 字节全局错误码报文 (MSG_TYPE_ERROR_CODE = 5, 严格遵循 IR-12-002)
+// Byte 0~1: u16 error_code (小端, 如 0x0401 ERR_HALL_DISCONNECT)
+// Byte 2:   u8  fault_level (2 = FAULT)
+// Byte 3:   u8  joint_ch_id (本机 CAN_DEVICE_ID)
+// Byte 4~5: s16 触发时刻霍尔原始角度快照
+// Byte 6:   u8  sub_reason (HALL_FAULT_xxx 子原因位掩码)
+// Byte 7:   u8  触发时刻温度快照 (℃)
 // ============================================================================
 void CAN_Send_Error_Code(uint16_t error_code, uint8_t fault_level, uint8_t sub_reason)
 {
@@ -303,7 +396,7 @@ void CAN_Send_Error_Code(uint16_t error_code, uint8_t fault_level, uint8_t sub_r
     TxData[7] = (uint8_t)((int16_t)Temperature_GetFiltered() & 0xFF);
 
     {
-        uint32_t wait_count = 1000;
+        uint32_t wait_count = 4000;
         while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan1) == 0) && (--wait_count > 0)) { __NOP(); }
     }
     HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan1, &TxHeader, TxData);

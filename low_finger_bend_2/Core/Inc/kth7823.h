@@ -24,11 +24,13 @@ extern volatile float g_bend_angle;
 
 #define HALL_SPI_ERR_THRESHOLD      5U    /* 连续 5 次 SPI 无响应判定无反馈 */
 #define HALL_STUCK_ERR_THRESHOLD    10U   /* 连续 10 次原始值卡死判定断线 */
-#define HALL_JUMP_ERR_THRESHOLD     5U    /* 连续 5 次单周期跳变 >45° 判定数据异常 */
+#define HALL_JUMP_ERR_THRESHOLD     10U   /* 连续 10 次单周期跳变 >45° 判定数据异常 (增强手掰消抖抗扰) */
 #define HALL_JUMP_COUNT_THRESHOLD   8192U /* 2ms 内最大合理跳变阈值 (8192 counts = 45.0°) */
+#define HALL_RECOVERY_HEALTHY_CNT   50U   /* 连续 50 次 (100ms) 采样正常稳定判定自愈恢复 */
 
 extern volatile uint8_t  g_hall_fault_status;         /* 当前霍尔故障状态位掩码 (HALL_FAULT_xxx) */
 extern volatile uint8_t  g_hall_fault_just_triggered; /* 故障首次触发瞬时标志 (用于立即主动上报 CAN) */
+extern volatile uint8_t  g_hall_just_recovered;       /* 霍尔自愈恢复瞬时标志 (用于通知主控解除故障) */
 extern volatile uint8_t  g_hall_data_valid;           /* 当前霍尔数据有效标志 (1:有效, 0:异常拦截) */
 extern volatile uint32_t g_hall_err_cnt;              /* 累计霍尔异常计数 */
 

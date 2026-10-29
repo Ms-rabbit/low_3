@@ -82,6 +82,21 @@ public static class ProtocolConstants
     public const byte ParamIdBendLimitMax      = 0x21; // 弯曲关节最大限位
     public const byte ParamIdWaveLimitMin      = 0x22; // 侧摆关节最小限位
     public const byte ParamIdWaveLimitMax      = 0x23; // 侧摆关节最大限位
+        public const byte ParamIdBendMaxVel        = 0x24; // 弯曲关节最大速度 (pulse/s)
+    public const byte ParamIdWavePidKp         = 0x25; // 侧摆电机位置 PID Kp (0.01)
+    public const byte ParamIdStrainZeroOffset  = 0x30; // 应变片零点基线 Offset (count)
+    public const byte ParamIdStrainScale       = 0x31; // 应变片力标定系数 (0.0001 N/ct, 默认 85)
+    public const byte ParamIdHallZeroJ1        = 0x40; // J1 霍尔绝对零位偏置
+    public const byte ParamIdHallZeroJ2        = 0x41; // J2 霍尔绝对零位偏置
+    public const byte ParamIdHallZeroJ3        = 0x42; // J3 霍尔绝对零位偏置
+    public const byte ParamIdHallZeroJ4        = 0x43; // J4 霍尔绝对零位偏置
+    public const byte ParamIdHallZeroJ5        = 0x44; // J5 霍尔绝对零位偏置
+    public const byte ParamIdFilterAlphaWave   = 0x50; // 侧摆滤波系数 Alpha (0.01, 默认 35)
+    public const byte ParamIdFilterAlphaKth    = 0x51; // 弯曲滤波系数 Alpha (0.01, 默认 30)
+    public const byte ParamIdFilterAlphaTemp   = 0x52; // 温度滤波系数 Alpha (0.01, 默认 15)
+    public const byte ParamIdFilterEkfQ        = 0x53; // TinyEKF 过程噪声协方差 Q (0.001, 默认 50)
+    public const byte ParamIdFilterEkfR        = 0x54; // TinyEKF 测量噪声协方差 R (0.01, 默认 1012)
+    public const byte ParamIdRestoreDefault    = 0xF0; // 恢复出厂设置
     public const byte ParamIdSaveToFlash       = 0xFF; // 将当前所有配置与标定参数固化至 Flash
 
     // 载荷长度定义

@@ -1,12 +1,32 @@
 /**
   ******************************************************************************
   * @file    sensor_conversion.c
-  * @brief   大 MCU (Master) 统一传感器数据转换与滤波处理模块实现
+  * @brief   主 MCU (Master) 统一传感器数据转换与滤波处理模块实现
   *          集成霍尔磁编码、TMC电机位置、应变片力传感、NTC温度的算式与滤波
   ******************************************************************************
   */
 #include "sensor_conversion.h"
+#include "flash_storage.h"
 #include <string.h>
+
+/* ============================================================
+ * 内部动态滤波参数 (支持通讯动态调参与 Flash 掉电保存)
+ * ============================================================ */
+float g_wave_hall_filter_alpha = WAVE_HALL_FILTER_ALPHA;
+float g_kth7823_filter_alpha   = KTH7823_FILTER_ALPHA;
+float g_temp_filter_alpha      = TEMP_FILTER_ALPHA;
+float g_strain_scale_n_per_ct  = STRAIN_SCALE_N_PER_COUNT;
+
+/**
+ * @brief  根据全局配置更新内部转换与滤波参数
+ */
+void SensorConv_UpdateConfig(void)
+{
+    g_wave_hall_filter_alpha = (float)g_filter_alpha_wave / 100.0f;
+    g_kth7823_filter_alpha   = (float)g_filter_alpha_kth / 100.0f;
+    g_temp_filter_alpha      = (float)g_filter_alpha_temp / 100.0f;
+    g_strain_scale_n_per_ct  = (float)g_strain_scale_factor / 10000.0f;
+}
 
 /* ============================================================
  * 内部静态滤波历史状态
@@ -25,6 +45,7 @@ static uint8_t s_temp_inited[5] = {0, 0, 0, 0, 0};
  */
 void SensorConv_Init(void)
 {
+    SensorConv_UpdateConfig();
     for (int i = 0; i < 2; i++) {
         s_wave_filtered_deg001[i] = 0.0f;
         s_wave_inited[i] = 0;
@@ -46,7 +67,7 @@ void SensorConv_Init(void)
  */
 float SensorConv_BendMotorPosToDeg(int32_t motor_pos)
 {
-    /* 电机每转 1858149 脉冲，机构减速比 40:1 (电机转360度 = 手指关节转9度) */
+    /* 电机每转 1858149 脉冲，机构减速比 40:1 (电机360° = 手指关节9°) */
     return (((float)motor_pos / MOTOR_PULSES_PER_REV) * 360.0f) / BEND_GEAR_RATIO;
 }
 
@@ -80,7 +101,7 @@ float SensorConv_BendKth7823ToDeg(uint16_t raw_counts, uint8_t bend_idx)
     while (diff > 180.0f) diff -= 360.0f;
     while (diff < -180.0f) diff += 360.0f;
 
-    s_kth7823_filtered_deg[bend_idx] += KTH7823_FILTER_ALPHA * diff;
+    s_kth7823_filtered_deg[bend_idx] += g_kth7823_filter_alpha * diff;
 
     while (s_kth7823_filtered_deg[bend_idx] > 180.0f) s_kth7823_filtered_deg[bend_idx] -= 360.0f;
     while (s_kth7823_filtered_deg[bend_idx] < -180.0f) s_kth7823_filtered_deg[bend_idx] += 360.0f;
@@ -117,14 +138,14 @@ int16_t SensorConv_WaveHallToDeg001(int16_t raw_angle_0_01deg, uint8_t wave_idx)
     }
 
     /* 一阶低通平滑滤波 (EMA) */
-    s_wave_filtered_deg001[wave_idx] += WAVE_HALL_FILTER_ALPHA * (current_val - s_wave_filtered_deg001[wave_idx]);
+    s_wave_filtered_deg001[wave_idx] += g_wave_hall_filter_alpha * (current_val - s_wave_filtered_deg001[wave_idx]);
 
     return (int16_t)roundf(s_wave_filtered_deg001[wave_idx]);
 }
 
 /**
  * @brief  NTC 热敏电阻 ADC 采样值转物理摄氏度 (支持 Wave 裸 12位 ADC 与温度统一转换)
- * @param  adc_raw: 12位 ADC 采样原始值 (0~4095) 或 已转化的十倍摄氏度
+ * @param  adc_raw: 12位 ADC 采样原始值 (0~4095) 或已转化的十倍摄氏度
  * @param  node_idx: 节点索引 (0~4 对应 5 个手指)
  * @retval 物理温度 (单位: 0.1°C，例如 250 代表 25.0°C)
  */
@@ -141,7 +162,7 @@ int16_t SensorConv_NtcAdcToDegC01(uint16_t adc_raw, uint8_t node_idx)
         target_temp_01 = (float)adc_raw;
     } else if (adc_raw > 800) {
         /* Wave 小 MCU 上发的是 12 位裸 ADC (0~4095):
-         * 标准 10K NTC (B=3950, 25°C=10K)，上拉电阻 10K 接 3.3V:
+         * 标准 10K NTC (B=3950, 25°C=10K)，上拉电阻 10K 到 3.3V:
          * R_ntc = 10000.0 * adc / (4095.0 - adc)
          */
         float adc = (float)adc_raw;
@@ -170,7 +191,7 @@ int16_t SensorConv_NtcAdcToDegC01(uint16_t adc_raw, uint8_t node_idx)
     }
 
     /* 低通滤波 */
-    s_temp_filtered_01deg[node_idx] += TEMP_FILTER_ALPHA * (target_temp_01 - s_temp_filtered_01deg[node_idx]);
+    s_temp_filtered_01deg[node_idx] += g_temp_filter_alpha * (target_temp_01 - s_temp_filtered_01deg[node_idx]);
 
     return (int16_t)roundf(s_temp_filtered_01deg[node_idx]);
 }
@@ -184,12 +205,12 @@ int16_t SensorConv_NtcAdcToDegC01(uint16_t adc_raw, uint8_t node_idx)
  */
 float SensorConv_StrainToForceN(int16_t strain1, int16_t strain2, uint8_t joint_idx)
 {
-    /* ��λ��С MCU �����Ӳ������ȥƤ�� EKF �˲���ֱ��ʹ��ȥƤ���������з��Ŷ��� */
+    /* 下位机小 MCU 已完成去皮与 EKF 滤波，直接使用去皮后有符号读数 */
     float diff1 = fabsf((float)strain1);
     float diff2 = fabsf((float)strain2);
     float strain_effective = 0.0f;
 
-    /* J1~J3: ˫ͨ����ֵ�ںϣ���ͨ�����������˱���(|s| >= 3800)�Զ����� */
+    /* J1~J3: 双通道幅值融合，单通道损坏(|s| >= 3800)自动隔离 */
     if (diff1 < 3800.0f && diff2 < 3800.0f) {
         strain_effective = (diff1 > diff2) ? diff1 : diff2;
     } else if (diff1 < 3800.0f) {
@@ -200,14 +221,14 @@ float SensorConv_StrainToForceN(int16_t strain1, int16_t strain2, uint8_t joint_
         strain_effective = 0.0f;
     }
 
-    /* ���������� (N): 1 count �� 0.0085 N */
-    return strain_effective * STRAIN_SCALE_N_PER_COUNT;
+    /* 物理力 (N) 转换 */
+    return strain_effective * g_strain_scale_n_per_ct;
 }
 
 /**
- * @brief  ����ָ������ص�������Ϊʵ���������� mA RMS
- * @param  motor_tqe: 32λԭʼ���ؼĴ���ֵ
- * @retval ʵ�ʵ��� (mA)
+ * @brief  弯曲手指力矩电流转换为实际物理电流 mA RMS
+ * @param  motor_tqe: 32位原始力矩寄存器值
+ * @retval 实际物理电流 (mA)
  */
 int16_t SensorConv_BendTorqueToCurrentMa(int32_t motor_tqe)
 {

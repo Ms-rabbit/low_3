@@ -45,6 +45,30 @@ extern "C" {
 #define PARAM_ID_FORCE_LIMIT_ALL    0x10 /* 最大夹持力上限 (mN) */
 #define PARAM_ID_FORCE_KP_ALL       0x11 /* 力控刚度 (0.01 N/°) */
 #define PARAM_ID_FORCE_SENS_ALL     0x12 /* 微力灵敏度 (mN) */
+#define PARAM_ID_BEND_LIMIT_MIN     0x20 /* 弯曲关节最小限位 (0.01°) */
+#define PARAM_ID_BEND_LIMIT_MAX     0x21 /* 弯曲关节最大限位 (0.01°) */
+#define PARAM_ID_WAVE_LIMIT_MIN     0x22 /* 侧摆关节最小限位 (0.01°) */
+#define PARAM_ID_WAVE_LIMIT_MAX     0x23 /* 侧摆关节最大限位 (0.01°) */
+#define PARAM_ID_BEND_MAX_VEL       0x24 /* 弯曲最大速度 (pulse/s) */
+#define PARAM_ID_WAVE_PID_KP        0x25 /* 侧摆位置 PID Kp (0.01) */
+
+#define PARAM_ID_STRAIN_ZERO_OFFSET 0x30 /* 应变片零点基线 Offset (count) */
+#define PARAM_ID_STRAIN_SCALE       0x31 /* 应变片力标定系数 (0.0001 N/ct, 默认 85) */
+
+#define PARAM_ID_HALL_ZERO_J1       0x40 /* J1 霍尔绝对零位偏置 */
+#define PARAM_ID_HALL_ZERO_J2       0x41 /* J2 霍尔绝对零位偏置 */
+#define PARAM_ID_HALL_ZERO_J3       0x42 /* J3 霍尔绝对零位偏置 */
+#define PARAM_ID_HALL_ZERO_J4       0x43 /* J4 霍尔绝对零位偏置 */
+#define PARAM_ID_HALL_ZERO_J5       0x44 /* J5 霍尔绝对零位偏置 */
+
+#define PARAM_ID_FILTER_ALPHA_WAVE  0x50 /* 侧摆霍尔低通滤波系数 Alpha (0.01, 默认 35) */
+#define PARAM_ID_FILTER_ALPHA_KTH   0x51 /* 弯曲磁编码平滑滤波系数 Alpha (0.01, 默认 30) */
+#define PARAM_ID_FILTER_ALPHA_TEMP  0x52 /* 温度滤波系数 Alpha (0.01, 默认 15) */
+#define PARAM_ID_FILTER_EKF_Q       0x53 /* TinyEKF 过程噪声协方差 Q (0.001, 默认 50) */
+#define PARAM_ID_FILTER_EKF_R       0x54 /* TinyEKF 测量噪声协方差 R (0.01, 默认 1012) */
+
+#define PARAM_ID_RESTORE_DEFAULT    0xF0 /* 恢复出厂设置 */
+#define PARAM_ID_SAVE_TO_FLASH      0xFF /* 参数固化保存至片上 Flash */
 #define PARAM_ID_SAVE_TO_FLASH      0xFF /* 参数固化保存 */
 
 /* 遥测数据流模式 */
@@ -185,9 +209,11 @@ typedef struct {
 typedef struct {
     uint8_t  hw_ver[3];     /* 硬件版本 [Major, Minor, Patch] */
     uint8_t  fw_ver[3];     /* 固件版本 [Major, Minor, Patch] */
-    uint8_t  dev_type;      /* 设备类型 (0x01) */
+    uint8_t  dev_type;      /* 设备类型 (0x01: Master, 0x02: Bend, 0x03: Wave) */
     char     build_date[12];/* "Mmm dd yyyy" */
     char     build_time[9]; /* "hh:mm:ss" */
+    uint8_t  node_id;       /* 节点 ID (0: Master, 1~3: Bend, 4~5: Wave) */
+    uint8_t  chip_uid[12];  /* 96位芯片硬件唯一 UID */
 } Ack_Version_Payload_t;
 
 #pragma pack(pop)
@@ -298,7 +324,7 @@ void Protocol_SendStatusFeedback(void);
 void Protocol_SendRawDebugFeedback(void);
 void Protocol_SendTelemetry(void);
 void Protocol_SendParamAck(const Ack_Param_Payload_t *ack);
-void Protocol_SendVersionInfo(void);
+void Protocol_SendVersionInfo(uint8_t target_node);
 
 /** 遥测上报模式 (1: 观看, 2: 调试, 3: 交替) 与上报周期 (ms) */
 extern volatile uint8_t  g_telemetry_mode;

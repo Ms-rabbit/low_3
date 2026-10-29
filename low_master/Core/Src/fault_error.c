@@ -958,6 +958,14 @@ uint8_t FaultError_CheckHallSensors(uint32_t current_tick)
             FaultError_ReportError(ERR_HALL_DISCONNECT, joint_id, 0U);
         } else {
             g_FaultErrMgr.fault_cat_sensor.hall_data_valid[i] = 1U;
+            /* 自愈恢复联动：当从机节点在线、采样正常、未上报 0x0101 且 MotorFault 无霍尔故障时，自动解除霍尔故障锁定 */
+            if (g_BendNodes[i].LatestFaultCode != FAULT_HALL_OPEN_CIRCUIT &&
+                (g_BendNodes[i].MotorFault & 0x02U) == 0U) {
+                if ((g_FaultErrMgr.fault_cat_sensor.hall_open_circuit & (1U << i)) != 0U ||
+                    g_BendNodes[i].LatestErrorCode == ERR_HALL_DISCONNECT) {
+                    FaultError_ClearHallFaultOnZeroing(joint_id);
+                }
+            }
         }
     }
 
@@ -1023,6 +1031,13 @@ uint8_t FaultError_CheckHallSensors(uint32_t current_tick)
             FaultError_ReportError(ERR_HALL_DISCONNECT, joint_id, 0U);
         } else {
             g_FaultErrMgr.fault_cat_sensor.hall_data_valid[mgr_idx] = 1U;
+            /* 自愈恢复联动：当侧摆节点在线、采样正常且未上报 0x0101 故障时，自动解除霍尔故障锁定 */
+            if (g_WaveNodes[i].LatestFaultCode != FAULT_HALL_OPEN_CIRCUIT) {
+                if ((g_FaultErrMgr.fault_cat_sensor.hall_open_circuit & (1U << mgr_idx)) != 0U ||
+                    g_WaveNodes[i].LatestErrorCode == ERR_HALL_DISCONNECT) {
+                    FaultError_ClearHallFaultOnZeroing(joint_id);
+                }
+            }
         }
     }
 

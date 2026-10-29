@@ -122,6 +122,8 @@ int main(void)
   
   // 启动 FDCAN 通信
   CAN_App_Init();
+  HAL_Delay(20);
+  CAN_Send_Version_Report();
 
   // 1. ??? ADC ?? (???????)
 	HAL_ADCEx_Calibration_Start(&hadc2, ADC_SINGLE_ENDED);
@@ -176,6 +178,7 @@ int main(void)
           hall_offset = hall_read_angle();
           hall_angle  = hall_offset;
           Write_Flash_Raw(hall_offset);
+          CAN_Send_Version_Report();
           g_hall_zero_offset_fault = 0U;
           motor_zero_calib_reset();
           if (g_hall_fault_status == HALL_FAULT_NONE) {

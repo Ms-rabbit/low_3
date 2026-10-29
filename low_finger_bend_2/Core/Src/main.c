@@ -153,8 +153,8 @@ int main(void)
   HAL_ADC_Start_DMA(&hadc2, (uint32_t *)adc2_buf,1);
 
   /* 启动 FDCAN 通信，确保硬件自检与故障具备对外传输链路 */
+  kth7823_read_flash_offset();
   CAN_App_Init();
-  HAL_Delay(20);
 
   /* 初始化应变片基础结构体与滤波器 */
   Strains_Init(&hstrains1);
@@ -175,6 +175,7 @@ int main(void)
 
   /* 传感器与电机驱动初始化 */
   kth7823_init();
+  CAN_Send_Version_Report();
   HAL_Delay(10);
   g_hall_angle = kth7823_read(); // 上电第一时间完成霍尔角度初次有效读取，供外环对齐开机姿态
   Temperature_Init();

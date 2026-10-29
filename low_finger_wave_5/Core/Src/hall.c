@@ -186,6 +186,7 @@ void hall_clear_fault(void)
 void Write_Flash_Raw(uint16_t value)
 {
     HAL_FLASH_Unlock();
+    __HAL_FLASH_CLEAR_FLAG(FLASH_FLAG_ALL_ERRORS);
     
     FLASH_EraseInitTypeDef EraseInitStruct;
     uint32_t PageError;

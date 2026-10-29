@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 
 using System.Collections.ObjectModel;
 
@@ -826,6 +826,14 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
         // 上电载入历史保存姿态，界面默认保持之前状态，电机全部默认为未使能/泄力状态
         LoadLastPoseFromFile();
+
+        // 初始化样机全手各节点版本看板骨架 (主控板 + 5 指节节点)
+        DeviceNodesVersionList.Add(new NodeVersionItemModel { NodeId = 0, NodeName = "主控板 (Master)", DeviceTypeName = "主控制器 (STM32G474RETx)" });
+        DeviceNodesVersionList.Add(new NodeVersionItemModel { NodeId = 1, NodeName = "弯曲关节 1 (J1 拇指)", DeviceTypeName = "弯曲伺服驱动 (STM32G431CBUx)" });
+        DeviceNodesVersionList.Add(new NodeVersionItemModel { NodeId = 2, NodeName = "弯曲关节 2 (J2 食指)", DeviceTypeName = "弯曲伺服驱动 (STM32G431CBUx)" });
+        DeviceNodesVersionList.Add(new NodeVersionItemModel { NodeId = 3, NodeName = "弯曲关节 3 (J3 中指)", DeviceTypeName = "弯曲伺服驱动 (STM32G431CBUx)" });
+        DeviceNodesVersionList.Add(new NodeVersionItemModel { NodeId = 4, NodeName = "侧摆关节 4 (J4 侧摆1)", DeviceTypeName = "侧摆直流驱动 (STM32G431CBUx)" });
+        DeviceNodesVersionList.Add(new NodeVersionItemModel { NodeId = 5, NodeName = "侧摆关节 5 (J5 侧摆2)", DeviceTypeName = "侧摆直流驱动 (STM32G431CBUx)" });
 
 
 
@@ -2769,9 +2777,13 @@ public partial class MainViewModel : ObservableObject, IDisposable
         if (item == null) return;
         if (item.IsFatal)
         {
-            MessageBox.Show(Application.Current?.MainWindow,
-                $"故障 [{item.CodeHex}] {item.Name} 属于致命级停机保护 (P0)，必须在排除物理隐患后执行【全量系统故障复位】！",
-                "安全保护提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+            // 针对致命级故障执行全量系统复位重新自检放行
+            _worker.PostSysCtrl(ProtocolConstants.SysCtrlClearFault);
+            item.IsCleared = true;
+            item.StatusText = "🟡 已下发系统复位重测指令";
+            item.StatusColor = "#D97706";
+            UpdateFaultCounters();
+            AddLog("CMD", "安全保护", $"已针对致命级故障 [{item.CodeHex}] {item.Name} 执行系统故障复位 (Clear Fault)，重新触发硬件自检与放行");
             return;
         }
 
@@ -2901,7 +2913,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 item.LevelBadgeBg = "#FEE2E2";
                 item.LevelBadgeFg = "#DC2626";
                 item.IsFatal = true;
-                item.IsClearable = false;
+                item.IsClearable = true;
                 item.ActionTaken = $"已切断 J{jointId} 驱动输出，其余健康关节正常运转";
                 item.Description = "实时监测霍尔编码器信号，出现信号丢失、数据跳变异常立即保护";
                 break;
@@ -4139,6 +4151,40 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     [ObservableProperty] private string _paramStatusText = "内部参数交互就绪 (支持掉电固化至片上 Flash)";
 
+    // 样机全手各节点版本看板 (主控板 + 5 指节节点)
+    public ObservableCollection<NodeVersionItemModel> DeviceNodesVersionList { get; } = new();
+
+    // 1. 运动参数 (Motion Parameters)
+    [ObservableProperty] private int _bendLimitMin = 0;       // 弯曲关节最小限位
+    [ObservableProperty] private int _bendLimitMax = 1000;    // 弯曲关节最大限位
+    [ObservableProperty] private int _waveLimitMin = -300;    // 侧摆关节最小限位
+    [ObservableProperty] private int _waveLimitMax = 300;     // 侧摆关节最大限位
+    [ObservableProperty] private int _bendMaxVelocity = 20000; // 弯曲关节最大速度 (pulse/s)
+    [ObservableProperty] private int _wavePidKp = 150;        // 侧摆电机位置 PID Kp (0.01)
+
+    // 2. 力控参数 (Force Parameters)
+    [ObservableProperty] private int _forceLimitAll = 5000;   // 全局夹持力上限 (mN)
+    [ObservableProperty] private int _forceKpAll = 100;       // 全局力控刚度 (0.01 N/°)
+    [ObservableProperty] private int _forceSensAll = 50;      // 微力接触灵敏度 (mN)
+
+    // 3. 应变片标定参数 (Strain Gauge Calibration)
+    [ObservableProperty] private int _strainZeroOffset = 0;   // 应变片零点基线 Offset (count)
+    [ObservableProperty] private int _strainScaleFactor = 85; // 应变片力标定系数 (0.0001 N/ct)
+
+    // 4. 霍尔绝对零位标定值 (Hall Zero Offsets)
+    [ObservableProperty] private int _hallZeroJ1 = 2048;
+    [ObservableProperty] private int _hallZeroJ2 = 2048;
+    [ObservableProperty] private int _hallZeroJ3 = 2048;
+    [ObservableProperty] private int _hallZeroJ4 = 2048;
+    [ObservableProperty] private int _hallZeroJ5 = 2048;
+
+    // 5. 动态滤波与 TinyEKF 参数 (Filter & EKF Parameters)
+    [ObservableProperty] private int _filterAlphaWave = 35;   // 侧摆滤波系数 Alpha (0.01)
+    [ObservableProperty] private int _filterAlphaKth = 30;    // 弯曲滤波系数 Alpha (0.01)
+    [ObservableProperty] private int _filterAlphaTemp = 15;   // 温度滤波系数 Alpha (0.01)
+    [ObservableProperty] private int _filterEkfQ = 50;        // TinyEKF 过程噪声协方差 Q (0.001)
+    [ObservableProperty] private int _filterEkfR = 1012;      // TinyEKF 测量噪声协方差 R (0.01)
+
 
 
     // ============================================================
@@ -4457,6 +4503,33 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
         _worker.PostParamRead(ProtocolConstants.ParamIdStrainFaultPolicy);
 
+        // 五类核心参数读取 (运动、力控、应变片标定、霍尔零点、滤波)
+        _worker.PostParamRead(ProtocolConstants.ParamIdBendLimitMin);
+        _worker.PostParamRead(ProtocolConstants.ParamIdBendLimitMax);
+        _worker.PostParamRead(ProtocolConstants.ParamIdWaveLimitMin);
+        _worker.PostParamRead(ProtocolConstants.ParamIdWaveLimitMax);
+        _worker.PostParamRead(ProtocolConstants.ParamIdBendMaxVel);
+        _worker.PostParamRead(ProtocolConstants.ParamIdWavePidKp);
+
+        _worker.PostParamRead(ProtocolConstants.ParamIdForceLimitAll);
+        _worker.PostParamRead(ProtocolConstants.ParamIdForceKpAll);
+        _worker.PostParamRead(ProtocolConstants.ParamIdForceSensAll);
+
+        _worker.PostParamRead(ProtocolConstants.ParamIdStrainZeroOffset);
+        _worker.PostParamRead(ProtocolConstants.ParamIdStrainScale);
+
+        _worker.PostParamRead(ProtocolConstants.ParamIdHallZeroJ1);
+        _worker.PostParamRead(ProtocolConstants.ParamIdHallZeroJ2);
+        _worker.PostParamRead(ProtocolConstants.ParamIdHallZeroJ3);
+        _worker.PostParamRead(ProtocolConstants.ParamIdHallZeroJ4);
+        _worker.PostParamRead(ProtocolConstants.ParamIdHallZeroJ5);
+
+        _worker.PostParamRead(ProtocolConstants.ParamIdFilterAlphaWave);
+        _worker.PostParamRead(ProtocolConstants.ParamIdFilterAlphaKth);
+        _worker.PostParamRead(ProtocolConstants.ParamIdFilterAlphaTemp);
+        _worker.PostParamRead(ProtocolConstants.ParamIdFilterEkfQ);
+        _worker.PostParamRead(ProtocolConstants.ParamIdFilterEkfR);
+
         ParamStatusText = "已发送参数批量查询指令...";
 
         AddLog("INFO", "参数读取", ParamStatusText);
@@ -4555,14 +4628,103 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     {
 
-        _worker.PostVersionQuery();
+        _worker.PostVersionQuery(0);
 
-        VersionStatusText = "已发送固件/硬件版本查询指令 ...";
-
-        AddLog("INFO", "版本查询", VersionStatusText);
-
+        VersionStatusText = "已发送主控板固件/硬件版本查询指令 ...";
     }
 
+    [RelayCommand]
+    private async Task QueryAllNodesVersionAsync()
+    {
+        VersionStatusText = "正在批量查询样机全手各节点固件版本与 96-bit 硬件 UID...";
+        AddLog("INFO", "版本看板", VersionStatusText);
+        for (byte id = 0; id <= 5; id++)
+        {
+            _worker.PostVersionQuery(id);
+            await Task.Delay(40);
+        }
+
+        // 自动复查机制：若节点刚建立通信，等待 150ms 自动对未就绪节点补查
+        await Task.Delay(150);
+        for (byte id = 1; id <= 5; id++)
+        {
+            var node = DeviceNodesVersionList.FirstOrDefault(n => n.NodeId == id);
+            if (node == null || string.IsNullOrWhiteSpace(node.ChipUid) || node.ChipUid == "--" || node.ChipUid == "000000000000000000000000")
+            {
+                _worker.PostVersionQuery(id);
+                await Task.Delay(40);
+            }
+        }
+    }
+
+    [RelayCommand]
+    private void ApplyMotionParams()
+    {
+        _worker.PostParamWrite(ProtocolConstants.ParamIdBendLimitMin, BendLimitMin);
+        _worker.PostParamWrite(ProtocolConstants.ParamIdBendLimitMax, BendLimitMax);
+        _worker.PostParamWrite(ProtocolConstants.ParamIdWaveLimitMin, WaveLimitMin);
+        _worker.PostParamWrite(ProtocolConstants.ParamIdWaveLimitMax, WaveLimitMax);
+        _worker.PostParamWrite(ProtocolConstants.ParamIdBendMaxVel, BendMaxVelocity);
+        _worker.PostParamWrite(ProtocolConstants.ParamIdWavePidKp, WavePidKp);
+
+        ParamStatusText = $"已下发运动控制参数: 弯曲限位[{BendLimitMin}, {BendLimitMax}], 侧摆限位[{WaveLimitMin}, {WaveLimitMax}], 速度 {BendMaxVelocity}, Kp {WavePidKp}";
+        AddLog("INFO", "运动参数", ParamStatusText);
+    }
+
+    [RelayCommand]
+    private void ApplyForceParams()
+    {
+        _worker.PostParamWrite(ProtocolConstants.ParamIdForceLimitAll, ForceLimitAll);
+        _worker.PostParamWrite(ProtocolConstants.ParamIdForceKpAll, ForceKpAll);
+        _worker.PostParamWrite(ProtocolConstants.ParamIdForceSensAll, ForceSensAll);
+
+        ParamStatusText = $"已下发力控参数: 限力 {ForceLimitAll}mN, 刚度 {ForceKpAll * 0.01:F2}N/°, 灵敏度 {ForceSensAll}mN";
+        AddLog("INFO", "力控参数", ParamStatusText);
+    }
+
+    [RelayCommand]
+    private void ApplyStrainCalib()
+    {
+        _worker.PostParamWrite(ProtocolConstants.ParamIdStrainZeroOffset, StrainZeroOffset);
+        _worker.PostParamWrite(ProtocolConstants.ParamIdStrainScale, StrainScaleFactor);
+
+        ParamStatusText = $"已下发应变片标定参数: 基线 {StrainZeroOffset} ct, 标定系数 {StrainScaleFactor * 0.0001:F4} N/ct";
+        AddLog("INFO", "应变片标定", ParamStatusText);
+    }
+
+    [RelayCommand]
+    private void ApplyHallZero()
+    {
+        _worker.PostParamWrite(ProtocolConstants.ParamIdHallZeroJ1, HallZeroJ1);
+        _worker.PostParamWrite(ProtocolConstants.ParamIdHallZeroJ2, HallZeroJ2);
+        _worker.PostParamWrite(ProtocolConstants.ParamIdHallZeroJ3, HallZeroJ3);
+        _worker.PostParamWrite(ProtocolConstants.ParamIdHallZeroJ4, HallZeroJ4);
+        _worker.PostParamWrite(ProtocolConstants.ParamIdHallZeroJ5, HallZeroJ5);
+
+        ParamStatusText = $"已下发霍尔零位标定偏置: J1={HallZeroJ1}, J2={HallZeroJ2}, J3={HallZeroJ3}, J4={HallZeroJ4}, J5={HallZeroJ5}";
+        AddLog("INFO", "霍尔标定", ParamStatusText);
+    }
+
+    [RelayCommand]
+    private void ApplyFilterParams()
+    {
+        _worker.PostParamWrite(ProtocolConstants.ParamIdFilterAlphaWave, FilterAlphaWave);
+        _worker.PostParamWrite(ProtocolConstants.ParamIdFilterAlphaKth, FilterAlphaKth);
+        _worker.PostParamWrite(ProtocolConstants.ParamIdFilterAlphaTemp, FilterAlphaTemp);
+        _worker.PostParamWrite(ProtocolConstants.ParamIdFilterEkfQ, FilterEkfQ);
+        _worker.PostParamWrite(ProtocolConstants.ParamIdFilterEkfR, FilterEkfR);
+
+        ParamStatusText = $"已下发滤波参数: 侧摆Alpha={FilterAlphaWave*0.01:F2}, 弯曲Alpha={FilterAlphaKth*0.01:F2}, 温度Alpha={FilterAlphaTemp*0.01:F2}, EKF_Q={FilterEkfQ*0.001:F3}, EKF_R={FilterEkfR*0.01:F2}";
+        AddLog("INFO", "滤波参数", ParamStatusText);
+    }
+
+    [RelayCommand]
+    private void RestoreDefaultParams()
+    {
+        _worker.PostRestoreDefaultParams();
+        ParamStatusText = "已下发恢复出厂默认参数指令 (主控与各指节节点将重置并固化)...";
+        AddLog("WARN", "恢复出厂", ParamStatusText);
+    }
 
 
     private void OnRawDebugFeedbackReceived(HandRawDebugFeedback fb)
@@ -4725,31 +4887,56 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
 
     private void OnVersionInfoReceived(VersionInfoFeedback info)
-
     {
+        if (info.NodeId >= 1 && (string.IsNullOrWhiteSpace(info.ChipUid) || info.ChipUid == "000000000000000000000000"))
+        {
+            return;
+        }
 
         Application.Current?.Dispatcher?.InvokeAsync(() =>
-
         {
+            if (info.NodeId == 0)
+            {
+                QueryHwVersion = info.HwVersion;
+                QueryFwVersion = info.FwVersion;
+                QueryDeviceType = info.DeviceTypeName;
+                QueryBuildDate = info.BuildDate;
+                QueryBuildTime = info.BuildTime;
+            }
 
-            QueryHwVersion = info.HwVersion;
+            var nodeItem = DeviceNodesVersionList.FirstOrDefault(n => n.NodeId == info.NodeId);
+            if (nodeItem != null)
+            {
+                nodeItem.HwVersion = info.HwVersion;
+                nodeItem.FwVersion = info.FwVersion;
+                nodeItem.DeviceTypeName = info.DeviceTypeName;
+                nodeItem.BuildDate = info.BuildDate;
+                nodeItem.BuildTime = info.BuildTime;
+                nodeItem.ChipUid = string.IsNullOrWhiteSpace(info.ChipUid) ? "--" : info.ChipUid;
+                nodeItem.IsOnline = true;
+                nodeItem.StatusBadge = "正常在线";
+            }
+            else
+            {
+                DeviceNodesVersionList.Add(new NodeVersionItemModel
+                {
+                    NodeId = info.NodeId,
+                    NodeName = info.NodeName,
+                    DeviceTypeName = info.DeviceTypeName,
+                    HwVersion = info.HwVersion,
+                    FwVersion = info.FwVersion,
+                    BuildDate = info.BuildDate,
+                    BuildTime = info.BuildTime,
+                    ChipUid = string.IsNullOrWhiteSpace(info.ChipUid) ? "--" : info.ChipUid,
+                    IsOnline = true,
+                    StatusBadge = "正常在线"
+                });
+            }
 
-            QueryFwVersion = info.FwVersion;
-
-            QueryDeviceType = info.DeviceTypeName;
-
-            QueryBuildDate = info.BuildDate;
-
-            QueryBuildTime = info.BuildTime;
-
-            VersionStatusText = $"✅ 查询成功: 硬件 {info.HwVersion}, 固件 {info.FwVersion} ({info.BuildDate} {info.BuildTime})";
-
-            AddLog("INFO", "版本信息", VersionStatusText);
-
+            VersionStatusText = $"✅ 节点[{info.NodeId} - {info.NodeName}]版本应答: 硬件 {info.HwVersion}, 固件 {info.FwVersion}, UID: {info.ChipUid}";
+            AddLog("INFO", "版本看板", VersionStatusText);
         });
-
     }
-
 
 
     private void OnCalibAckReceived(CalibAckFeedback ack)
@@ -4858,6 +5045,90 @@ public partial class MainViewModel : ObservableObject, IDisposable
             else if (ack.ParamId == ProtocolConstants.ParamIdStrainFaultPolicy)
             {
                 SelectedStrainFaultPolicy = ack.ParamVal != 0 ? 1 : 0;
+            }
+            else if (ack.ParamId == ProtocolConstants.ParamIdBendLimitMin)
+            {
+                BendLimitMin = ack.ParamVal;
+            }
+            else if (ack.ParamId == ProtocolConstants.ParamIdBendLimitMax)
+            {
+                BendLimitMax = ack.ParamVal;
+            }
+            else if (ack.ParamId == ProtocolConstants.ParamIdWaveLimitMin)
+            {
+                WaveLimitMin = ack.ParamVal;
+            }
+            else if (ack.ParamId == ProtocolConstants.ParamIdWaveLimitMax)
+            {
+                WaveLimitMax = ack.ParamVal;
+            }
+            else if (ack.ParamId == ProtocolConstants.ParamIdBendMaxVel)
+            {
+                BendMaxVelocity = ack.ParamVal;
+            }
+            else if (ack.ParamId == ProtocolConstants.ParamIdWavePidKp)
+            {
+                WavePidKp = ack.ParamVal;
+            }
+            else if (ack.ParamId == ProtocolConstants.ParamIdForceLimitAll)
+            {
+                ForceLimitAll = ack.ParamVal;
+            }
+            else if (ack.ParamId == ProtocolConstants.ParamIdForceKpAll)
+            {
+                ForceKpAll = ack.ParamVal;
+            }
+            else if (ack.ParamId == ProtocolConstants.ParamIdForceSensAll)
+            {
+                ForceSensAll = ack.ParamVal;
+            }
+            else if (ack.ParamId == ProtocolConstants.ParamIdStrainZeroOffset)
+            {
+                StrainZeroOffset = ack.ParamVal;
+            }
+            else if (ack.ParamId == ProtocolConstants.ParamIdStrainScale)
+            {
+                StrainScaleFactor = ack.ParamVal;
+            }
+            else if (ack.ParamId == ProtocolConstants.ParamIdHallZeroJ1)
+            {
+                HallZeroJ1 = ack.ParamVal;
+            }
+            else if (ack.ParamId == ProtocolConstants.ParamIdHallZeroJ2)
+            {
+                HallZeroJ2 = ack.ParamVal;
+            }
+            else if (ack.ParamId == ProtocolConstants.ParamIdHallZeroJ3)
+            {
+                HallZeroJ3 = ack.ParamVal;
+            }
+            else if (ack.ParamId == ProtocolConstants.ParamIdHallZeroJ4)
+            {
+                HallZeroJ4 = ack.ParamVal;
+            }
+            else if (ack.ParamId == ProtocolConstants.ParamIdHallZeroJ5)
+            {
+                HallZeroJ5 = ack.ParamVal;
+            }
+            else if (ack.ParamId == ProtocolConstants.ParamIdFilterAlphaWave)
+            {
+                FilterAlphaWave = ack.ParamVal;
+            }
+            else if (ack.ParamId == ProtocolConstants.ParamIdFilterAlphaKth)
+            {
+                FilterAlphaKth = ack.ParamVal;
+            }
+            else if (ack.ParamId == ProtocolConstants.ParamIdFilterAlphaTemp)
+            {
+                FilterAlphaTemp = ack.ParamVal;
+            }
+            else if (ack.ParamId == ProtocolConstants.ParamIdFilterEkfQ)
+            {
+                FilterEkfQ = ack.ParamVal;
+            }
+            else if (ack.ParamId == ProtocolConstants.ParamIdFilterEkfR)
+            {
+                FilterEkfR = ack.ParamVal;
             }
 
 

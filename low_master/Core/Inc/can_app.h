@@ -32,6 +32,26 @@ extern "C" {
 #define MSG_TYPE_ZEROING       3  /* 独立置零指令 */
 #define MSG_TYPE_FAULT_CODE    4  /* 新增：故障码报文 (3.14 BR-GL-063 ~ BR-GL-078) */
 #define MSG_TYPE_ERROR_CODE    5  /* 新增：全局错误码报文 (3.12 IR-12-ENUM-001) */
+#define MSG_TYPE_VERSION_PARAM 6  /* 新增：版本查询与参数配置同步报文 */
+
+/* 节点版本信息缓存结构体 */
+typedef struct {
+    uint8_t  valid;
+    uint8_t  hw_ver[3];
+    uint8_t  fw_ver[3];
+    uint8_t  dev_type;
+    uint8_t  chip_uid[12];
+    char     build_date[12];
+    char     build_time[9];
+} NodeVersionInfo_t;
+
+extern NodeVersionInfo_t g_node_version_table[6];
+extern volatile uint8_t g_version_push_pending_mask;
+
+void CAN_SendVersionQuery(uint8_t target_node);
+void CAN_BroadcastParamSync(uint8_t param_id, int32_t val);
+void CAN_BroadcastSaveToFlash(void);
+void CAN_GetNodeVersionInfo(uint8_t target_node, void *out_ver);
 
 #define MAKE_CAN_ID(dir, msg_type, upgrade, query, dev_id) \
     (((dir) << CAN_ID_DIR_SHIFT) | \

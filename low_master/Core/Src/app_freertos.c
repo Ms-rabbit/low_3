@@ -27,6 +27,7 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "protocol.h"
+#include "flash_storage.h"
 #include "RGB.h"
 #include "pump_fan.h"
 #include "can_app.h"
@@ -182,6 +183,7 @@ void MX_FREERTOS_Init(void) {
   /* USER CODE END Init */
 
   /* USER CODE BEGIN RTOS_MUTEX */
+  FlashStorage_Init();
   /* add mutexes, ... */
   /* USER CODE END RTOS_MUTEX */
 
@@ -258,7 +260,7 @@ void StartCANRouterTask(void *argument)
   SensorConv_Init();
   g_sys_feedback.sys_state = 0x00; // 默认停机
   g_sys_feedback.err_code = 0;
-  
+
   /* Infinite loop */
   for(;;)
   {
@@ -713,6 +715,21 @@ void StartCANRouterTask(void *argument)
     // 4. 将打包好的状态写入协议层，USB 会在后台自动回传上位机
     Protocol_UpdateFeedback(&g_sys_feedback);
 
+    // 后台低频自动补齐 1~5 节点的版本、UID 与磁编码 Flash 零偏缓存 (仅对未就绪节点每 100ms 查 1 次)
+    static uint8_t s_poll_node = 1;
+    static uint32_t s_last_version_poll_tick = 0;
+    if (current_tick - s_last_version_poll_tick >= 100U) {
+        s_last_version_poll_tick = current_tick;
+        for (uint8_t k = 0; k < 5U; k++) {
+            uint8_t n = (uint8_t)(((s_poll_node - 1U + k) % 5U) + 1U);
+            if (!g_node_version_table[n].valid) {
+                CAN_SendVersionQuery(n);
+                s_poll_node = (uint8_t)((n % 5U) + 1U);
+                break;
+            }
+        }
+    }
+
     osDelay(5); // 较高频的轮询或等待队列
   }
   /* USER CODE END StartCANRouterTask */
@@ -808,17 +825,31 @@ void StartMotionPlanTask(void *argument)
           for (int i = 0; i < 3; i++) {
               int32_t cur_ma = abs((int32_t)g_sys_feedback.cur_i[i]);
               if (cur_ma > JOINT_CURRENT_STALL_THRES[i] ||
-                  g_BendNodes[i].MotorFault != 0U ||
-                  g_BendNodes[i].LatestFaultCode == FAULT_HALL_OPEN_CIRCUIT) {
+                  (g_BendNodes[i].MotorFault & ~0x02U) != 0U) {
+                  fault_src_present = 1U;
+              }
+              /* 仅当真的超时未收到反馈或下位机持续明确报警时才阻止复位 */
+              if (((g_BendNodes[i].MotorFault & 0x02U) != 0U && g_BendNodes[i].LatestFaultCode == FAULT_HALL_OPEN_CIRCUIT) ||
+                  (g_BendNodes[i].LastUpdateTick != 0U && (current_tick - g_BendNodes[i].LastUpdateTick > MASTER_HALL_FB_TIMEOUT_MS))) {
                   fault_src_present = 1U;
               }
           }
           for (int i = 0; i < 2; i++) {
-              if (g_WaveNodes[i].LatestFaultCode == FAULT_HALL_OPEN_CIRCUIT) {
+              if (g_WaveNodes[i].LatestFaultCode == FAULT_HALL_OPEN_CIRCUIT ||
+                  (g_WaveNodes[i].LastUpdateTick != 0U && (current_tick - g_WaveNodes[i].LastUpdateTick > MASTER_HALL_FB_TIMEOUT_MS))) {
                   fault_src_present = 1U;
               }
           }
           if (FaultError_ManualReset(fault_src_present) == ERR_OK) {
+              for (int i = 0; i < 3; i++) {
+                  g_BendNodes[i].LatestFaultCode = FAULT_CODE_NONE;
+                  g_BendNodes[i].LatestErrorCode = ERR_OK;
+                  g_BendNodes[i].MotorFault &= (uint8_t)~0x02U;
+              }
+              for (int i = 0; i < 2; i++) {
+                  g_WaveNodes[i].LatestFaultCode = FAULT_CODE_NONE;
+                  g_WaveNodes[i].LatestErrorCode = ERR_OK;
+              }
               for (int i = 0; i < 5; i++) {
                   over_current_start[i]   = 0U;
                   derate_start[i]         = 0U;

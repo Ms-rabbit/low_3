@@ -292,10 +292,15 @@ public sealed class HandCommunicationWorker : IDisposable
     /// <summary>
     /// 投递版本信息查询指令 (CMD_VERSION_QUERY = 0x10)
     /// </summary>
-    public void PostVersionQuery()
+    public void PostVersionQuery(byte nodeId = 0)
     {
-        byte[] frame = ProtocolCodec.BuildVersionQueryFrame();
+        byte[] frame = ProtocolCodec.BuildVersionQueryFrame(nodeId);
         _priorityCommandQueue.Enqueue(frame);
+    }
+
+    public void PostRestoreDefaultParams()
+    {
+        PostParamWrite(ProtocolConstants.ParamIdRestoreDefault, 1);
     }
 
     /// <summary>

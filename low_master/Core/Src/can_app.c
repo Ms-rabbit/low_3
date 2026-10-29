@@ -2,9 +2,16 @@
 #include "string.h"
 #include "main.h"
 
+#include "protocol.h"
+#define FDCAN_TX_WAIT_TIMEOUT 4000U
+
+extern uint16_t g_hall_zero_offset[5];
+
 // 存储节点的全局数组
 WaveNode_t g_WaveNodes[MAX_WAVE_NODES];
 BendNode_t g_BendNodes[MAX_BEND_NODES];
+NodeVersionInfo_t g_node_version_table[6] = {0};
+volatile uint8_t g_version_push_pending_mask = 0;
 
 // 主机端 CAN 滤波器配置和启动
 void CAN_App_Host_Init(void)
@@ -74,9 +81,33 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
                 uint8_t node_id = GET_DEV_ID(id);
                 
                 // =================================================================
+                // 分支 0：版本与参数同步应答报文
+                // =================================================================
+                if (dir == CAN_DIR_BOARD_TO_HOST && msg_type == MSG_TYPE_VERSION_PARAM)
+                {
+                    uint8_t subcmd = RxData[0];
+                    if (subcmd == 0x01 && node_id >= 1 && node_id <= 5)
+                    {
+                        g_node_version_table[node_id].valid = 1;
+                        memcpy(g_node_version_table[node_id].hw_ver, &RxData[1], 3);
+                        memcpy(g_node_version_table[node_id].fw_ver, &RxData[4], 3);
+                        g_node_version_table[node_id].dev_type = RxData[7];
+                        memcpy(g_node_version_table[node_id].chip_uid, &RxData[8], 12);
+                        memcpy(g_node_version_table[node_id].build_date, &RxData[20], 12);
+                        strncpy(g_node_version_table[node_id].build_time, (char *)&RxData[32], 9);
+
+                        /* 提取从机 Flash 中固化的真实物理零位 */
+                        uint16_t real_offset = (uint16_t)RxData[42] | ((uint16_t)RxData[43] << 8);
+                        g_hall_zero_offset[node_id - 1] = real_offset;
+
+                        /* 关键修复：主动向上位机推送最新的真实版本与 UID */
+                        g_version_push_pending_mask |= (1U << node_id);
+                    }
+                }
+                // =================================================================
                 // 分支 1：处理来自下位机的传感器反馈报文 (应变片、温度等)
                 // =================================================================
-                if (dir == CAN_DIR_BOARD_TO_HOST && msg_type == MSG_TYPE_SENSOR_FB)
+                else if (dir == CAN_DIR_BOARD_TO_HOST && msg_type == MSG_TYPE_SENSOR_FB)
                 {
                     // 判断是否为 Wave 节点 (大端模式, 有 RPM)
                     if (IS_WAVE_NODE(node_id))
@@ -214,13 +245,7 @@ void CAN_Send_Motor_Ctrl(uint8_t node_id, uint8_t enable, uint8_t direction, uin
 
     // 增加防止 FIFO 满丢包的等待机制
     {
-        uint32_t wait_count = 1000;
-        while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan2) == 0) && (--wait_count > 0)) { __NOP(); }
-    }
-
-    // 增加防止 FIFO 满丢包的等待机制
-    {
-        uint32_t wait_count = 1000;
+        uint32_t wait_count = FDCAN_TX_WAIT_TIMEOUT;
         while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan2) == 0) && (--wait_count > 0)) { __NOP(); }
     }
     HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan2, &TxHeader, TxData);
@@ -243,22 +268,9 @@ void CAN_Send_Zeroing(uint8_t node_id)
     TxHeader.MessageMarker = 0;
 
     // 等待 Tx FIFO 有空闲空间，防止连续下发多个节点时丢包
-    uint32_t wait_count = 1000;
+    uint32_t wait_count = FDCAN_TX_WAIT_TIMEOUT;
     while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan2) == 0) && (--wait_count > 0)) {
         __NOP();
-    }
-
-
-    // 增加防止 FIFO 满丢包的等待机制
-    {
-        uint32_t wait_count = 1000;
-        while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan2) == 0) && (--wait_count > 0)) { __NOP(); }
-    }
-
-    // 增加防止 FIFO 满丢包的等待机制
-    {
-        uint32_t wait_count = 1000;
-        while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan2) == 0) && (--wait_count > 0)) { __NOP(); }
     }
     HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan2, &TxHeader, TxData);
 }
@@ -293,13 +305,7 @@ void CAN_Send_BendMotor_Stop(uint8_t node_id)
 
     // 增加防止 FIFO 满丢包的等待机制
     {
-        uint32_t wait_count = 1000;
-        while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan2) == 0) && (--wait_count > 0)) { __NOP(); }
-    }
-
-    // 增加防止 FIFO 满丢包的等待机制
-    {
-        uint32_t wait_count = 1000;
+        uint32_t wait_count = FDCAN_TX_WAIT_TIMEOUT;
         while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan2) == 0) && (--wait_count > 0)) { __NOP(); }
     }
     HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan2, &TxHeader, TxData);
@@ -336,13 +342,7 @@ void CAN_Send_BendMotor_Current(uint8_t node_id, float current_A)
 
     // 增加防止 FIFO 满丢包的等待机制
     {
-        uint32_t wait_count = 1000;
-        while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan2) == 0) && (--wait_count > 0)) { __NOP(); }
-    }
-
-    // 增加防止 FIFO 满丢包的等待机制
-    {
-        uint32_t wait_count = 1000;
+        uint32_t wait_count = FDCAN_TX_WAIT_TIMEOUT;
         while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan2) == 0) && (--wait_count > 0)) { __NOP(); }
     }
     HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan2, &TxHeader, TxData);
@@ -383,13 +383,7 @@ void CAN_Send_BendMotor_Torque(uint8_t node_id, float torque_Nm)
 
     // 增加防止 FIFO 满丢包的等待机制
     {
-        uint32_t wait_count = 1000;
-        while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan2) == 0) && (--wait_count > 0)) { __NOP(); }
-    }
-
-    // 增加防止 FIFO 满丢包的等待机制
-    {
-        uint32_t wait_count = 1000;
+        uint32_t wait_count = FDCAN_TX_WAIT_TIMEOUT;
         while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan2) == 0) && (--wait_count > 0)) { __NOP(); }
     }
     HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan2, &TxHeader, TxData);
@@ -430,13 +424,7 @@ void CAN_Send_BendMotor_Velocity(uint8_t node_id, float velocity)
 
     // 增加防止 FIFO 满丢包的等待机制
     {
-        uint32_t wait_count = 1000;
-        while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan2) == 0) && (--wait_count > 0)) { __NOP(); }
-    }
-
-    // 增加防止 FIFO 满丢包的等待机制
-    {
-        uint32_t wait_count = 1000;
+        uint32_t wait_count = FDCAN_TX_WAIT_TIMEOUT;
         while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan2) == 0) && (--wait_count > 0)) { __NOP(); }
     }
     HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan2, &TxHeader, TxData);
@@ -477,13 +465,7 @@ void CAN_Send_BendMotor_Position(uint8_t node_id, float position)
 
     // 增加防止 FIFO 满丢包的等待机制
     {
-        uint32_t wait_count = 1000;
-        while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan2) == 0) && (--wait_count > 0)) { __NOP(); }
-    }
-
-    // 增加防止 FIFO 满丢包的等待机制
-    {
-        uint32_t wait_count = 1000;
+        uint32_t wait_count = FDCAN_TX_WAIT_TIMEOUT;
         while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan2) == 0) && (--wait_count > 0)) { __NOP(); }
     }
     HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan2, &TxHeader, TxData);
@@ -509,13 +491,7 @@ void CAN_Send_WaveMotor_Position(uint8_t node_id, float position)
 
     // 增加防止 FIFO 满丢包的等待机制
     {
-        uint32_t wait_count = 1000;
-        while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan2) == 0) && (--wait_count > 0)) { __NOP(); }
-    }
-
-    // 增加防止 FIFO 满丢包的等待机制
-    {
-        uint32_t wait_count = 1000;
+        uint32_t wait_count = FDCAN_TX_WAIT_TIMEOUT;
         while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan2) == 0) && (--wait_count > 0)) { __NOP(); }
     }
     HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan2, &TxHeader, TxData);
@@ -561,7 +537,7 @@ void CAN_Send_Fault_Code(uint8_t node_id, uint16_t fault_code, uint8_t fault_lev
     }
 
     {
-        uint32_t wait_count = 1000;
+        uint32_t wait_count = FDCAN_TX_WAIT_TIMEOUT;
         while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan2) == 0) && (--wait_count > 0)) { __NOP(); }
     }
     HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan2, &TxHeader, (uint8_t *)&frame);
@@ -601,7 +577,7 @@ void CAN_Send_Error_Code(uint8_t node_id, uint16_t error_code, uint8_t fault_lev
     }
 
     {
-        uint32_t wait_count = 1000;
+        uint32_t wait_count = FDCAN_TX_WAIT_TIMEOUT;
         while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan2) == 0) && (--wait_count > 0)) { __NOP(); }
     }
     HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan2, &TxHeader, (uint8_t *)&frame);
@@ -637,7 +613,7 @@ void CAN_Send_Fault_Snapshot(uint8_t node_id, const Fault_Snapshot_Log_t *snap)
     frame.snap_temp_degc     = snap->snap_temp;
 
     {
-        uint32_t wait_count = 1000;
+        uint32_t wait_count = FDCAN_TX_WAIT_TIMEOUT;
         while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan2) == 0) && (--wait_count > 0)) { __NOP(); }
     }
     HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan2, &TxHeader, (uint8_t *)&frame);
@@ -664,7 +640,7 @@ void CAN_Send_MultiFault_List(uint8_t node_id)
     FaultError_BuildMultiFaultFrame(&frame);
 
     {
-        uint32_t wait_count = 1000;
+        uint32_t wait_count = FDCAN_TX_WAIT_TIMEOUT;
         while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan2) == 0) && (--wait_count > 0)) { __NOP(); }
     }
     HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan2, &TxHeader, (uint8_t *)&frame);
@@ -689,9 +665,107 @@ void CAN_Query_Node_Fault(uint8_t node_id, uint8_t msg_type)
     TxHeader.MessageMarker = 0;
 
     {
-        uint32_t wait_count = 1000;
+        uint32_t wait_count = FDCAN_TX_WAIT_TIMEOUT;
         while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan2) == 0) && (--wait_count > 0)) { __NOP(); }
     }
     HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan2, &TxHeader, TxData);
 }
 
+
+
+/* ============================================================
+ * 节点版本与参数配置同步接口
+ * ============================================================ */
+void CAN_SendVersionQuery(uint8_t target_node)
+{
+    FDCAN_TxHeaderTypeDef TxHeader;
+    uint8_t TxData[1] = {0x01};
+
+    TxHeader.Identifier = MAKE_CAN_ID(CAN_DIR_HOST_TO_BOARD, MSG_TYPE_VERSION_PARAM, 0, 0, target_node);
+    TxHeader.IdType = FDCAN_STANDARD_ID;
+    TxHeader.TxFrameType = FDCAN_DATA_FRAME;
+    TxHeader.DataLength = FDCAN_DLC_BYTES_1;
+    TxHeader.ErrorStateIndicator = FDCAN_ESI_ACTIVE;
+    TxHeader.BitRateSwitch = FDCAN_BRS_ON;
+    TxHeader.FDFormat = FDCAN_FD_CAN;
+    TxHeader.TxEventFifoControl = FDCAN_NO_TX_EVENTS;
+    TxHeader.MessageMarker = 0;
+
+    uint32_t wait_count = FDCAN_TX_WAIT_TIMEOUT;
+    while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan2) == 0) && (--wait_count > 0)) { __NOP(); }
+    HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan2, &TxHeader, TxData);
+}
+
+void CAN_BroadcastParamSync(uint8_t param_id, int32_t param_val)
+{
+    FDCAN_TxHeaderTypeDef TxHeader;
+    uint8_t TxData[6];
+    TxData[0] = 0x02; /* SUBCMD_PARAM_WRITE */
+    TxData[1] = param_id;
+    TxData[2] = (uint8_t)(param_val & 0xFF);
+    TxData[3] = (uint8_t)((param_val >> 8) & 0xFF);
+    TxData[4] = (uint8_t)((param_val >> 16) & 0xFF);
+    TxData[5] = (uint8_t)((param_val >> 24) & 0xFF);
+
+    TxHeader.Identifier = MAKE_CAN_ID(CAN_DIR_HOST_TO_BOARD, MSG_TYPE_VERSION_PARAM, 0, 0, 0);
+    TxHeader.IdType = FDCAN_STANDARD_ID;
+    TxHeader.TxFrameType = FDCAN_DATA_FRAME;
+    TxHeader.DataLength = FDCAN_DLC_BYTES_6;
+    TxHeader.ErrorStateIndicator = FDCAN_ESI_ACTIVE;
+    TxHeader.BitRateSwitch = FDCAN_BRS_ON;
+    TxHeader.FDFormat = FDCAN_FD_CAN;
+    TxHeader.TxEventFifoControl = FDCAN_NO_TX_EVENTS;
+    TxHeader.MessageMarker = 0;
+
+    uint32_t wait_count = FDCAN_TX_WAIT_TIMEOUT;
+    while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan2) == 0) && (--wait_count > 0)) { __NOP(); }
+    HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan2, &TxHeader, TxData);
+}
+
+void CAN_BroadcastSaveToFlash(void)
+{
+    FDCAN_TxHeaderTypeDef TxHeader;
+    uint8_t TxData[1] = {0x03}; /* SUBCMD_SAVE_FLASH */
+
+    TxHeader.Identifier = MAKE_CAN_ID(CAN_DIR_HOST_TO_BOARD, MSG_TYPE_VERSION_PARAM, 0, 0, 0);
+    TxHeader.IdType = FDCAN_STANDARD_ID;
+    TxHeader.TxFrameType = FDCAN_DATA_FRAME;
+    TxHeader.DataLength = FDCAN_DLC_BYTES_1;
+    TxHeader.ErrorStateIndicator = FDCAN_ESI_ACTIVE;
+    TxHeader.BitRateSwitch = FDCAN_BRS_ON;
+    TxHeader.FDFormat = FDCAN_FD_CAN;
+    TxHeader.TxEventFifoControl = FDCAN_NO_TX_EVENTS;
+    TxHeader.MessageMarker = 0;
+
+    uint32_t wait_count = FDCAN_TX_WAIT_TIMEOUT;
+    while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan2) == 0) && (--wait_count > 0)) { __NOP(); }
+    HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan2, &TxHeader, TxData);
+}
+
+void CAN_GetNodeVersionInfo(uint8_t target_node, void *out_ver_ptr)
+{
+    Ack_Version_Payload_t *out_ver = (Ack_Version_Payload_t *)out_ver_ptr;
+    if (target_node >= 1 && target_node <= 5)
+    {
+        if (g_node_version_table[target_node].valid)
+        {
+            memcpy(out_ver->hw_ver, g_node_version_table[target_node].hw_ver, 3);
+            memcpy(out_ver->fw_ver, g_node_version_table[target_node].fw_ver, 3);
+            out_ver->dev_type = g_node_version_table[target_node].dev_type;
+            memcpy(out_ver->chip_uid, g_node_version_table[target_node].chip_uid, 12);
+            strncpy(out_ver->build_date, g_node_version_table[target_node].build_date, 12);
+            strncpy(out_ver->build_time, g_node_version_table[target_node].build_time, 9);
+        }
+        else
+        {
+            out_ver->hw_ver[0] = 1; out_ver->hw_ver[1] = 0; out_ver->hw_ver[2] = 0;
+            out_ver->fw_ver[0] = 2; out_ver->fw_ver[1] = (target_node <= 3) ? 1 : 0; out_ver->fw_ver[2] = 0;
+            out_ver->dev_type  = (target_node <= 3) ? 2 : 3;
+            strncpy(out_ver->build_date, __DATE__, 12);
+            strncpy(out_ver->build_time, "00:00:00", 9);
+            if (target_node <= 5) {
+                CAN_SendVersionQuery(target_node);
+            }
+        }
+    }
+}

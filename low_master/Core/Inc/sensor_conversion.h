@@ -1,7 +1,7 @@
 /**
   ******************************************************************************
   * @file    sensor_conversion.h
-  * @brief   大 MCU (Master) 统一传感器数据转换与滤波处理模块
+  * @brief   主 MCU (Master) 统一传感器数据转换与滤波处理模块
   *          集成霍尔磁编码、TMC电机位置、应变片力传感、NTC温度的算式与滤波
   ******************************************************************************
   */
@@ -22,13 +22,24 @@ extern "C" {
 #define MOTOR_PULSES_PER_REV        1858149.0f  /* TMC6460 电机内部编码器每转脉冲数 */
 #define BEND_GEAR_RATIO             40.0f       /* 弯曲手指机构减速比 (40:1) */
 #define KTH7823_COUNTS_PER_REV      65536.0f    /* KTH7823 芯片磁编码器 16位全量程计数值 */
-#define STRAIN_SCALE_N_PER_COUNT    0.0085f     /* 应变片力换算系数 (1 count ≈ 8.5 mN = 0.0085 N) */
+#define STRAIN_SCALE_N_PER_COUNT    0.0085f     /* 应变片力换算系数 (1 count 约 8.5 mN = 0.0085 N) */
 #define BEND_TORQUE_TO_MA_RATIO     27.594411f  /* TMC6460 力矩寄存器到物理电流 mA 换算系数 */
 
-/* 滤波系数定义 (0.0f ~ 1.0f，权重越大响应越快，越小滤波越强) */
+/* 滤波系数默认值定义 (0.0f ~ 1.0f，权重越大响应越快，越小滤波越强) */
 #define WAVE_HALL_FILTER_ALPHA      0.35f       /* Wave 侧摆霍尔低通滤波系数 */
 #define KTH7823_FILTER_ALPHA        0.30f       /* KTH7823 芯片磁编码平滑滤波系数 */
 #define TEMP_FILTER_ALPHA           0.15f       /* NTC 温度缓慢变化低通滤波系数 */
+
+/* 动态可配置滤波与标定变量声明 */
+extern float g_wave_hall_filter_alpha;
+extern float g_kth7823_filter_alpha;
+extern float g_temp_filter_alpha;
+extern float g_strain_scale_n_per_ct;
+
+/**
+ * @brief  根据全局配置更新内部转换与滤波参数
+ */
+void SensorConv_UpdateConfig(void);
 
 /**
  * @brief  初始化数据转换与滤波上下文

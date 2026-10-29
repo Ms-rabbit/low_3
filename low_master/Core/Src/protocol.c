@@ -1,6 +1,9 @@
 #include "protocol.h"
 #include "string.h"
 #include "main.h"
+#include "flash_storage.h"
+#include "sensor_conversion.h"
+#include "can_app.h"
 /* ============================================================
  * 方向 A 双缓冲：USB中断写，主循环读
  * 保护内容：target_val[5]、ctrl_mode、sys_ctrl（非原子的多字节写）
@@ -251,7 +254,7 @@ uint32_t g_last_host_cmd_tick = 0;
 
 static void Protocol_SendCustomFrame(uint8_t cmd, const void *payload_data, uint8_t payload_len)
 {
-    static uint8_t tx_buf[64];
+    uint8_t tx_buf[64];
     memset(tx_buf, 0, sizeof(tx_buf));
 
     Protocol_Header_t *header = (Protocol_Header_t *)tx_buf;
@@ -342,16 +345,34 @@ void Protocol_SendParamAck(const Ack_Param_Payload_t *ack)
     Protocol_SendCustomFrame(CMD_PARAM_ACK, ack, sizeof(Ack_Param_Payload_t));
 }
 
-void Protocol_SendVersionInfo(void)
+void Protocol_SendVersionInfo(uint8_t target_node)
 {
     Ack_Version_Payload_t ver;
-    ver.hw_ver[0] = 1; ver.hw_ver[1] = 0; ver.hw_ver[2] = 0;
-    ver.fw_ver[0] = 2; ver.fw_ver[1] = 1; ver.fw_ver[2] = 0;
-    ver.dev_type  = 1;
-    strncpy(ver.build_date, __DATE__, sizeof(ver.build_date) - 1);
-    ver.build_date[sizeof(ver.build_date) - 1] = '\0';
-    strncpy(ver.build_time, __TIME__, sizeof(ver.build_time) - 1);
-    ver.build_time[sizeof(ver.build_time) - 1] = '\0';
+    memset(&ver, 0, sizeof(ver));
+    ver.node_id = target_node;
+
+    if (target_node == 0)
+    {
+        ver.hw_ver[0] = 1; ver.hw_ver[1] = 0; ver.hw_ver[2] = 0;
+        ver.fw_ver[0] = 2; ver.fw_ver[1] = 2; ver.fw_ver[2] = 0;
+        ver.dev_type  = 1;
+        strncpy(ver.build_date, __DATE__, sizeof(ver.build_date) - 1);
+        ver.build_date[sizeof(ver.build_date) - 1] = '\0';
+        strncpy(ver.build_time, __TIME__, sizeof(ver.build_time) - 1);
+        ver.build_time[sizeof(ver.build_time) - 1] = '\0';
+
+        uint32_t uid0 = HAL_GetUIDw0();
+        uint32_t uid1 = HAL_GetUIDw1();
+        uint32_t uid2 = HAL_GetUIDw2();
+        memcpy(&ver.chip_uid[0], &uid0, 4);
+        memcpy(&ver.chip_uid[4], &uid1, 4);
+        memcpy(&ver.chip_uid[8], &uid2, 4);
+    }
+    else if (target_node <= 5)
+    {
+        CAN_GetNodeVersionInfo(target_node, &ver);
+    }
+
     Protocol_SendCustomFrame(CMD_VERSION_QUERY, &ver, sizeof(Ack_Version_Payload_t));
 }
 
@@ -582,81 +603,223 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
         }
 
         case CMD_PARAM_WRITE:
-            if (length >= sizeof(Cmd_ParamWrite_Payload_t)) {
+            if (length >= 5) {
                 const Cmd_ParamWrite_Payload_t *p = (const Cmd_ParamWrite_Payload_t *)payload;
                 Ack_Param_Payload_t ack;
-                ack.param_id = p->param_id;
-                ack.status = 0;
+                ack.param_id  = p->param_id;
                 ack.param_val = p->param_val;
+                ack.status    = 0; /* 0: 成功 */
 
-                if (p->param_id == PARAM_ID_TELEMETRY_MODE) {
-                    if (p->param_val >= 1 && p->param_val <= 3) {
-                        g_telemetry_mode = (uint8_t)p->param_val;
-                    } else {
-                        ack.status = 1;
+                switch (p->param_id) {
+                    case PARAM_ID_TELEMETRY_PERIOD:
+                        if (p->param_val >= 10 && p->param_val <= 1000) {
+                            g_telemetry_period_ms = (uint16_t)p->param_val;
+                        } else {
+                            ack.status = 2; /* 2: 参数值超限 */
+                        }
+                        break;
+                    case PARAM_ID_TELEMETRY_MODE:
+                        if (p->param_val >= 1 && p->param_val <= 3) {
+                            g_telemetry_mode = (uint8_t)p->param_val;
+                        } else {
+                            ack.status = 2; /* 2: 参数值超限 */
+                        }
+                        break;
+                    case PARAM_ID_COMM_TIMEOUT_LIMIT:
+                        if (p->param_val >= 100 && p->param_val <= 10000) {
+                            g_comm_timeout_limit_ms = (uint16_t)p->param_val;
+                        } else {
+                            ack.status = 2;
+                        }
+                        break;
+                    case PARAM_ID_TIMEOUT_POLICY:
+                        g_comm_timeout_policy = (p->param_val != 0) ? TIMEOUT_POLICY_HOLD_POSE : TIMEOUT_POLICY_DISABLE;
+                        break;
+                    case PARAM_ID_STRAIN_FAULT_POLICY:
+                        g_strain_fault_policy = (p->param_val != 0) ? STRAIN_FAULT_POLICY_KEEP_FORCE : STRAIN_FAULT_POLICY_STOP_FORCE;
+                        break;
+                    case PARAM_ID_BEND_LIMIT_MIN:
+                        g_joint_min_limit_0_01deg[0] = g_joint_min_limit_0_01deg[1] = g_joint_min_limit_0_01deg[2] = (int16_t)p->param_val;
+                        break;
+                    case PARAM_ID_BEND_LIMIT_MAX:
+                        g_joint_max_limit_0_01deg[0] = g_joint_max_limit_0_01deg[1] = g_joint_max_limit_0_01deg[2] = (int16_t)p->param_val;
+                        break;
+                    case PARAM_ID_WAVE_LIMIT_MIN:
+                        g_joint_min_limit_0_01deg[3] = g_joint_min_limit_0_01deg[4] = (int16_t)p->param_val;
+                        break;
+                    case PARAM_ID_WAVE_LIMIT_MAX:
+                        g_joint_max_limit_0_01deg[3] = g_joint_max_limit_0_01deg[4] = (int16_t)p->param_val;
+                        break;
+                    case PARAM_ID_BEND_MAX_VEL:
+                        g_bend_max_velocity = (uint32_t)p->param_val;
+                        break;
+                    case PARAM_ID_WAVE_PID_KP:
+                        g_wave_pid_kp = (uint16_t)p->param_val;
+                        CAN_BroadcastParamSync(PARAM_ID_WAVE_PID_KP, p->param_val);
+                        break;
+                    case PARAM_ID_FORCE_LIMIT_ALL:
+                    case PARAM_ID_FORCE_KP_ALL:
+                    case PARAM_ID_FORCE_SENS_ALL:
+                        break;
+                    case PARAM_ID_STRAIN_ZERO_OFFSET:
+                        for (int si = 0; si < 6; si++) g_strain_zero_offset[si] = (int16_t)p->param_val;
+                        CAN_BroadcastParamSync(PARAM_ID_STRAIN_ZERO_OFFSET, p->param_val);
+                        break;
+                    case PARAM_ID_STRAIN_SCALE:
+                        g_strain_scale_factor = (uint16_t)p->param_val;
+                        SensorConv_UpdateConfig();
+                        CAN_BroadcastParamSync(PARAM_ID_STRAIN_SCALE, p->param_val);
+                        break;
+                    case PARAM_ID_HALL_ZERO_J1:
+                    case PARAM_ID_HALL_ZERO_J2:
+                    case PARAM_ID_HALL_ZERO_J3:
+                    case PARAM_ID_HALL_ZERO_J4:
+                    case PARAM_ID_HALL_ZERO_J5: {
+                        uint8_t j_idx = p->param_id - PARAM_ID_HALL_ZERO_J1;
+                        if (j_idx < 5) {
+                            g_hall_zero_offset[j_idx] = (uint16_t)p->param_val;
+                            CAN_BroadcastParamSync(p->param_id, p->param_val);
+                        }
+                        break;
                     }
-                } else if (p->param_id == PARAM_ID_TELEMETRY_PERIOD) {
-                    if (p->param_val >= 5 && p->param_val <= 1000) {
-                        g_telemetry_period_ms = (uint16_t)p->param_val;
-                    } else {
-                        ack.status = 1;
-                    }
-                } else if (p->param_id == PARAM_ID_COMM_TIMEOUT_LIMIT) {
-                    if (p->param_val >= 100 && p->param_val <= 10000) {
-                        g_comm_timeout_limit_ms = (uint16_t)p->param_val;
-                    } else {
-                        ack.status = 1;
-                    }
-                } else if (p->param_id == PARAM_ID_TIMEOUT_POLICY) {
-                    if (p->param_val == TIMEOUT_POLICY_DISABLE || p->param_val == TIMEOUT_POLICY_HOLD_POSE) {
-                        g_comm_timeout_policy = (uint8_t)p->param_val;
-                    } else {
-                        ack.status = 1;
-                    }
-                } else if (p->param_id == PARAM_ID_STRAIN_FAULT_POLICY) {
-                    if (p->param_val == STRAIN_FAULT_POLICY_STOP_FORCE || p->param_val == STRAIN_FAULT_POLICY_KEEP_FORCE) {
-                        g_strain_fault_policy = (uint8_t)p->param_val;
-                    } else {
-                        ack.status = 1;
-                    }
+                    case PARAM_ID_FILTER_ALPHA_WAVE:
+                        g_filter_alpha_wave = (uint8_t)p->param_val;
+                        SensorConv_UpdateConfig();
+                        break;
+                    case PARAM_ID_FILTER_ALPHA_KTH:
+                        g_filter_alpha_kth = (uint8_t)p->param_val;
+                        SensorConv_UpdateConfig();
+                        break;
+                    case PARAM_ID_FILTER_ALPHA_TEMP:
+                        g_filter_alpha_temp = (uint8_t)p->param_val;
+                        SensorConv_UpdateConfig();
+                        break;
+                    case PARAM_ID_FILTER_EKF_Q:
+                        g_filter_ekf_q = (uint16_t)p->param_val;
+                        CAN_BroadcastParamSync(PARAM_ID_FILTER_EKF_Q, p->param_val);
+                        break;
+                    case PARAM_ID_FILTER_EKF_R:
+                        g_filter_ekf_r = (uint16_t)p->param_val;
+                        CAN_BroadcastParamSync(PARAM_ID_FILTER_EKF_R, p->param_val);
+                        break;
+                    case PARAM_ID_RESTORE_DEFAULT:
+                        FlashStorage_RestoreDefault();
+                        SensorConv_UpdateConfig();
+                        CAN_BroadcastSaveToFlash();
+                        ack.status = 0;
+                        break;
+                    case PARAM_ID_SAVE_TO_FLASH:
+                        FlashStorage_Save();
+                        CAN_BroadcastSaveToFlash();
+                        ack.status = 0;
+                        break;
+                    default:
+                        ack.status = 1; /* 1: 参数ID不支持 */
+                        break;
                 }
                 Protocol_SendParamAck(&ack);
-            } else {
-                FaultError_ReportError(ERR_INVALID_ARG, 0U, 1U);
-                Protocol_SendTelemetry();
             }
             break;
 
         case CMD_PARAM_READ:
-            if (length >= sizeof(Cmd_ParamRead_Payload_t)) {
+            if (length >= 1) {
                 const Cmd_ParamRead_Payload_t *p = (const Cmd_ParamRead_Payload_t *)payload;
                 Ack_Param_Payload_t ack;
                 ack.param_id = p->param_id;
-                ack.status = 0;
-                if (p->param_id == PARAM_ID_TELEMETRY_MODE) {
-                    ack.param_val = g_telemetry_mode;
-                } else if (p->param_id == PARAM_ID_TELEMETRY_PERIOD) {
-                    ack.param_val = g_telemetry_period_ms;
-                } else if (p->param_id == PARAM_ID_COMM_TIMEOUT_LIMIT) {
-                    ack.param_val = g_comm_timeout_limit_ms;
-                } else if (p->param_id == PARAM_ID_TIMEOUT_POLICY) {
-                    ack.param_val = g_comm_timeout_policy;
-                } else if (p->param_id == PARAM_ID_STRAIN_FAULT_POLICY) {
-                    ack.param_val = g_strain_fault_policy;
-                } else {
-                    ack.param_val = 0;
-                    ack.status = 1;
+                ack.status   = 0; /* 0: 成功 */
+
+                switch (p->param_id) {
+                    case PARAM_ID_TELEMETRY_PERIOD:
+                        ack.param_val = g_telemetry_period_ms;
+                        break;
+                    case PARAM_ID_TELEMETRY_MODE:
+                        ack.param_val = g_telemetry_mode;
+                        break;
+                    case PARAM_ID_COMM_TIMEOUT_LIMIT:
+                        ack.param_val = g_comm_timeout_limit_ms;
+                        break;
+                    case PARAM_ID_TIMEOUT_POLICY:
+                        ack.param_val = g_comm_timeout_policy;
+                        break;
+                    case PARAM_ID_STRAIN_FAULT_POLICY:
+                        ack.param_val = g_strain_fault_policy;
+                        break;
+                    case PARAM_ID_BEND_LIMIT_MIN:
+                        ack.param_val = g_joint_min_limit_0_01deg[0];
+                        break;
+                    case PARAM_ID_BEND_LIMIT_MAX:
+                        ack.param_val = g_joint_max_limit_0_01deg[0];
+                        break;
+                    case PARAM_ID_WAVE_LIMIT_MIN:
+                        ack.param_val = g_joint_min_limit_0_01deg[3];
+                        break;
+                    case PARAM_ID_WAVE_LIMIT_MAX:
+                        ack.param_val = g_joint_max_limit_0_01deg[3];
+                        break;
+                    case PARAM_ID_BEND_MAX_VEL:
+                        ack.param_val = g_bend_max_velocity;
+                        break;
+                    case PARAM_ID_WAVE_PID_KP:
+                        ack.param_val = g_wave_pid_kp;
+                        break;
+                    case PARAM_ID_FORCE_LIMIT_ALL:
+                        ack.param_val = 1000;
+                        break;
+                    case PARAM_ID_FORCE_KP_ALL:
+                        ack.param_val = 100;
+                        break;
+                    case PARAM_ID_FORCE_SENS_ALL:
+                        ack.param_val = 85;
+                        break;
+                    case PARAM_ID_STRAIN_ZERO_OFFSET:
+                        ack.param_val = g_strain_zero_offset[0];
+                        break;
+                    case PARAM_ID_STRAIN_SCALE:
+                        ack.param_val = g_strain_scale_factor;
+                        break;
+                    case PARAM_ID_HALL_ZERO_J1:
+                    case PARAM_ID_HALL_ZERO_J2:
+                    case PARAM_ID_HALL_ZERO_J3:
+                    case PARAM_ID_HALL_ZERO_J4:
+                    case PARAM_ID_HALL_ZERO_J5: {
+                        uint8_t j_idx = p->param_id - PARAM_ID_HALL_ZERO_J1;
+                        if (j_idx < 5) {
+                            if (!g_node_version_table[j_idx + 1].valid) {
+                                CAN_SendVersionQuery(j_idx + 1);
+                            }
+                            ack.param_val = g_hall_zero_offset[j_idx];
+                        }
+                        break;
+                    }
+                    case PARAM_ID_FILTER_ALPHA_WAVE:
+                        ack.param_val = g_filter_alpha_wave;
+                        break;
+                    case PARAM_ID_FILTER_ALPHA_KTH:
+                        ack.param_val = g_filter_alpha_kth;
+                        break;
+                    case PARAM_ID_FILTER_ALPHA_TEMP:
+                        ack.param_val = g_filter_alpha_temp;
+                        break;
+                    case PARAM_ID_FILTER_EKF_Q:
+                        ack.param_val = g_filter_ekf_q;
+                        break;
+                    case PARAM_ID_FILTER_EKF_R:
+                        ack.param_val = g_filter_ekf_r;
+                        break;
+                    default:
+                        ack.param_val = 0;
+                        ack.status    = 1; /* 1: 参数ID不支持 */
+                        break;
                 }
                 Protocol_SendParamAck(&ack);
-            } else {
-                FaultError_ReportError(ERR_INVALID_ARG, 0U, 1U);
-                Protocol_SendTelemetry();
             }
             break;
 
-        case CMD_VERSION_QUERY:
-            Protocol_SendVersionInfo();
+        case CMD_VERSION_QUERY: {
+            uint8_t target_node = (length >= 1) ? payload[0] : 0U;
+            Protocol_SendVersionInfo(target_node);
             break;
+        }
 
         default:
             /* 未知指令格式 -> 0x0604 ERR_FRAME_PARSE_ERR */

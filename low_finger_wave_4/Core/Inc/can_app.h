@@ -27,6 +27,8 @@
 // 发给主控的状态反馈
 #define CAN_ID_TX_FEEDBACK    (CAN_DIR_BOARD_TO_HOST | CAN_MSG_TYPE_SENSOR_STATE | CAN_DEVICE_ID) // 改为SENSOR_STATE
 #define CAN_ID_TX_FAULT_CODE  (CAN_DIR_BOARD_TO_HOST | CAN_MSG_TYPE_FAULT_CODE   | CAN_DEVICE_ID)
+#define CAN_MSG_TYPE_VERSION_PARAM (6 << 7) // 报文类型: 版本查询与参数配置同步
+
 #define CAN_ID_TX_ERROR_CODE  (CAN_DIR_BOARD_TO_HOST | CAN_MSG_TYPE_ERROR_CODE   | CAN_DEVICE_ID)
 
 // 供其他模块访问的全局 CAN 控制变量
@@ -41,5 +43,6 @@ void CAN_App_Init(void);
 void CAN_Send_Feedback(void);
 void CAN_Send_Fault_Code(uint16_t fault_code, uint8_t fault_level, uint8_t sub_reason);
 void CAN_Send_Error_Code(uint16_t error_code, uint8_t fault_level, uint8_t sub_reason);
+void CAN_Send_Version_Report(void);
 
 #endif // __CAN_APP_H_

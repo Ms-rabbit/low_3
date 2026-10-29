@@ -405,6 +405,11 @@
               <FilePath>..\Core\Src\sensor_conversion.c</FilePath>
             </File>
             <File>
+              <FileName>flash_storage.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Core\Src\flash_storage.c</FilePath>
+            </File>
+            <File>
               <FileName>pump_fan.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Core\Src\pump_fan.c</FilePath>
