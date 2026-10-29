@@ -120,6 +120,7 @@ int main(void)
   MX_TIM1_Init();
   MX_SPI2_Init();
   /* USER CODE BEGIN 2 */
+  static uint8_t s_prev_strain_fault_reported = 0U;
   // ?????????? Tick
   uint32_t tick_1ms  = HAL_GetTick();
 	uint32_t tick_2ms  = HAL_GetTick();
@@ -169,7 +170,7 @@ int main(void)
   if (!(hstrains1.fault_status & (STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL))) {
       Strains_StartTare(&hstrains1, 100);
   }
-  if (!(hstrains2.fault_status & (STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL))) {
+  if (hstrains2_connected && !(hstrains2.fault_status & (STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL))) {
       Strains_StartTare(&hstrains2, 100);
   }
 
@@ -209,22 +210,33 @@ int main(void)
 			  tick_1ms = current_tick;
 		      Strains_Process(); // 集中处理应变片更新
 			  
-			  /* BR-GL-065 / 3.12: 检测到应变片断路/饱和/异常时，瞬时主动上报对应故障码与错误码 */
-			  if (g_strain_fault_status != STRAIN_FAULT_NONE)
+			  /* BR-GL-065 / 3.12: 检测到应变片断路/饱和/异常时，瞬时主动上报对应故障码与错误码 (以主应变片 S1 为准) */
+			  if ((g_strain_fault_status & (STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL | STRAIN_FAULT_SATURATE)) != 0U)
 			  {
 			      if (g_strain_fault_just_triggered)
 			      {
 			          g_strain_fault_just_triggered = 0U;
-			          if (g_strain_fault_status & (STRAIN_FAULT_OPEN_CIRCUIT | (STRAIN_FAULT_OPEN_CIRCUIT << 4) |
-			                                       STRAIN_FAULT_CALIB_FAIL   | (STRAIN_FAULT_CALIB_FAIL << 4)))
+			          if (g_strain_fault_status & (STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL))
 			          {
+			              s_prev_strain_fault_reported = 1U;
 			              CAN_Send_Fault_Code(0x0103U, 3U, g_strain_fault_status); /* 0x0103 应变片力传感断路/短路 [FATAL/P0] */
 			              CAN_Send_Error_Code(0x0402U, 2U, g_strain_fault_status); /* 0x0402 ERR_STRAIN_DISCONNECT [FAULT] */
 			          }
-			          else if (g_strain_fault_status & (STRAIN_FAULT_SATURATE | (STRAIN_FAULT_SATURATE << 4)))
+			          else if (g_strain_fault_status & STRAIN_FAULT_SATURATE)
 			          {
+			              s_prev_strain_fault_reported = 1U;
 			              CAN_Send_Error_Code(0x0403U, 1U, g_strain_fault_status); /* 0x0403 ERR_STRAIN_SATURATE [WARN] */
 			          }
+			      }
+			  }
+			  else
+			  {
+			      /* 故障自愈恢复联动：若先前上报过故障，恢复正常后主动发送 0x0000 解除主控锁定 */
+			      if (s_prev_strain_fault_reported)
+			      {
+			          s_prev_strain_fault_reported = 0U;
+			          CAN_Send_Fault_Code(0x0000U, 0U, 0U);
+			          CAN_Send_Error_Code(0x0000U, 0U, 0U);
 			      }
 			  }
 
@@ -283,10 +295,10 @@ int main(void)
 			  {
 			      CAN_Send_Fault_Code(0x0101U, 3U, g_hall_fault_status);
 			  }
-			  /* BR-GL-065: 应变片断路严重故障持续期间周期推送故障码报文 (0x0103) */
-			  if (g_strain_fault_status & (STRAIN_FAULT_OPEN_CIRCUIT | (STRAIN_FAULT_OPEN_CIRCUIT << 4) |
-			                               STRAIN_FAULT_CALIB_FAIL   | (STRAIN_FAULT_CALIB_FAIL << 4)))
+			  /* BR-GL-065: 主应变片 S1 断路严重故障持续期间周期推送故障码报文 (0x0103) */
+			  if (g_strain_fault_status & (STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL))
 			  {
+			      s_prev_strain_fault_reported = 1U;
 			      CAN_Send_Fault_Code(0x0103U, 3U, g_strain_fault_status);
 			  }
 		}

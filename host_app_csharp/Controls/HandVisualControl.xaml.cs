@@ -26,7 +26,7 @@ public partial class HandVisualControl : UserControl
     /// <param name="strain2">3 弯曲指尖侧偏分向应变 (Node 1~3)</param>
     /// <param name="isContacted">3 弯曲指尖微力接触状态 (FR-FC-007)</param>
     /// <param name="forcesN">3 弯曲指尖物理作用力 (单位: N)</param>
-    public void UpdatePosture(double[]? angles, short[]? strain1, short[]? strain2, bool[]? isContacted = null, double[]? forcesN = null)
+    public void UpdatePosture(double[]? angles, short[]? strain1, short[]? strain2, bool[]? isContacted = null, double[]? forcesN = null, int[]? baselines = null)
     {
         if (angles == null || angles.Length < 5) return;
 
@@ -71,10 +71,17 @@ public partial class HandVisualControl : UserControl
             double f2 = forcesN != null && forcesN.Length >= 3 ? forcesN[1] : Math.Max(Math.Abs(strain1[1]), Math.Abs(strain2[1])) * 0.0085;
             double f3 = forcesN != null && forcesN.Length >= 3 ? forcesN[2] : Math.Max(Math.Abs(strain1[2]), Math.Abs(strain2[2])) * 0.0085;
 
+            int b1s1 = (baselines != null && baselines.Length > 0) ? baselines[0] : 2048;
+            int b1s2 = (baselines != null && baselines.Length > 1) ? baselines[1] : 2048;
+            int b2s1 = (baselines != null && baselines.Length > 2) ? baselines[2] : 2048;
+            int b2s2 = (baselines != null && baselines.Length > 3) ? baselines[3] : 2048;
+            int b3s1 = (baselines != null && baselines.Length > 4) ? baselines[4] : 2048;
+            int b3s2 = (baselines != null && baselines.Length > 5) ? baselines[5] : 2048;
+
             // F1: 索引 0, F3: 索引 2, F2: 索引 1
-            ApplyStrainStyle(strain1[0], strain2[0], c1, f1, TipF1Core, TipF1Glow, TxtF1Force, TxtF1StrainDetail, BadgeF1);
-            ApplyStrainStyle(strain1[2], strain2[2], c3, f3, TipF3Core, TipF3Glow, TxtF3Force, TxtF3StrainDetail, BadgeF3);
-            ApplyStrainStyle(strain1[1], strain2[1], c2, f2, TipF2Core, TipF2Glow, TxtF2Force, TxtF2StrainDetail, BadgeF2);
+            ApplyStrainStyle(strain1[0], strain2[0], c1, f1, TipF1Core, TipF1Glow, TxtF1Force, TxtF1StrainDetail, BadgeF1, b1s1, b1s2);
+            ApplyStrainStyle(strain1[2], strain2[2], c3, f3, TipF3Core, TipF3Glow, TxtF3Force, TxtF3StrainDetail, BadgeF3, b3s1, b3s2);
+            ApplyStrainStyle(strain1[1], strain2[1], c2, f2, TipF2Core, TipF2Glow, TxtF2Force, TxtF2StrainDetail, BadgeF2, b2s1, b2s2);
         }
 
         TxtSummary.Text = $"J1:{angles[0]:F1}° | J2:{angles[1]:F1}° | J3:{angles[2]:F1}° | J4:{angles[3]:F1}° | J5:{angles[4]:F1}°";
@@ -82,14 +89,14 @@ public partial class HandVisualControl : UserControl
 
     private void ApplyStrainStyle(short s1, short s2, bool isContact, double forceN,
         System.Windows.Shapes.Ellipse core, System.Windows.Shapes.Ellipse glow,
-        TextBlock txtForce, TextBlock txtDetail, TextBlock badge)
+        TextBlock txtForce, TextBlock txtDetail, TextBlock badge, int base1 = 2048, int base2 = 2048)
     {
         txtForce.Text = $"接触力: {forceN:F2} N";
         if (IsRawMode)
         {
-            // 科研原始模式下显示以 2048 为基线居中的原始 ADC 读数
-            int adc1 = 2048 + s1;
-            int adc2 = 2048 + s2;
+            // 科研原始模式下显示以去皮标定基线居中的原始 ADC 读数
+            int adc1 = base1 + s1;
+            int adc2 = base2 + s2;
             txtDetail.Text = $"S1: {adc1} ADC | S2: {adc2} ADC";
         }
         else

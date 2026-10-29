@@ -744,10 +744,26 @@ public partial class MainWindow : Window
         if (fb != null)
         {
             // 更新手势 2.5D 几何拓扑姿态与触觉光晕 (FR-FC-007: 微力接触指示)
-            HandVisual.UpdatePosture(fb.AnglesDeg, fb.Strain1, fb.Strain2, fb.IsContacted, fb.ForcesN);
-            HandVisualGrasp?.UpdatePosture(fb.AnglesDeg, fb.Strain1, fb.Strain2, fb.IsContacted, fb.ForcesN);
+            HandVisual.UpdatePosture(fb.AnglesDeg, fb.Strain1, fb.Strain2, fb.IsContacted, fb.ForcesN, vm.StrainBaselineAdc);
+            HandVisualGrasp?.UpdatePosture(fb.AnglesDeg, fb.Strain1, fb.Strain2, fb.IsContacted, fb.ForcesN, vm.StrainBaselineAdc);
             HandVisual.IsRawMode = vm.IsViewRawData;
             if (HandVisualGrasp != null) HandVisualGrasp.IsRawMode = vm.IsViewRawData;
+        }
+
+        // 动态跟随更新图表上的传感器基准线 (随着去皮基准改变而实时改变)
+        double targetBaseline = vm.AverageStrainBaseline;
+        if (_rawStrainBaselineLine != null && Math.Abs(_rawStrainBaselineLine.Y - targetBaseline) > 0.5)
+        {
+            _rawStrainBaselineLine.Y = targetBaseline;
+            _rawStrainBaselineLine.LegendText = $"{(int)targetBaseline} cts 传感器去皮基准线";
+            if (_overRawStrainBaselineLine != null)
+            {
+                _overRawStrainBaselineLine.Y = targetBaseline;
+            }
+            PlotRawStrain.Plot.Axes.SetLimitsY(targetBaseline - 550, targetBaseline + 550);
+            PlotRawOverStrain.Plot.Axes.SetLimitsY(targetBaseline - 550, targetBaseline + 550);
+            PlotRawStrain.Refresh();
+            PlotRawOverStrain.Refresh();
         }
 
         if (vm.IsViewRawData != _prevIsRawMode)
@@ -765,10 +781,11 @@ public partial class MainWindow : Window
             if (fb != null)
             {
                 // 应变片/接触力 (6 通道)
+                double scale = Math.Max(0.0001, vm.StrainScaleFactor * 0.0001);
                 for (int i = 0; i < 3; i++)
                 {
-                    double f1 = Math.Abs(fb.Strain1[i]) * 0.0085;
-                    double f2 = Math.Abs(fb.Strain2[i]) * 0.0085;
+                    double f1 = Math.Abs(fb.Strain1[i] - vm.StrainTareOffsetsS1[i]) * scale;
+                    double f2 = Math.Abs(fb.Strain2[i] - vm.StrainTareOffsetsS2[i]) * scale;
                     SafeAddPoint(_strainLoggers[i], _sampleTimeSec, f1, 1000);
                     SafeAddPoint(_strainLoggers[i + 3], _sampleTimeSec, f2, 1000);
                     SafeAddPoint(_overStrainLoggers[i], _sampleTimeSec, f1, 1000);
@@ -1809,22 +1826,22 @@ public partial class MainWindow : Window
 
         // 3. 检查当前关节是否使能 (若处于泄力或未使能状态则禁止控制滑块)
 
-        // 3. 检查当前关节使能状态：若未使能则自动激活该关节并在需要时使能整机，杜绝弹窗阻断操作
-
+        // 3. 检查当前关节使能状态：若未使能且开启了自动使能，则自动激活该关节并在需要时使能整机；若关闭自动使能则拦截提示
         if (joint != null && (!joint.IsJointEnabled || vm.SysStateRaw == 0x00))
-
         {
-
-            joint.IsJointEnabled = true;
-
-            if (vm.SysStateRaw == 0x00)
-
+            if (vm.AutoEnableOnTargetChange)
             {
-
-                vm.EnableCommand.Execute(null);
-
+                joint.IsJointEnabled = true;
+                if (vm.SysStateRaw == 0x00)
+                {
+                    vm.EnableCommand.Execute(null);
+                }
             }
-
+            else
+            {
+                errorMsg = "当前关节处于失能/泄力状态！\r\n请先点击【使能】或【整机使能】按钮后再调节角度目标。";
+                return false;
+            }
         }
 
 

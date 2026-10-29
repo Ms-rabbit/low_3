@@ -877,6 +877,22 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
                 {
 
+                    // 1. 【断连安全红线拦截】：断连状态下严禁修改任何目标角度，强制回滚并拦截非法操作
+                    if (!IsConnected)
+                    {
+                        if (Math.Abs(joint.TargetAngleDeg - joint.CurrentAngleDeg) > 0.001)
+                        {
+                            joint.TargetAngleDeg = joint.CurrentAngleDeg;
+                        }
+                        return;
+                    }
+
+                    // 2. 【防自激死锁保护】：程序后台同步（如整机卸力/遥测回包物理跟随）时，绝不允许误触滑块自动使能
+                    if (_isSyncingTargets != 0)
+                    {
+                        return;
+                    }
+
                     if (Math.Abs(joint.TargetAngleDeg - joint.CurrentAngleDeg) > joint.InPositionToleranceDeg)
 
                     {
@@ -1446,13 +1462,20 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
                             {
 
-                                Joints[i].Strain1 = fb.Strain1[i];
+                                // 关键：应变片的力计算使用去皮后的真实计数值与配置的标定系数 Scale 计算
+                                short effS1 = (short)(fb.Strain1[i] - StrainTareOffsetsS1[i]);
+                                short effS2 = (short)(fb.Strain2[i] - StrainTareOffsetsS2[i]);
+                                double scale = Math.Max(0.0001, StrainScaleFactor * 0.0001);
+                                double fVal = Math.Round(Math.Max(Math.Abs(effS1), Math.Abs(effS2)) * scale, 3);
 
-                                Joints[i].Strain2 = fb.Strain2[i];
-
+                                fb.ForcesN[i] = fVal;
+                                fb.Strain1[i] = effS1;
+                                fb.Strain2[i] = effS2;
+                                Joints[i].Strain1 = effS1;
+                                Joints[i].Strain2 = effS2;
+                                Joints[i].ForceN = fVal;
+                                fb.IsContacted[i] = fVal >= (ForceSensAll * 0.001);
                                 Joints[i].IsContacted = fb.IsContacted[i];
-
-                                Joints[i].ForceN = fb.ForcesN[i];
 
                             }
 
@@ -3046,13 +3069,34 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     private void SyncTelemetryFaults(HandStatusFeedback fb)
     {
-        // 1. 若 ActiveFaults 已由 CMD_FAULT_LIST_REPORT (0x13) 精确维护，以底层主控权威列表为准，杜绝二次盲目合成与同码冲突
+        // 1. 遥测状态自愈联动：当底层遥测字已无应变片或超温故障，且对应项为遥测兜底项时，及时从活跃列表中解除
+        if (!fb.IsStrainSensorFault)
+        {
+            var fallbackStrain = ActiveFaults.FirstOrDefault(x => x.RequirementId == "FRSAF005" && x.Code == ProtocolConstants.FaultStrainOpenShort);
+            if (fallbackStrain != null)
+            {
+                ActiveFaults.Remove(fallbackStrain);
+                UpdateFaultCounters();
+            }
+        }
+
+        if (!fb.IsOverTemperature)
+        {
+            var fallbackTemp = ActiveFaults.FirstOrDefault(x => x.RequirementId == "FRSAF006" && x.Code == ProtocolConstants.ErrCoolingSysFault);
+            if (fallbackTemp != null)
+            {
+                ActiveFaults.Remove(fallbackTemp);
+                UpdateFaultCounters();
+            }
+        }
+
+        // 2. 若 ActiveFaults 已由 CMD_FAULT_LIST_REPORT (0x13) 精确维护，以底层主控权威列表为准，杜绝二次盲目合成与同码冲突
         if (ActiveFaults.Count > 0)
         {
             return;
         }
 
-        // 2. 仅在底层尚未回传 0x13 多故障列表且遥测字明确报出特定故障时，做单包基础兜底
+        // 3. 仅在底层尚未回传 0x13 多故障列表且遥测字明确报出特定故障时，做单包基础兜底
         if (fb.IsStrainSensorFault && !ActiveFaults.Any(x => x.RequirementId == "FRSAF005"))
         {
             // 使用标准的 0x0103 (FaultStrainOpenShort) 映射应变片故障，杜绝 0x0402 同码冲突
@@ -4167,9 +4211,38 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private int _forceKpAll = 100;       // 全局力控刚度 (0.01 N/°)
     [ObservableProperty] private int _forceSensAll = 50;      // 微力接触灵敏度 (mN)
 
-    // 3. 应变片标定参数 (Strain Gauge Calibration)
-    [ObservableProperty] private int _strainZeroOffset = 0;   // 应变片零点基线 Offset (count)
-    [ObservableProperty] private int _strainScaleFactor = 85; // 应变片力标定系数 (0.0001 N/ct)
+    // 3. 应变片标定参数 (Strain Gauge Calibration: 上电 DAC 拉低补偿 + 100 次采样基准值只读显示 & 力标定系数 Scale)
+    [ObservableProperty] private int _strainZeroOffset = 2048;   // 兼容旧字段: 应变片零点基线 (count)
+    [ObservableProperty] private int _strainScaleFactor = 85;    // 应变片力标定系数 (0.0001 N/ct)
+    [ObservableProperty] private string _strainCalibJ1S1Text = "DAC: 2048 | 基准ADC: 2048 ct";
+    [ObservableProperty] private string _strainCalibJ1S2Text = "DAC: 2048 | 基准ADC: 2048 ct";
+    [ObservableProperty] private string _strainCalibJ2S1Text = "DAC: 2048 | 基准ADC: 2048 ct";
+    [ObservableProperty] private string _strainCalibJ2S2Text = "DAC: 2048 | 基准ADC: 2048 ct";
+    [ObservableProperty] private string _strainCalibJ3S1Text = "DAC: 2048 | 基准ADC: 2048 ct";
+    [ObservableProperty] private string _strainCalibJ3S2Text = "DAC: 2048 | 基准ADC: 2048 ct";
+
+    // 6 通道应变片 100 次采样硬件/去皮标定基准 ADC 值 (J1-S1, J1-S2, J2-S1, J2-S2, J3-S1, J3-S2)
+    public int[] StrainBaselineAdc { get; } = new int[6] { 2048, 2048, 2048, 2048, 2048, 2048 };
+
+    // 6 通道上位机软件去皮偏置 (用于在硬件去皮过渡期或微小零偏时立即归零力计算)
+    public int[] StrainTareOffsetsS1 { get; } = new int[3] { 0, 0, 0 };
+    public int[] StrainTareOffsetsS2 { get; } = new int[3] { 0, 0, 0 };
+
+    // 平均应变基准 (用于驱动 UI 图表传感器基准虚线动态改变)
+    [ObservableProperty] private double _averageStrainBaseline = 2048.0;
+
+    // 状态栏基准摘要文本
+    [ObservableProperty] private string _strainBaselineSummaryText = "去皮标定基准线: 2048 cts (硬件中点)";
+
+    private bool _hasInitedBaselineFromRaw = false;
+
+    public void UpdateStrainBaselineStats()
+    {
+        double sum = 0;
+        for (int k = 0; k < 6; k++) sum += StrainBaselineAdc[k];
+        AverageStrainBaseline = Math.Round(sum / 6.0, 1);
+        StrainBaselineSummaryText = $"去皮标定基准线: J1={StrainBaselineAdc[0]}/{StrainBaselineAdc[1]} | J2={StrainBaselineAdc[2]}/{StrainBaselineAdc[3]} | J3={StrainBaselineAdc[4]}/{StrainBaselineAdc[5]} cts (均值:{AverageStrainBaseline:F0})";
+    }
 
     // 4. 霍尔绝对零位标定值 (Hall Zero Offsets)
     [ObservableProperty] private int _hallZeroJ1 = 2048;
@@ -4461,6 +4534,35 @@ public partial class MainViewModel : ObservableObject, IDisposable
             }
         }
 
+        if (cType == ProtocolConstants.CalibTypeStrainTare)
+        {
+            if (SelectedCalibNode == 0)
+            {
+                for (int i = 0; i < 3; i++)
+                {
+                    StrainTareOffsetsS1[i] = LatestFeedback?.Strain1[i] ?? 0;
+                    StrainTareOffsetsS2[i] = LatestFeedback?.Strain2[i] ?? 0;
+                    if (LatestRawDebug != null && LatestRawDebug.RawStrain1 != null && i < LatestRawDebug.RawStrain1.Length)
+                    {
+                        StrainBaselineAdc[i * 2]     = LatestRawDebug.RawStrain1[i];
+                        StrainBaselineAdc[i * 2 + 1] = LatestRawDebug.RawStrain2[i];
+                    }
+                }
+            }
+            else if (SelectedCalibNode >= 1 && SelectedCalibNode <= 3)
+            {
+                int idx = SelectedCalibNode - 1;
+                StrainTareOffsetsS1[idx] = LatestFeedback?.Strain1[idx] ?? 0;
+                StrainTareOffsetsS2[idx] = LatestFeedback?.Strain2[idx] ?? 0;
+                if (LatestRawDebug != null && LatestRawDebug.RawStrain1 != null && idx < LatestRawDebug.RawStrain1.Length)
+                {
+                    StrainBaselineAdc[idx * 2]     = LatestRawDebug.RawStrain1[idx];
+                    StrainBaselineAdc[idx * 2 + 1] = LatestRawDebug.RawStrain2[idx];
+                }
+            }
+            UpdateStrainBaselineStats();
+        }
+
         _worker.PostZeroCalibEx((byte)SelectedCalibNode, cType);
 
         CalibStatusText = $"已下发标定指令: {(cType == 1 ? "应变片去皮Tare" : "霍尔机械标零")}, 目标节点: {SelectedCalibNode}";
@@ -4471,17 +4573,44 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
 
 
+    private void ReadStrainCalibBaselines()
+    {
+        _worker.PostParamRead(ProtocolConstants.ParamIdStrainCalibJ1S1);
+        _worker.PostParamRead(ProtocolConstants.ParamIdStrainCalibJ1S2);
+        _worker.PostParamRead(ProtocolConstants.ParamIdStrainCalibJ2S1);
+        _worker.PostParamRead(ProtocolConstants.ParamIdStrainCalibJ2S2);
+        _worker.PostParamRead(ProtocolConstants.ParamIdStrainCalibJ3S1);
+        _worker.PostParamRead(ProtocolConstants.ParamIdStrainCalibJ3S2);
+    }
+
     [RelayCommand]
 
-    private void QuickStrainTareAll()
+    private async Task QuickStrainTareAll()
 
     {
+        for (int i = 0; i < 3; i++)
+        {
+            StrainTareOffsetsS1[i] = LatestFeedback?.Strain1[i] ?? 0;
+            StrainTareOffsetsS2[i] = LatestFeedback?.Strain2[i] ?? 0;
+            if (LatestRawDebug != null && LatestRawDebug.RawStrain1 != null && i < LatestRawDebug.RawStrain1.Length)
+            {
+                StrainBaselineAdc[i * 2]     = LatestRawDebug.RawStrain1[i];
+                StrainBaselineAdc[i * 2 + 1] = LatestRawDebug.RawStrain2[i];
+            }
+        }
+        UpdateStrainBaselineStats();
 
         _worker.PostZeroCalibEx(0, ProtocolConstants.CalibTypeStrainTare);
 
-        CalibStatusText = "已下发全手指尖应变片在线去皮 (Tare) 标定";
+        CalibStatusText = "已下发全手指尖应变片 100 次重采样标定基准指令 (Tare)...";
+
+        ParamStatusText = CalibStatusText;
 
         AddLog("INFO", "标定指令", CalibStatusText);
+
+        await Task.Delay(200);
+
+        ReadStrainCalibBaselines();
 
     }
 
@@ -4515,20 +4644,14 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _worker.PostParamRead(ProtocolConstants.ParamIdForceKpAll);
         _worker.PostParamRead(ProtocolConstants.ParamIdForceSensAll);
 
-        _worker.PostParamRead(ProtocolConstants.ParamIdStrainZeroOffset);
         _worker.PostParamRead(ProtocolConstants.ParamIdStrainScale);
+        ReadStrainCalibBaselines();
 
         _worker.PostParamRead(ProtocolConstants.ParamIdHallZeroJ1);
         _worker.PostParamRead(ProtocolConstants.ParamIdHallZeroJ2);
         _worker.PostParamRead(ProtocolConstants.ParamIdHallZeroJ3);
         _worker.PostParamRead(ProtocolConstants.ParamIdHallZeroJ4);
         _worker.PostParamRead(ProtocolConstants.ParamIdHallZeroJ5);
-
-        _worker.PostParamRead(ProtocolConstants.ParamIdFilterAlphaWave);
-        _worker.PostParamRead(ProtocolConstants.ParamIdFilterAlphaKth);
-        _worker.PostParamRead(ProtocolConstants.ParamIdFilterAlphaTemp);
-        _worker.PostParamRead(ProtocolConstants.ParamIdFilterEkfQ);
-        _worker.PostParamRead(ProtocolConstants.ParamIdFilterEkfR);
 
         ParamStatusText = "已发送参数批量查询指令...";
 
@@ -4685,10 +4808,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void ApplyStrainCalib()
     {
-        _worker.PostParamWrite(ProtocolConstants.ParamIdStrainZeroOffset, StrainZeroOffset);
         _worker.PostParamWrite(ProtocolConstants.ParamIdStrainScale, StrainScaleFactor);
+        ReadStrainCalibBaselines();
 
-        ParamStatusText = $"已下发应变片标定参数: 基线 {StrainZeroOffset} ct, 标定系数 {StrainScaleFactor * 0.0001:F4} N/ct";
+        ParamStatusText = $"已下发应变片力标定系数: {StrainScaleFactor * 0.0001:F4} N/ct (零点基准由每次上电 100 次采样自动标定)";
         AddLog("INFO", "应变片标定", ParamStatusText);
     }
 
@@ -4787,6 +4910,17 @@ public partial class MainViewModel : ObservableObject, IDisposable
             }
 
             LatestRawDebug = fb;
+
+            if (!_hasInitedBaselineFromRaw && fb.RawStrain1 != null && fb.RawStrain1.Length >= 3 && fb.RawStrain2 != null && fb.RawStrain2.Length >= 3)
+            {
+                _hasInitedBaselineFromRaw = true;
+                for (int i = 0; i < 3; i++)
+                {
+                    StrainBaselineAdc[i * 2]     = fb.RawStrain1[i];
+                    StrainBaselineAdc[i * 2 + 1] = fb.RawStrain2[i];
+                }
+                UpdateStrainBaselineStats();
+            }
 
             if (fb.RawStrain1 != null && fb.RawStrain1.Length >= 3)
             {
@@ -5089,6 +5223,33 @@ public partial class MainViewModel : ObservableObject, IDisposable
             else if (ack.ParamId == ProtocolConstants.ParamIdStrainScale)
             {
                 StrainScaleFactor = ack.ParamVal;
+            }
+            else if (ack.ParamId >= ProtocolConstants.ParamIdStrainCalibJ1S1 && ack.ParamId <= ProtocolConstants.ParamIdStrainCalibJ3S2)
+            {
+                int baseAdc = ack.ParamVal & 0xFFFF;
+                int dacVal  = (ack.ParamVal >> 16) & 0xFFFF;
+                int chIdx   = ack.ParamId - ProtocolConstants.ParamIdStrainCalibJ1S1;
+                if (chIdx >= 0 && chIdx < 6)
+                {
+                    StrainBaselineAdc[chIdx] = baseAdc;
+                    if ((chIdx % 2) == 0) StrainTareOffsetsS1[chIdx / 2] = 0;
+                    else                  StrainTareOffsetsS2[chIdx / 2] = 0;
+                }
+                UpdateStrainBaselineStats();
+
+                string calibSummary = $"DAC: {dacVal} | 基准ADC: {baseAdc} ct";
+                switch (ack.ParamId)
+                {
+                    case ProtocolConstants.ParamIdStrainCalibJ1S1: StrainCalibJ1S1Text = calibSummary; break;
+                    case ProtocolConstants.ParamIdStrainCalibJ1S2: StrainCalibJ1S2Text = calibSummary; break;
+                    case ProtocolConstants.ParamIdStrainCalibJ2S1: StrainCalibJ2S1Text = calibSummary; break;
+                    case ProtocolConstants.ParamIdStrainCalibJ2S2: StrainCalibJ2S2Text = calibSummary; break;
+                    case ProtocolConstants.ParamIdStrainCalibJ3S1: StrainCalibJ3S1Text = calibSummary; break;
+                    case ProtocolConstants.ParamIdStrainCalibJ3S2: StrainCalibJ3S2Text = calibSummary; break;
+                }
+                ParamStatusText = $"{ack.StatusText} [{ack.ParamName}: {calibSummary}]";
+                AddLog("INFO", "应变片标定", ParamStatusText);
+                return;
             }
             else if (ack.ParamId == ProtocolConstants.ParamIdHallZeroJ1)
             {

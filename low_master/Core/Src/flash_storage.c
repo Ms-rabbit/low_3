@@ -173,11 +173,12 @@ void FlashStorage_Init(void)
         }
         g_strain_scale_factor = cfg->strain_scale;
 
-        g_filter_alpha_wave = cfg->filter_alpha_wave;
-        g_filter_alpha_kth  = cfg->filter_alpha_kth;
-        g_filter_alpha_temp = cfg->filter_alpha_temp;
-        g_filter_ekf_q      = cfg->ekf_q;
-        g_filter_ekf_r      = cfg->ekf_r;
+        /* 滤波系数与 EKF 参数固定使用固件默认值 (Alpha: 35/30/15, EKF Q: 50, R: 1012) */
+        g_filter_alpha_wave = 35;
+        g_filter_alpha_kth  = 30;
+        g_filter_alpha_temp = 15;
+        g_filter_ekf_q      = 50;
+        g_filter_ekf_r      = 1012;
 
         SensorConv_UpdateConfig();
     } else {

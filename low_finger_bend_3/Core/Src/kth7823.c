@@ -31,15 +31,6 @@ void kth7823_read_flash_offset(void)
 	uint16_t raw_offset = (uint16_t)(data & 0xFFFFU);
 	if (raw_offset != 0xFFFFU) {
 		g_kth7823_offset = raw_offset;
-		uint16_t q_val = (uint16_t)((data >> 16) & 0xFFFFU);
-		uint16_t r_val = (uint16_t)((data >> 32) & 0xFFFFU);
-		uint16_t s_val = (uint16_t)((data >> 48) & 0xFFFFU);
-		if (q_val != 0xFFFFU && q_val > 0) tune_q = (float)q_val / 1000.0f;
-		if (r_val != 0xFFFFU && r_val > 0) tune_r = (float)r_val / 100.0f;
-		if (s_val != 0xFFFFU && s_val > 0) {
-			hstrains1.scale_factor = (float)s_val / 10000.0f;
-			hstrains2.scale_factor = (float)s_val / 10000.0f;
-		}
 	} else {
 		g_kth7823_offset = 0U;
 	}
@@ -65,10 +56,6 @@ void kth7823_save_zero_to_flash(uint16_t offset)
 	}
 
 	uint64_t double_word = (uint64_t)offset;
-	uint16_t q_val = (uint16_t)(tune_q * 1000.0f);
-	uint16_t r_val = (uint16_t)(tune_r * 100.0f);
-	uint16_t s_val = (uint16_t)(hstrains1.scale_factor * 10000.0f);
-	double_word |= ((uint64_t)q_val << 16) | ((uint64_t)r_val << 32) | ((uint64_t)s_val << 48);
 	HAL_FLASH_Program(FLASH_TYPEPROGRAM_DOUBLEWORD, FLASH_USER_START_ADDR, double_word);
 
 	HAL_FLASH_Lock();

@@ -86,6 +86,12 @@ public static class ProtocolConstants
     public const byte ParamIdWavePidKp         = 0x25; // 侧摆电机位置 PID Kp (0.01)
     public const byte ParamIdStrainZeroOffset  = 0x30; // 应变片零点基线 Offset (count)
     public const byte ParamIdStrainScale       = 0x31; // 应变片力标定系数 (0.0001 N/ct, 默认 85)
+    public const byte ParamIdStrainCalibJ1S1   = 0x32; // J1 应变片 S1 上电标定值 (低16位:100次采样基准ADC, 高16位:DAC补偿值)
+    public const byte ParamIdStrainCalibJ1S2   = 0x33; // J1 应变片 S2 上电标定值 (低16位:100次采样基准ADC, 高16位:DAC补偿值)
+    public const byte ParamIdStrainCalibJ2S1   = 0x34; // J2 应变片 S1 上电标定值 (低16位:100次采样基准ADC, 高16位:DAC补偿值)
+    public const byte ParamIdStrainCalibJ2S2   = 0x35; // J2 应变片 S2 上电标定值 (低16位:100次采样基准ADC, 高16位:DAC补偿值)
+    public const byte ParamIdStrainCalibJ3S1   = 0x36; // J3 应变片 S1 上电标定值 (低16位:100次采样基准ADC, 高16位:DAC补偿值)
+    public const byte ParamIdStrainCalibJ3S2   = 0x37; // J3 应变片 S2 上电标定值 (低16位:100次采样基准ADC, 高16位:DAC补偿值)
     public const byte ParamIdHallZeroJ1        = 0x40; // J1 霍尔绝对零位偏置
     public const byte ParamIdHallZeroJ2        = 0x41; // J2 霍尔绝对零位偏置
     public const byte ParamIdHallZeroJ3        = 0x42; // J3 霍尔绝对零位偏置

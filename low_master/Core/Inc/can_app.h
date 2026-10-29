@@ -47,8 +47,10 @@ typedef struct {
 
 extern NodeVersionInfo_t g_node_version_table[6];
 extern volatile uint8_t g_version_push_pending_mask;
+extern volatile uint8_t g_strain_calib_push_pending_mask;
 
 void CAN_SendVersionQuery(uint8_t target_node);
+void CAN_SendStrainTare(uint8_t target_node);
 void CAN_BroadcastParamSync(uint8_t param_id, int32_t val);
 void CAN_BroadcastSaveToFlash(void);
 void CAN_GetNodeVersionInfo(uint8_t target_node, void *out_ver);
@@ -109,6 +111,12 @@ typedef struct {
     uint16_t LatestFaultCode;
     uint16_t LatestErrorCode;
     uint8_t  FaultLevel;
+
+    // --- 新增: 应变片上电/去皮 100 次采样基准值与 DAC 拉低补偿值 ---
+    uint16_t Strain1ZeroOffset;
+    uint16_t Strain2ZeroOffset;
+    uint16_t Strain1Dac;
+    uint16_t Strain2Dac;
 } BendNode_t;
 
 // 节点数组

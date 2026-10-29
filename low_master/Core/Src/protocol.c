@@ -35,6 +35,8 @@ static volatile uint8_t g_fb_read_idx  = 0;    /* USB中断从此索引读取（
 
 volatile uint8_t g_zero_calib_trigger = 0;
 volatile uint8_t g_zero_calib_node = 0;
+volatile uint8_t g_strain_tare_trigger = 0;
+volatile uint8_t g_strain_tare_node = 0;
 volatile uint32_t g_sys_ctrl_seq = 0;
 volatile uint8_t g_target_out_of_range_err = 0;
 volatile uint8_t g_estop_active = 0;
@@ -298,8 +300,10 @@ void Protocol_SendRawDebugFeedback(void)
         payload->raw_hall[i] = fb->mag_raw[i];
     }
     for (int i = 0; i < 3; i++) {
-        payload->raw_strain1[i] = (int16_t)(2048 + fb->strain1[i]);
-        payload->raw_strain2[i] = (int16_t)(2048 + fb->strain2[i]);
+        int16_t b1 = (g_BendNodes[i].Strain1ZeroOffset > 0) ? (int16_t)g_BendNodes[i].Strain1ZeroOffset : 2048;
+        int16_t b2 = (g_BendNodes[i].Strain2ZeroOffset > 0) ? (int16_t)g_BendNodes[i].Strain2ZeroOffset : 2048;
+        payload->raw_strain1[i] = (int16_t)(b1 + fb->strain1[i]);
+        payload->raw_strain2[i] = (int16_t)(b2 + fb->strain2[i]);
         payload->motor_pos[i]   = fb->motor_pos[i];
         payload->motor_tqe[i]   = fb->motor_tqe[i];
     }
@@ -320,6 +324,26 @@ void Protocol_SendRawDebugFeedback(void)
 void Protocol_SendTelemetry(void)
 {
     static uint8_t s_alt_frame = 0;
+
+    /* 若下位机刚完成上电或去皮 100 次采样标定，优先向宿主推送最新标定基准与 DAC 补偿值 */
+    if (g_strain_calib_push_pending_mask != 0) {
+        for (uint8_t ch = 0; ch < 6; ch++) {
+            if (g_strain_calib_push_pending_mask & (1U << ch)) {
+                g_strain_calib_push_pending_mask &= (uint8_t)~(1U << ch);
+                uint8_t idx = ch / 2;
+                uint16_t z = ((ch & 1) == 0) ? g_BendNodes[idx].Strain1ZeroOffset : g_BendNodes[idx].Strain2ZeroOffset;
+                uint16_t d = ((ch & 1) == 0) ? g_BendNodes[idx].Strain1Dac        : g_BendNodes[idx].Strain2Dac;
+                if (z == 0) z = 2048;
+                if (d == 0) d = 2048;
+                Ack_Param_Payload_t ack;
+                ack.param_id  = (uint8_t)(PARAM_ID_STRAIN_CALIB_J1_S1 + ch);
+                ack.status    = 0;
+                ack.param_val = (int32_t)(((uint32_t)d << 16) | (uint32_t)z);
+                Protocol_SendParamAck(&ack);
+                return;
+            }
+        }
+    }
 
     if (g_telemetry_mode == TELEMETRY_MODE_RAW_DEBUG) {
         Protocol_SendRawDebugFeedback();
@@ -556,27 +580,36 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
 
         case CMD_ZERO_CALIB: {
             uint8_t target_node = 0;
-            if (length >= sizeof(Cmd_ZeroCalib_Payload_t)) {
-                const Cmd_ZeroCalib_Payload_t *p = (const Cmd_ZeroCalib_Payload_t *)payload;
-                target_node = p->node_id;
+            uint8_t calib_type  = CALIB_TYPE_HALL_ZERO;
+            if (length >= 1) {
+                target_node = payload[0];
+            }
+            if (length >= 2 && payload[1] != 0) {
+                calib_type = payload[1];
             }
 
-            /* 清零当前命令快照中的目标值，避免置零后电机驱动回旧目标 */
-            uint8_t write_idx = 1u - g_cmd_read_idx;
-            g_cmd_buf[write_idx] = g_cmd_buf[g_cmd_read_idx];
-            for (int i = 0; i < 5; i++) {
-                if (target_node == 0 || target_node == (i + 1)) {
-                    g_cmd_buf[write_idx].target_val[i] = 0;
+            if (calib_type == CALIB_TYPE_STRAIN_TARE) {
+                /* 仅触发应变片 100 次采样去皮标定，严禁重置霍尔与电机零点 */
+                FaultError_AutoClearIfRecovered(ERR_CALIB_DATA_INVALID, FAULT_STRAIN_ZERO_DRIFT, target_node);
+                g_strain_tare_node    = target_node;
+                g_strain_tare_trigger = 1;
+            } else {
+                /* 清零当前命令快照中的目标值，避免置零后电机驱动回旧目标 */
+                uint8_t write_idx = 1u - g_cmd_read_idx;
+                g_cmd_buf[write_idx] = g_cmd_buf[g_cmd_read_idx];
+                for (int i = 0; i < 5; i++) {
+                    if (target_node == 0 || target_node == (i + 1)) {
+                        g_cmd_buf[write_idx].target_val[i] = 0;
+                    }
                 }
+                g_cmd_read_idx = write_idx;
+
+                /* 触发霍尔机械置零动作：根据 BR-GL-064，完成零点标定校准后自动清除零点偏移故障 */
+                FaultError_AutoClearIfRecovered(ERR_CALIB_DATA_INVALID, FAULT_HALL_ZERO_OFFSET, target_node);
+
+                g_zero_calib_node = target_node;
+                g_zero_calib_trigger = 1;
             }
-            g_cmd_read_idx = write_idx;
-
-            /* 触发置零动作：根据 BR-GL-064/066，完成零点标定校准后自动清除零点偏移/漂移故障 */
-            FaultError_AutoClearIfRecovered(ERR_CALIB_DATA_INVALID, FAULT_HALL_ZERO_OFFSET, target_node);
-            FaultError_AutoClearIfRecovered(ERR_CALIB_DATA_INVALID, FAULT_STRAIN_ZERO_DRIFT, target_node);
-
-            g_zero_calib_node = target_node;
-            g_zero_calib_trigger = 1;
 
             Protocol_SendTelemetry();
             break;
@@ -657,18 +690,28 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
                         g_wave_pid_kp = (uint16_t)p->param_val;
                         CAN_BroadcastParamSync(PARAM_ID_WAVE_PID_KP, p->param_val);
                         break;
-                    case PARAM_ID_FORCE_LIMIT_ALL:
-                    case PARAM_ID_FORCE_KP_ALL:
-                    case PARAM_ID_FORCE_SENS_ALL:
+                    case PARAM_ID_FORCE_LIMIT_ALL: {
+                        int32_t f_max = (p->param_val < 200) ? 200 : ((p->param_val > 20000) ? 20000 : p->param_val);
+                        for (int fi = 0; fi < 3; fi++) g_joint_force_cfg[fi].max_force_N = (float)f_max / 1000.0f;
                         break;
+                    }
+                    case PARAM_ID_FORCE_KP_ALL: {
+                        int32_t kp = (p->param_val < 10) ? 10 : ((p->param_val > 500) ? 500 : p->param_val);
+                        for (int fi = 0; fi < 3; fi++) g_joint_force_cfg[fi].stiffness_Kp = (float)kp / 100.0f;
+                        break;
+                    }
+                    case PARAM_ID_FORCE_SENS_ALL: {
+                        int32_t sens = (p->param_val < 50) ? 50 : ((p->param_val > 3000) ? 3000 : p->param_val);
+                        for (int fi = 0; fi < 3; fi++) g_joint_force_cfg[fi].sensitivity_N = (float)sens / 1000.0f;
+                        break;
+                    }
                     case PARAM_ID_STRAIN_ZERO_OFFSET:
-                        for (int si = 0; si < 6; si++) g_strain_zero_offset[si] = (int16_t)p->param_val;
-                        CAN_BroadcastParamSync(PARAM_ID_STRAIN_ZERO_OFFSET, p->param_val);
+                        /* 零点基线由从机每次上电 DAC 调零并采样 100 次自动标定，无需上位机写入 */
                         break;
                     case PARAM_ID_STRAIN_SCALE:
+                        /* 仅在主控侧进行 count -> N 换算，严禁广播至从机重复相乘 */
                         g_strain_scale_factor = (uint16_t)p->param_val;
                         SensorConv_UpdateConfig();
-                        CAN_BroadcastParamSync(PARAM_ID_STRAIN_SCALE, p->param_val);
                         break;
                     case PARAM_ID_HALL_ZERO_J1:
                     case PARAM_ID_HALL_ZERO_J2:
@@ -695,12 +738,8 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
                         SensorConv_UpdateConfig();
                         break;
                     case PARAM_ID_FILTER_EKF_Q:
-                        g_filter_ekf_q = (uint16_t)p->param_val;
-                        CAN_BroadcastParamSync(PARAM_ID_FILTER_EKF_Q, p->param_val);
-                        break;
                     case PARAM_ID_FILTER_EKF_R:
-                        g_filter_ekf_r = (uint16_t)p->param_val;
-                        CAN_BroadcastParamSync(PARAM_ID_FILTER_EKF_R, p->param_val);
+                        /* 应变片 EKF Q/R 固定使用下位机固件实测常量，无需上位机写入 */
                         break;
                     case PARAM_ID_RESTORE_DEFAULT:
                         FlashStorage_RestoreDefault();
@@ -763,20 +802,35 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
                         ack.param_val = g_wave_pid_kp;
                         break;
                     case PARAM_ID_FORCE_LIMIT_ALL:
-                        ack.param_val = 1000;
+                        ack.param_val = (int32_t)(g_joint_force_cfg[0].max_force_N * 1000.0f + 0.5f);
                         break;
                     case PARAM_ID_FORCE_KP_ALL:
-                        ack.param_val = 100;
+                        ack.param_val = (int32_t)(g_joint_force_cfg[0].stiffness_Kp * 100.0f + 0.5f);
                         break;
                     case PARAM_ID_FORCE_SENS_ALL:
-                        ack.param_val = 85;
+                        ack.param_val = (int32_t)(g_joint_force_cfg[0].sensitivity_N * 1000.0f + 0.5f);
                         break;
                     case PARAM_ID_STRAIN_ZERO_OFFSET:
-                        ack.param_val = g_strain_zero_offset[0];
+                        ack.param_val = (g_BendNodes[0].Strain1ZeroOffset > 0) ? g_BendNodes[0].Strain1ZeroOffset : 2048;
                         break;
                     case PARAM_ID_STRAIN_SCALE:
                         ack.param_val = g_strain_scale_factor;
                         break;
+                    case PARAM_ID_STRAIN_CALIB_J1_S1:
+                    case PARAM_ID_STRAIN_CALIB_J1_S2:
+                    case PARAM_ID_STRAIN_CALIB_J2_S1:
+                    case PARAM_ID_STRAIN_CALIB_J2_S2:
+                    case PARAM_ID_STRAIN_CALIB_J3_S1:
+                    case PARAM_ID_STRAIN_CALIB_J3_S2: {
+                        uint8_t ch  = p->param_id - PARAM_ID_STRAIN_CALIB_J1_S1;
+                        uint8_t idx = ch / 2;
+                        uint16_t z  = ((ch & 1) == 0) ? g_BendNodes[idx].Strain1ZeroOffset : g_BendNodes[idx].Strain2ZeroOffset;
+                        uint16_t d  = ((ch & 1) == 0) ? g_BendNodes[idx].Strain1Dac        : g_BendNodes[idx].Strain2Dac;
+                        if (z == 0) z = 2048;
+                        if (d == 0) d = 2048;
+                        ack.param_val = (int32_t)(((uint32_t)d << 16) | (uint32_t)z);
+                        break;
+                    }
                     case PARAM_ID_HALL_ZERO_J1:
                     case PARAM_ID_HALL_ZERO_J2:
                     case PARAM_ID_HALL_ZERO_J3:

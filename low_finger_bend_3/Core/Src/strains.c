@@ -17,14 +17,16 @@ Strains_HandleTypeDef hstrains2;
 
 /* 暴露给 STM32CubeMonitor 的调参变量 */
 volatile float tune_q = 0.05f;  // 过程噪声协方差 (Q) - 灵巧手力控推荐 0.05f (平衡平滑度与11ms级响应延迟)
-volatile float tune_r = 10.1205f;  // 测量噪声协方差 (R) - 最新实测2050基线ADC本底噪声方差为 6.25 (全集漂移方差为9.18)
+volatile float tune_r = 14.67f;   // 测量噪声协方差 (R) - 兼容旧接口/温度滤波
+volatile float tune_r1 = 14.67f;  // 通道1 (F3_S1) 推荐测量噪声方差 R (去漂移高频噪声，σ = 3.83 cts)
+volatile float tune_r2 = 12.65f;  // 通道2 (F3_S2) 推荐测量噪声方差 R (去漂移高频噪声，σ = 3.56 cts)
 
 static void ekf_init(ekf_t *ekf) {
     _float_t pdiag[EKF_N] = {1.0f}; // 初始协方差矩阵对角线
     ekf_initialize(ekf, pdiag);
 }
 
-static float ekf_step(ekf_t *ekf, float measurement) {
+static float ekf_step(ekf_t *ekf, float measurement, float r_val) {
     // 1. 预测步 (Prediction)
     // 对于一维常数或极慢变化模型: x_k = x_{k-1} => f(x) = x, Jacobian F = 1
     _float_t fx[EKF_N] = { ekf->x[0] };
@@ -37,7 +39,7 @@ static float ekf_step(ekf_t *ekf, float measurement) {
     _float_t z[EKF_M] = { measurement };
     _float_t hx[EKF_M] = { ekf->x[0] };
     _float_t H[EKF_M * EKF_N] = { 1.0f };
-    _float_t R[EKF_M * EKF_M] = { tune_r }; // 实时读取调参变量
+    _float_t R[EKF_M * EKF_M] = { r_val }; // 实时读取对应通道调参变量
     ekf_update(ekf, z, hx, H, R);
 
     return ekf->x[0];
@@ -61,7 +63,7 @@ Strains_StatusTypeDef Strains_Init(Strains_HandleTypeDef *hs) {
     hs->adc_resolution = 4095; 
     
     // 你前面提到上电默认是 2900 左右，最好在系统启动静止时调用 Tare() 去皮
-    hs->zero_offset = 0.0f;    
+    hs->zero_offset = 2048.0f;    
     
     // 缩放系数，需要你用实际的已知重量法码标定后算出
     hs->scale_factor = 1.0f;      
@@ -138,7 +140,8 @@ float Strains_Update(Strains_HandleTypeDef *hs, uint16_t adc_val) {
 
     // 步骤3: 喂给 EKF 滤波器进行平滑与最优估计
     if (hs->ch_id < MAX_STRAIN_CHANNELS) {
-        hs->filtered_strain = ekf_step(&g_strains_ekf[hs->ch_id], hs->raw_strain);
+        float r_val = (hs->ch_id == 0) ? tune_r1 : tune_r2;
+        hs->filtered_strain = ekf_step(&g_strains_ekf[hs->ch_id], hs->raw_strain, r_val);
     }
 
     return hs->filtered_strain;
@@ -189,14 +192,18 @@ volatile uint32_t adc2_debug_cnt = 0;
 uint8_t  calibration_done = 0; /* 0=未校准, 1=已校准,开始动态切换 DAC */
 uint32_t dac1_value = 2048;    /* 保存 ADC1 对应的 DAC 补偿基准值 */
 uint32_t dac2_value = 2048;    /* 保存 ADC2 对应的 DAC 补偿基准值 */
+uint8_t  hstrains2_connected = 1; /* 1: 通道2已连接应变片, 0: 未连接/悬空 */
 
 /* 硬件电气边界阈值定义 (12位 ADC: 0 ~ 4095, 3.3V)
  * STM32G4 运放单电源 Rail-to-Rail 饱和压降典型为 50~100mV (对应 60~125 counts)
  * 故断路开路检测不能设为极端 25/4070，应合理覆盖单轨饱和失衡区 */
-#define STRAIN_ADC_OPEN_LOW_TH      120U    /* <= 120 (约 0.096V) 判定断路/接地短路 */
-#define STRAIN_ADC_OPEN_HIGH_TH     3975U   /* >= 3975 (约 3.20V) 判定开路悬空/电源短路 */
-#define STRAIN_ADC_SAT_LOW_TH       250U    /* 负向满量程受力饱和阈值 */
-#define STRAIN_ADC_SAT_HIGH_TH      3845U   /* 正向满量程受力饱和阈值 */
+/* 硬件电气边界阈值定义 (12位 ADC: 0 ~ 4095, 3.3V)
+ * STM32G4 运放单电源 Rail-to-Rail 饱和压降典型为 30~60mV (对应 37~75 counts)
+ * 故断路开路检测设为极端 40/4060，避免与 DAC 拉低后的低电平基准发生冲突 */
+#define STRAIN_ADC_OPEN_LOW_TH      40U     /* <= 40 (约 0.032V) 判定真实电桥断路/接地短路 */
+#define STRAIN_ADC_OPEN_HIGH_TH     4060U   /* >= 4060 (约 3.27V) 判定开路悬空/电源短路 */
+#define STRAIN_ADC_SAT_LOW_TH       60U     /* 负向满量程受力饱和阈值 */
+#define STRAIN_ADC_SAT_HIGH_TH      4040U   /* 正向满量程受力饱和阈值 */
 #define STRAIN_FAULT_DEBOUNCE_CNT   20U     /* 连续 20 次 (20ms) 异常判定故障，消除瞬态尖峰 */
 
 uint8_t Strains_CheckFaults(Strains_HandleTypeDef *hs, uint16_t adc_val)
@@ -204,12 +211,7 @@ uint8_t Strains_CheckFaults(Strains_HandleTypeDef *hs, uint16_t adc_val)
     if (hs == NULL) return STRAIN_FAULT_NONE;
     uint8_t current_fault = STRAIN_FAULT_NONE;
 
-    /* 继承并锁存硬件开机校准失败等严重故障，防止运行中被冲刷覆盖 */
-    if (hs->fault_status & (STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL)) {
-        current_fault |= (hs->fault_status & (STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL));
-    }
-
-    /* 1. 断路 / 开路 / 短路检测 (运放饱和轨边界检测) */
+    /* 1. 断路 / 开路 / 短路检测 (运放饱和轨边界检测，带防抖与自愈恢复) */
     if (adc_val <= STRAIN_ADC_OPEN_LOW_TH || adc_val >= STRAIN_ADC_OPEN_HIGH_TH) {
         if (hs->stuck_extreme_cnt < 255U) hs->stuck_extreme_cnt++;
         if (hs->stuck_extreme_cnt >= STRAIN_FAULT_DEBOUNCE_CNT) {
@@ -219,7 +221,7 @@ uint8_t Strains_CheckFaults(Strains_HandleTypeDef *hs, uint16_t adc_val)
         if (hs->stuck_extreme_cnt > 0) hs->stuck_extreme_cnt--;
     }
 
-    /* 2. 信号受力满量程溢出饱和检测 */
+    /* 2. 信号受力满量程溢出饱和检测 (带防抖与自愈恢复) */
     if ((adc_val > STRAIN_ADC_OPEN_LOW_TH && adc_val <= STRAIN_ADC_SAT_LOW_TH) ||
         (adc_val >= STRAIN_ADC_SAT_HIGH_TH && adc_val < STRAIN_ADC_OPEN_HIGH_TH)) {
         if (hs->saturate_cnt < 255U) hs->saturate_cnt++;
@@ -242,7 +244,10 @@ uint8_t Strains_CheckFaults(Strains_HandleTypeDef *hs, uint16_t adc_val)
 
 void Strains_Process(void) {
     uint8_t f1 = Strains_CheckFaults(&hstrains1, strain1_val);
-    uint8_t f2 = Strains_CheckFaults(&hstrains2, strain2_val);
+    uint8_t f2 = 0U;
+    if (hstrains2_connected) {
+        f2 = Strains_CheckFaults(&hstrains2, strain2_val);
+    }
     
     g_strain_fault_status = (f1 & 0x0F) | ((f2 & 0x0F) << 4);
 
@@ -250,7 +255,7 @@ void Strains_Process(void) {
     if (!(f1 & (STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL))) {
         Strains_Update(&hstrains1, strain1_val);
     }
-    if (!(f2 & (STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL))) {
+    if (hstrains2_connected && !(f2 & (STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL))) {
         Strains_Update(&hstrains2, strain2_val);
     }
 }
@@ -306,6 +311,8 @@ void Strains_Hardware_Calibrate(void)
     dac1_value = dac_mid;
     HAL_DAC_SetValue(&hdac1, DAC_CHANNEL_1, DAC_ALIGN_12B_R, dac1_value);
     HAL_Delay(30);
+    hstrains1.zero_offset = (float)strain1_val;
+    hstrains2.zero_offset = (float)strain2_val;
 
     /* ------------------------------------------------------------------ */
     /* 校准: ADC2 (应变片 2)                                            */
@@ -319,34 +326,53 @@ void Strains_Hardware_Calibrate(void)
     HAL_Delay(30);
     uint16_t adc2_v2 = strain2_val;
 
-    int8_t polarity2 = (adc2_v2 > adc2_v1) ? 1 : -1;
+    /* 检测通道2是否有有效传感器物理接入：若两端极值接近轨且对DAC调节完全无响应，说明未焊接/未连接S2 */
+    int16_t adc2_diff = (int16_t)adc2_v2 - (int16_t)adc2_v1;
+    if (adc2_diff < 0) adc2_diff = -adc2_diff;
 
-    /* 2. 依据自适应极性执行 12 次二分法搜索 */
-    dac_lo  = 0;
-    dac_hi  = 4095;
-    dac_mid = 2048;
-
-    for (int i = 0; i < 12; i++)
+    if (adc2_diff < 15 && (adc2_v1 <= STRAIN_ADC_OPEN_LOW_TH || adc2_v1 >= STRAIN_ADC_OPEN_HIGH_TH))
     {
-        HAL_DAC_SetValue(&hdac1, DAC_CHANNEL_1, DAC_ALIGN_12B_R, dac_mid);
-        HAL_Delay(30);
-
-        if (polarity2 == 1)
-        {
-            /* 同相特性: DAC 增大 -> ADC 增大。ADC 偏高时应调小 DAC */
-            if (strain2_val > TARGET) dac_hi = dac_mid;
-            else dac_lo = dac_mid;
-        }
-        else
-        {
-            /* 反相特性: DAC 增大 -> ADC 减小。ADC 偏高时应调大 DAC */
-            if (strain2_val > TARGET) dac_lo = dac_mid;
-            else dac_hi = dac_mid;
-        }
-        
-        dac_mid = (dac_lo + dac_hi) / 2;
+        /* S2 未接入物理应变片，标记禁用，不执行二分搜索，不报断路故障 */
+        hstrains2_connected = 0;
+        hstrains2.fault_status = STRAIN_FAULT_NONE;
+        dac2_value = dac1_value;
+        hstrains2.zero_offset = 0.0f;
     }
-    dac2_value = dac_mid;
+    else
+    {
+        hstrains2_connected = 1;
+        int8_t polarity2 = (adc2_v2 > adc2_v1) ? 1 : -1;
+
+        /* 2. 依据自适应极性执行 12 次二分法搜索 */
+        dac_lo  = 0;
+        dac_hi  = 4095;
+        dac_mid = 2048;
+
+        for (int i = 0; i < 12; i++)
+        {
+            HAL_DAC_SetValue(&hdac1, DAC_CHANNEL_1, DAC_ALIGN_12B_R, dac_mid);
+            HAL_Delay(30);
+
+            if (polarity2 == 1)
+            {
+                /* 同相特性: DAC 增大 -> ADC 增大。ADC 偏高时应调小 DAC */
+                if (strain2_val > TARGET) dac_hi = dac_mid;
+                else dac_lo = dac_mid;
+            }
+            else
+            {
+                /* 反相特性: DAC 增大 -> ADC 减小。ADC 偏高时应调大 DAC */
+                if (strain2_val > TARGET) dac_lo = dac_mid;
+                else dac_hi = dac_mid;
+            }
+            
+            dac_mid = (dac_lo + dac_hi) / 2;
+        }
+        dac2_value = dac_mid;
+        HAL_DAC_SetValue(&hdac1, DAC_CHANNEL_1, DAC_ALIGN_12B_R, dac2_value);
+        HAL_Delay(30);
+        hstrains2.zero_offset = (float)strain2_val;
+    }
 
     /* ------------------------------------------------------------------ */
     /* 校准完成，预设为 ADC1 基准并开启中断动态乒乓切换                   */
@@ -354,26 +380,14 @@ void Strains_Hardware_Calibrate(void)
     HAL_DAC_SetValue(&hdac1, DAC_CHANNEL_1, DAC_ALIGN_12B_R, dac1_value);
     HAL_Delay(30);
 
-    /* 校验 DAC 调零是否在逼近极限情况下仍失衡，或 ADC 处于轨饱和极端 (判定电桥断路或硬件失调) */
-    if ((dac1_value <= 30 || dac1_value >= 4065) && 
-        (strain1_val < 1748 || strain1_val > 2348)) {
-        hstrains1.fault_status |= (STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL);
-        g_strain_fault_status |= (STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL);
-        g_strain_fault_just_triggered = 1U;
-    }
+    /* 仅校验 ADC 是否处于极端轨饱和 (判定电桥断路或硬件短路) */
     if (strain1_val <= STRAIN_ADC_OPEN_LOW_TH || strain1_val >= STRAIN_ADC_OPEN_HIGH_TH) {
         hstrains1.fault_status |= (STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL);
         g_strain_fault_status |= (STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL);
         g_strain_fault_just_triggered = 1U;
     }
 
-    if ((dac2_value <= 30 || dac2_value >= 4065) && 
-        (strain2_val < 1748 || strain2_val > 2348)) {
-        hstrains2.fault_status |= (STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL);
-        g_strain_fault_status |= ((STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL) << 4);
-        g_strain_fault_just_triggered = 1U;
-    }
-    if (strain2_val <= STRAIN_ADC_OPEN_LOW_TH || strain2_val >= STRAIN_ADC_OPEN_HIGH_TH) {
+    if (hstrains2_connected && (strain2_val <= STRAIN_ADC_OPEN_LOW_TH || strain2_val >= STRAIN_ADC_OPEN_HIGH_TH)) {
         hstrains2.fault_status |= (STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL);
         g_strain_fault_status |= ((STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL) << 4);
         g_strain_fault_just_triggered = 1U;

@@ -34,6 +34,8 @@ void FaultError_Init(void)
     for (int i = 0; i < 3; i++) {
         g_FaultErrMgr.fault_cat_sensor.strain_data_valid[i] = 1U;
         g_FaultErrMgr.fault_cat_sensor.strain_sub_reason[i] = 0U;
+        g_BendNodes[i].LatestFaultCode = FAULT_CODE_NONE;
+        g_BendNodes[i].LatestErrorCode = ERR_OK;
     }
 }
 
@@ -449,6 +451,9 @@ static uint8_t Is_EntryAutoClearable(uint16_t error_code, uint16_t fault_code, F
         fault_code == FAULT_MOTOR_TEMP_WARN ||
         fault_code == FAULT_BUS_VOLTAGE_ABNORMAL ||
         fault_code == FAULT_JOINT_POS_OVERLIMIT ||
+
+
+        error_code == ERR_STRAIN_SATURATE ||
         error_code == ERR_JOINT_OUT_LIMIT) {
         return 1U;
     }
@@ -656,7 +661,7 @@ void FaultError_AutoClearIfRecovered(uint16_t error_code, uint16_t fault_code, u
         uint8_t match_fault = (fault_code != 0U && item->fault_code == fault_code);
         uint8_t match_joint = (joint_ch_id == 0U || item->joint_ch_id == joint_ch_id);
 
-        if ((match_err || match_fault) && match_joint && item->auto_clearable) {
+        if ((match_err || match_fault) && match_joint && (item->auto_clearable || error_code == ERR_STRAIN_SATURATE)) {
             /* 记录清除时间到历史日志 (3.14.5) */
             for (uint16_t h = 0; h < g_FaultErrMgr.history_total_count; h++) {
                 if (g_FaultErrMgr.history_log[h].trigger_tick == item->trigger_tick &&
@@ -722,6 +727,8 @@ uint16_t FaultError_ManualReset(uint8_t fault_source_present)
     for (int i = 0; i < 3; i++) {
         g_FaultErrMgr.fault_cat_sensor.strain_data_valid[i] = 1U;
         g_FaultErrMgr.fault_cat_sensor.strain_sub_reason[i] = 0U;
+        g_BendNodes[i].LatestFaultCode = FAULT_CODE_NONE;
+        g_BendNodes[i].LatestErrorCode = ERR_OK;
     }
     memset(&g_FaultErrMgr.fault_cat_comm,    0, sizeof(FaultCat_02_Comm_t));
     memset(&g_FaultErrMgr.fault_cat_thermal, 0, sizeof(FaultCat_03_ThermalPower_t));
@@ -759,7 +766,7 @@ void FaultError_OnCanRxMsg(uint8_t node_id, uint8_t msg_type, const uint8_t *rx_
             if (joint_id >= 1U && joint_id <= 3U) {
                 g_FaultErrMgr.fault_cat_sensor.strain_sub_reason[joint_id - 1U] = 0U;
                 g_FaultErrMgr.fault_cat_sensor.strain_data_valid[joint_id - 1U] = 1U;
-                Update_FaultCategoryStruct(FAULT_STRAIN_OPEN_SHORT, joint_id, 0U);
+
                 Update_FaultCategoryStruct(FAULT_STRAIN_ZERO_DRIFT, joint_id, 0U);
                 Update_ErrorCategoryStruct(ERR_STRAIN_DISCONNECT, joint_id, 0U);
                 Update_ErrorCategoryStruct(ERR_STRAIN_SATURATE, joint_id, 0U);
@@ -793,7 +800,7 @@ void FaultError_OnCanRxMsg(uint8_t node_id, uint8_t msg_type, const uint8_t *rx_
             if (joint_id >= 1U && joint_id <= 3U) {
                 g_FaultErrMgr.fault_cat_sensor.strain_sub_reason[joint_id - 1U] = 0U;
                 g_FaultErrMgr.fault_cat_sensor.strain_data_valid[joint_id - 1U] = 1U;
-                Update_FaultCategoryStruct(FAULT_STRAIN_OPEN_SHORT, joint_id, 0U);
+
                 Update_FaultCategoryStruct(FAULT_STRAIN_ZERO_DRIFT, joint_id, 0U);
                 Update_ErrorCategoryStruct(ERR_STRAIN_DISCONNECT, joint_id, 0U);
                 Update_ErrorCategoryStruct(ERR_STRAIN_SATURATE, joint_id, 0U);
@@ -958,14 +965,22 @@ uint8_t FaultError_CheckHallSensors(uint32_t current_tick)
             FaultError_ReportError(ERR_HALL_DISCONNECT, joint_id, 0U);
         } else {
             g_FaultErrMgr.fault_cat_sensor.hall_data_valid[i] = 1U;
-            /* 自愈恢复联动：当从机节点在线、采样正常、未上报 0x0101 且 MotorFault 无霍尔故障时，自动解除霍尔故障锁定 */
-            if (g_BendNodes[i].LatestFaultCode != FAULT_HALL_OPEN_CIRCUIT &&
-                (g_BendNodes[i].MotorFault & 0x02U) == 0U) {
-                if ((g_FaultErrMgr.fault_cat_sensor.hall_open_circuit & (1U << i)) != 0U ||
-                    g_BendNodes[i].LatestErrorCode == ERR_HALL_DISCONNECT) {
-                    FaultError_ClearHallFaultOnZeroing(joint_id);
-                }
-            }
+            /* 自愈恢复联动：当从机节点在线、采样正常、未上报 0x0101 且 MotorFault 无霍尔故障时，自动解除霍尔故障锁定 */
+
+            if (g_BendNodes[i].LatestFaultCode != FAULT_HALL_OPEN_CIRCUIT &&
+
+                (g_BendNodes[i].MotorFault & 0x02U) == 0U) {
+
+                if ((g_FaultErrMgr.fault_cat_sensor.hall_open_circuit & (1U << i)) != 0U ||
+
+                    g_BendNodes[i].LatestErrorCode == ERR_HALL_DISCONNECT) {
+
+                    FaultError_ClearHallFaultOnZeroing(joint_id);
+
+                }
+
+            }
+
         }
     }
 
@@ -1031,13 +1046,20 @@ uint8_t FaultError_CheckHallSensors(uint32_t current_tick)
             FaultError_ReportError(ERR_HALL_DISCONNECT, joint_id, 0U);
         } else {
             g_FaultErrMgr.fault_cat_sensor.hall_data_valid[mgr_idx] = 1U;
-            /* 自愈恢复联动：当侧摆节点在线、采样正常且未上报 0x0101 故障时，自动解除霍尔故障锁定 */
-            if (g_WaveNodes[i].LatestFaultCode != FAULT_HALL_OPEN_CIRCUIT) {
-                if ((g_FaultErrMgr.fault_cat_sensor.hall_open_circuit & (1U << mgr_idx)) != 0U ||
-                    g_WaveNodes[i].LatestErrorCode == ERR_HALL_DISCONNECT) {
-                    FaultError_ClearHallFaultOnZeroing(joint_id);
-                }
-            }
+            /* 自愈恢复联动：当侧摆节点在线、采样正常且未上报 0x0101 故障时，自动解除霍尔故障锁定 */
+
+            if (g_WaveNodes[i].LatestFaultCode != FAULT_HALL_OPEN_CIRCUIT) {
+
+                if ((g_FaultErrMgr.fault_cat_sensor.hall_open_circuit & (1U << mgr_idx)) != 0U ||
+
+                    g_WaveNodes[i].LatestErrorCode == ERR_HALL_DISCONNECT) {
+
+                    FaultError_ClearHallFaultOnZeroing(joint_id);
+
+                }
+
+            }
+
         }
     }
 
@@ -1110,7 +1132,8 @@ uint8_t FaultError_CheckStrainSensors(uint32_t current_tick)
 
         /* 1. 检查下位机主动上报的故障码和错误码 */
         if (g_BendNodes[i].LatestFaultCode == FAULT_STRAIN_OPEN_SHORT ||
-            g_BendNodes[i].LatestErrorCode == ERR_STRAIN_DISCONNECT) {
+            g_BendNodes[i].LatestErrorCode == ERR_STRAIN_DISCONNECT ||
+            ((g_FaultErrMgr.fault_cat_sensor.strain_open_short & (1U << i)) != 0U)) {
             is_disconnect = 1U;
             sub_reason |= 0x01U;
         }
@@ -1123,14 +1146,12 @@ uint8_t FaultError_CheckStrainSensors(uint32_t current_tick)
             sub_reason |= 0x04U;
         }
 
-        /* 2. 主控端双重校验：当节点在线时，检查反馈的 Strain1 / Strain2 原始采样值 */
+        /* 2. 主控端双重校验：当节点在线时，检查反馈的主应变片 S1 采样值 */
         if (g_BendNodes[i].LastUpdateTick != 0U && (current_tick - g_BendNodes[i].LastUpdateTick <= 2000U)) {
             int16_t s1 = g_BendNodes[i].Strain1;
-            int16_t s2 = g_BendNodes[i].Strain2;
             int16_t abs_s1 = (s1 >= 0) ? s1 : -s1;
-            int16_t abs_s2 = (s2 >= 0) ? s2 : -s2;
 
-            if (abs_s1 >= 3800 || (i != 2U && abs_s2 >= 3800)) {
+            if (abs_s1 >= 3800) {
                 if (s_strain_saturate_cnt[i] < 20U) s_strain_saturate_cnt[i]++;
                 if (s_strain_saturate_cnt[i] >= 10U) {
                     is_saturate = 1U;
@@ -1138,6 +1159,11 @@ uint8_t FaultError_CheckStrainSensors(uint32_t current_tick)
                 }
             } else {
                 s_strain_saturate_cnt[i] = 0U;
+                /* 仅解除暂态饱和告警；FAULT_STRAIN_OPEN_SHORT 属于硬件严重故障，禁止单凭采样值自动抹除 */
+                if (g_BendNodes[i].LatestErrorCode == ERR_STRAIN_SATURATE) {
+                    g_BendNodes[i].LatestErrorCode = ERR_OK;
+                    is_saturate = 0U;
+                }
             }
         }
 
@@ -1156,11 +1182,12 @@ uint8_t FaultError_CheckStrainSensors(uint32_t current_tick)
             g_FaultErrMgr.fault_cat_sensor.strain_sub_reason[i] |= sub_reason;
             FaultError_ReportFault(FAULT_STRAIN_ZERO_DRIFT, joint_id, 0U);
         } else {
-            /* 若当前无断线与饱和故障，恢复数据有效性并清除可自愈错误 */
+            /* 若当前无断线与饱和故障，恢复数据有效性并清除可自愈错误 (BR-GL-065: 仅饱和警告可自愈) */
             g_FaultErrMgr.fault_cat_sensor.strain_data_valid[i] = 1U;
             g_FaultErrMgr.fault_cat_sensor.strain_sub_reason[i] = 0U;
-            if ((g_FaultErrMgr.fault_cat_sensor.strain_open_short & (1U << i)) == 0U) {
+            if ((g_FaultErrMgr.err_cat_sensor.strain_saturate & (1U << i)) != 0U) {
                 Update_ErrorCategoryStruct(ERR_STRAIN_SATURATE, joint_id, 0U);
+                FaultError_AutoClearIfRecovered(ERR_STRAIN_SATURATE, 0U, joint_id);
             }
         }
     }
@@ -1236,8 +1263,8 @@ void FaultError_ClearNonFatalFaults(void)
     for (uint8_t i = 0; i < g_FaultErrMgr.active_count; ) {
         Fault_Snapshot_Log_t *item = &g_FaultErrMgr.active_list[i];
 
-        /* 非严重故障等级: FAULT_LEVEL_WARN(1) 或 非锁定型 FAULT(2) */
-        if (item->fault_level < FAULT_LEVEL_FATAL) {
+        /* 非严重故障等级: FAULT_LEVEL_WARN(1) 或 非锁定型 FAULT(2)，或显式清故障指令解除 FAULT_STRAIN_OPEN_SHORT */
+        if (item->fault_level < FAULT_LEVEL_FATAL || item->fault_code == FAULT_STRAIN_OPEN_SHORT) {
             /* 记录历史快照清除时间戳 */
             for (uint16_t h = 0; h < g_FaultErrMgr.history_total_count; h++) {
                 if (g_FaultErrMgr.history_log[h].trigger_tick == item->trigger_tick &&
@@ -1250,6 +1277,16 @@ void FaultError_ClearNonFatalFaults(void)
             /* 清除大类结构体中的对应项 */
             Update_ErrorCategoryStruct(item->error_code, item->joint_ch_id, 0U);
             Update_FaultCategoryStruct(item->fault_code, item->joint_ch_id, 0U);
+
+            if (item->joint_ch_id >= 1U && item->joint_ch_id <= 3U) {
+                uint8_t idx = item->joint_ch_id - 1U;
+                if (item->fault_code == FAULT_STRAIN_OPEN_SHORT || item->error_code == ERR_STRAIN_DISCONNECT) {
+                    g_BendNodes[idx].LatestFaultCode = FAULT_CODE_NONE;
+                    g_BendNodes[idx].LatestErrorCode = ERR_OK;
+                    g_FaultErrMgr.fault_cat_sensor.strain_data_valid[idx] = 1U;
+                    g_FaultErrMgr.fault_cat_sensor.strain_sub_reason[idx] = 0U;
+                }
+            }
 
             /* 从激活列表移除 */
             for (uint8_t k = i; k + 1U < g_FaultErrMgr.active_count; k++) {

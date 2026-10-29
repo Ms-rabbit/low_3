@@ -1,0 +1,7 @@
+*** Using Compiler 'V6.22', folder: 'D:\Keil_v5\ARM\ARMCLANG\Bin'
+Build target 'low_master'
+compiling fault_error.c...
+linking...
+Program Size: Code=97132 RO-data=1056 RW-data=544 ZI-data=18496  
+"low_master\low_master.axf" - 0 Error(s), 0 Warning(s).
+Build Time Elapsed:  00:00:01

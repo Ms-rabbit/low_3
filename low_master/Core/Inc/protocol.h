@@ -54,6 +54,15 @@ extern "C" {
 
 #define PARAM_ID_STRAIN_ZERO_OFFSET 0x30 /* 应变片零点基线 Offset (count) */
 #define PARAM_ID_STRAIN_SCALE       0x31 /* 应变片力标定系数 (0.0001 N/ct, 默认 85) */
+#define PARAM_ID_STRAIN_CALIB_J1_S1 0x32 /* J1 应变片 S1 上电标定值 (低16位:100次采样基准ADC, 高16位:DAC补偿值) */
+#define PARAM_ID_STRAIN_CALIB_J1_S2 0x33 /* J1 应变片 S2 上电标定值 (低16位:100次采样基准ADC, 高16位:DAC补偿值) */
+#define PARAM_ID_STRAIN_CALIB_J2_S1 0x34 /* J2 应变片 S1 上电标定值 (低16位:100次采样基准ADC, 高16位:DAC补偿值) */
+#define PARAM_ID_STRAIN_CALIB_J2_S2 0x35 /* J2 应变片 S2 上电标定值 (低16位:100次采样基准ADC, 高16位:DAC补偿值) */
+#define PARAM_ID_STRAIN_CALIB_J3_S1 0x36 /* J3 应变片 S1 上电标定值 (低16位:100次采样基准ADC, 高16位:DAC补偿值) */
+#define PARAM_ID_STRAIN_CALIB_J3_S2 0x37 /* J3 应变片 S2 上电标定值 (低16位:100次采样基准ADC, 高16位:DAC补偿值) */
+
+#define CALIB_TYPE_HALL_ZERO        0x01 /* 霍尔机械零点标定 */
+#define CALIB_TYPE_STRAIN_TARE      0x02 /* 应变片100次采样去皮基准标定 */
 
 #define PARAM_ID_HALL_ZERO_J1       0x40 /* J1 霍尔绝对零位偏置 */
 #define PARAM_ID_HALL_ZERO_J2       0x41 /* J2 霍尔绝对零位偏置 */
@@ -333,6 +342,8 @@ extern volatile uint16_t g_telemetry_period_ms;
 /** 置零指令触发标志与目标节点 (由USB接收置位，主循环/运动规划任务读取并清零) */
 extern volatile uint8_t g_zero_calib_trigger;
 extern volatile uint8_t g_zero_calib_node;
+extern volatile uint8_t g_strain_tare_trigger;
+extern volatile uint8_t g_strain_tare_node;
 
 /** 使能控制序列与独立关节使能状态 */
 extern volatile uint32_t g_sys_ctrl_seq;

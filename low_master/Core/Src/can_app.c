@@ -12,6 +12,7 @@ WaveNode_t g_WaveNodes[MAX_WAVE_NODES];
 BendNode_t g_BendNodes[MAX_BEND_NODES];
 NodeVersionInfo_t g_node_version_table[6] = {0};
 volatile uint8_t g_version_push_pending_mask = 0;
+volatile uint8_t g_strain_calib_push_pending_mask = 0;
 
 // 主机端 CAN 滤波器配置和启动
 void CAN_App_Host_Init(void)
@@ -159,6 +160,26 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
                                 memcpy(&g_BendNodes[idx].MotorVel, &RxData[11], 4);
                                 memcpy(&g_BendNodes[idx].MotorTqe, &RxData[15], 4);
                                 
+                                // 提取应变片上电/去皮 100 次采样基准 ADC 值与 DAC 拉低补偿值
+                                uint16_t z1 = (uint16_t)RxData[1] | ((uint16_t)RxData[2] << 8);
+                                uint16_t z2 = (uint16_t)RxData[3] | ((uint16_t)RxData[4] << 8);
+                                uint16_t d1 = (uint16_t)RxData[5] | ((uint16_t)RxData[6] << 8);
+                                uint16_t d2 = (uint16_t)RxData[19] | ((uint16_t)RxData[20] << 8);
+                                if (z1 != 0 || d1 != 0) {
+                                    if (z1 != g_BendNodes[idx].Strain1ZeroOffset || d1 != g_BendNodes[idx].Strain1Dac) {
+                                        g_BendNodes[idx].Strain1ZeroOffset = z1;
+                                        g_BendNodes[idx].Strain1Dac        = d1;
+                                        g_strain_calib_push_pending_mask  |= (uint8_t)(1U << (idx * 2));
+                                    }
+                                }
+                                if (z2 != 0 || d2 != 0) {
+                                    if (z2 != g_BendNodes[idx].Strain2ZeroOffset || d2 != g_BendNodes[idx].Strain2Dac) {
+                                        g_BendNodes[idx].Strain2ZeroOffset = z2;
+                                        g_BendNodes[idx].Strain2Dac        = d2;
+                                        g_strain_calib_push_pending_mask  |= (uint8_t)(1U << (idx * 2 + 1));
+                                    }
+                                }
+
                                 // 提取故障码
                                 g_BendNodes[idx].MotorFault = RxData[21];
                                 
@@ -676,6 +697,27 @@ void CAN_Query_Node_Fault(uint8_t node_id, uint8_t msg_type)
 /* ============================================================
  * 节点版本与参数配置同步接口
  * ============================================================ */
+void CAN_SendStrainTare(uint8_t target_node)
+{
+    FDCAN_TxHeaderTypeDef TxHeader;
+    uint8_t TxData[1] = {0x04}; /* SUBCMD_STRAIN_TARE_100 */
+    uint8_t dev_id = (target_node >= 1 && target_node <= 3) ? target_node : 0;
+
+    TxHeader.Identifier = MAKE_CAN_ID(CAN_DIR_HOST_TO_BOARD, MSG_TYPE_VERSION_PARAM, 0, 0, dev_id);
+    TxHeader.IdType = FDCAN_STANDARD_ID;
+    TxHeader.TxFrameType = FDCAN_DATA_FRAME;
+    TxHeader.DataLength = FDCAN_DLC_BYTES_1;
+    TxHeader.ErrorStateIndicator = FDCAN_ESI_ACTIVE;
+    TxHeader.BitRateSwitch = FDCAN_BRS_ON;
+    TxHeader.FDFormat = FDCAN_FD_CAN;
+    TxHeader.TxEventFifoControl = FDCAN_NO_TX_EVENTS;
+    TxHeader.MessageMarker = 0;
+
+    uint32_t wait_count = FDCAN_TX_WAIT_TIMEOUT;
+    while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan2) == 0) && (--wait_count > 0)) { __NOP(); }
+    HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan2, &TxHeader, TxData);
+}
+
 void CAN_SendVersionQuery(uint8_t target_node)
 {
     FDCAN_TxHeaderTypeDef TxHeader;

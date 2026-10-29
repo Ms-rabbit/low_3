@@ -761,6 +761,15 @@ void StartMotionPlanTask(void *argument)
       uint32_t current_tick = osKernelGetTickCount();
 
       // ==========================================
+      // 处理 USB 下发的应变片 100 次采样去皮基准标定指令
+      // ==========================================
+      if (g_strain_tare_trigger) {
+          uint8_t tare_node = g_strain_tare_node;
+          g_strain_tare_trigger = 0;
+          CAN_SendStrainTare(tare_node);
+      }
+
+      // ==========================================
       // 处理 USB 下发的绝对角度置零指令
       // ==========================================
       if (g_zero_calib_trigger) {
@@ -1048,8 +1057,10 @@ void StartMotionPlanTask(void *argument)
                   float actual_bend = (float)g_sys_feedback.cur_p[i] / 100.0f;
                   (void)actual_bend;
 
-                  // 软件限位防线：超限拒绝执行运动指令 [-45.0°, +45.0°]
-                  if (target_bend < JOINT_BEND_MIN_LIMIT_DEG || target_bend > JOINT_BEND_MAX_LIMIT_DEG) {
+                  // 软件限位防线：使用可配置限位参数 (默认 [-45.0°, +45.0°])
+                  float bend_min_deg = (float)g_joint_min_limit_0_01deg[i] / 100.0f;
+                  float bend_max_deg = (float)g_joint_max_limit_0_01deg[i] / 100.0f;
+                  if (target_bend < bend_min_deg || target_bend > bend_max_deg) {
                       continue;
                   }
 
@@ -1112,8 +1123,10 @@ void StartMotionPlanTask(void *argument)
                   float actual_wave = (float)g_sys_feedback.cur_p[3 + i] / 100.0f;
                   (void)actual_wave;
 
-                  // 软件限位防线：超限拒绝执行运动指令 [-40.0°, +90.0°]
-                  if (target_wave < JOINT_WAVE_MIN_LIMIT_DEG || target_wave > JOINT_WAVE_MAX_LIMIT_DEG) {
+                  // 软件限位防线：使用可配置限位参数 (默认 [-40.0°, +90.0°])
+                  float wave_min_deg = (float)g_joint_min_limit_0_01deg[3 + i] / 100.0f;
+                  float wave_max_deg = (float)g_joint_max_limit_0_01deg[3 + i] / 100.0f;
+                  if (target_wave < wave_min_deg || target_wave > wave_max_deg) {
                       continue;
                   }
 

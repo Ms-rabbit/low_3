@@ -711,14 +711,19 @@
                                     <!-- 动作控制按钮组 (统一简约色系) -->
                                     <WrapPanel Grid.Row="1">
                                         <Button Style="{StaticResource SuccessBtn}" Content="整机使能" 
+                                                IsEnabled="{Binding IsConnected}"
                                                 Command="{Binding EnableCommand}" Margin="0,0,8,4" Padding="14,6" FontSize="12" ToolTip="使能全部关节并切入位置闭环控制"/>
                                         <Button Style="{StaticResource SecondaryBtn}" Content="整机卸力" 
+                                                IsEnabled="{Binding IsConnected}"
                                                 Command="{Binding DisableCommand}" Margin="0,0,8,4" Padding="14,6" FontSize="12" ToolTip="失能全部关节，电机自由卸力"/>
                                         <Button Style="{StaticResource SecondaryBtn}" Content="清除故障" 
+                                                IsEnabled="{Binding IsConnected}"
                                                 Command="{Binding ClearFaultCommand}" Margin="0,0,8,4" Padding="14,6" FontSize="12" ToolTip="清除主控故障告警状态"/>
                                         <Button Style="{StaticResource SecondaryBtn}" Content="全手标零" 
+                                                IsEnabled="{Binding IsConnected}"
                                                 Command="{Binding ZeroCalibAllCommand}" Margin="0,0,8,4" Padding="14,6" FontSize="12" ToolTip="广播校准全部关节机械零位"/>
                                         <Button Style="{StaticResource SecondaryBtn}" Content="全部归零" 
+                                                IsEnabled="{Binding IsConnected}"
                                                 Command="{Binding ResetAllTargetsToZeroCommand}" Margin="0,0,0,4" Padding="14,6" FontSize="12" ToolTip="所有关节目标位置归零 (0°)"/>
                                     </WrapPanel>
                                 </Grid>
@@ -860,16 +865,19 @@
                                                                 <!-- 右侧单轴按键组 (使能/卸力/标零) -->
                                                                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                                                                     <Button Style="{StaticResource SuccessBtn}" Content="使能" 
+                                                                            IsEnabled="{Binding DataContext.IsConnected, RelativeSource={RelativeSource AncestorType=Window}}"
                                                                             Command="{Binding DataContext.EnableJointCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                                                             CommandParameter="{Binding}"
                                                                             Padding="9,2" FontSize="11" Margin="0,0,4,0"/>
 
                                                                     <Button Style="{StaticResource SecondaryBtn}" Content="卸力" 
+                                                                            IsEnabled="{Binding DataContext.IsConnected, RelativeSource={RelativeSource AncestorType=Window}}"
                                                                             Command="{Binding DataContext.DisableJointCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                                                             CommandParameter="{Binding}"
                                                                             Padding="9,2" FontSize="11" Margin="0,0,4,0"/>
 
                                                                     <Button Style="{StaticResource SecondaryBtn}" Content="标零" 
+                                                                            IsEnabled="{Binding DataContext.IsConnected, RelativeSource={RelativeSource AncestorType=Window}}"
                                                                             Padding="8,2" FontSize="11"
                                                                             Click="OnCalibSingleJointClick" Tag="{Binding Index}"/>
                                                                 </StackPanel>
@@ -895,6 +903,7 @@
                                                                 </Grid.ColumnDefinitions>
 
                                                                 <Slider Grid.Column="0" 
+                                                                        IsEnabled="{Binding DataContext.IsConnected, RelativeSource={RelativeSource AncestorType=Window}}"
                                                                         Minimum="{Binding MinAngle}" 
                                                                         Maximum="{Binding MaxAngle}" 
                                                                         Value="{Binding TargetAngleDeg, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" 
@@ -911,6 +920,7 @@
                                                                            VerticalAlignment="Center" HorizontalAlignment="Center"/>
 
                                                                 <Button Grid.Column="2" Style="{StaticResource SecondaryBtn}" 
+                                                                        IsEnabled="{Binding DataContext.IsConnected, RelativeSource={RelativeSource AncestorType=Window}}"
                                                                         Content="0°" Padding="4,2" FontSize="11"
                                                                         Click="OnResetSingleJointClick" Tag="{Binding}" HorizontalAlignment="Center" VerticalAlignment="Center" ToolTip="目标快速归零"/>
                                                             </Grid>
@@ -1027,7 +1037,7 @@
                                         </DockPanel>
 
                                         <!-- 4 大典型手势卡片大按钮 (统一简约风格，无刺眼杂乱色彩) -->
-                                        <UniformGrid Grid.Row="1" Columns="4" Margin="0,0,0,10">
+                                        <UniformGrid Grid.Row="1" Columns="4" Margin="0,0,0,10" IsEnabled="{Binding IsConnected}">
                                             <Button Style="{StaticResource GraspCardBtn}" Margin="0,0,6,0" Command="{Binding QuickGraspReleaseCommand}">
                                                 <StackPanel HorizontalAlignment="Center">
                                                     <TextBlock Text="全部张开" FontSize="13" FontWeight="Bold" Foreground="{StaticResource TextPrimary}" HorizontalAlignment="Center"/>
@@ -1055,7 +1065,7 @@
                                         </UniformGrid>
 
                                         <!-- 抓取动态参数配置 (速度与限力) -->
-                                        <Border Grid.Row="2" Background="#F8FAFC" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="6" Padding="12,8">
+                                        <Border Grid.Row="2" Background="#F8FAFC" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="6" Padding="12,8" IsEnabled="{Binding IsConnected}">
                                             <Grid>
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*"/>
@@ -1700,7 +1710,7 @@
                                                 <TextBlock Text="{Binding RawS1J3, StringFormat='J3-S1: {0} cts'}" Foreground="#D97706" FontWeight="SemiBold" FontSize="11" Margin="0,0,12,0"/>
                                                 <TextBlock Text="{Binding RawS2J3, StringFormat='J3-S2: {0} cts'}" Foreground="#F59E0B" FontWeight="SemiBold" FontSize="11" Margin="0,0,12,0"/>
                                             </StackPanel>
-                                            <TextBlock DockPanel.Dock="Right" Text="下位机去皮滤波后原始应变计数值 | 零基线" Foreground="#64748B" FontSize="11" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                            <TextBlock DockPanel.Dock="Right" Text="{Binding StrainBaselineSummaryText}" Foreground="#2563EB" FontWeight="SemiBold" FontSize="11" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                                         </DockPanel>
                                     </Border>
                                 </Grid>
@@ -1948,8 +1958,10 @@
                                 <Button Style="{StaticResource SecondaryBtn}" Content="📈 悬浮波形小框" 
                                         Margin="0,0,0,8" Click="OnToggleMiniWaveformClick"/>
                                 <Button Style="{StaticResource PrimaryBtn}" Content="🚀 启动往复测试" 
+                                        IsEnabled="{Binding IsConnected}"
                                         Command="{Binding StartAutoBendCommand}" Margin="0,0,0,8"/>
                                 <Button Style="{StaticResource SecondaryBtn}" Content="🛑 停止测试" 
+                                        IsEnabled="{Binding IsConnected}"
                                         Command="{Binding StopAutoBendCommand}"/>
                             </StackPanel>
                         </Border>
@@ -2176,7 +2188,7 @@
                                         </StackPanel>
                                     </Border>
 
-                                    <!-- ③ 应变片传感器标定 -->
+                                    <!-- ③ 应变片传感器标定 (上电自动采样100次DAC拉低基准ADC值 & 力标定系数 Scale) -->
                                     <Border Background="#F8FAFC" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="6" Padding="12,10" Margin="0,0,0,10">
                                         <StackPanel>
                                             <Grid Margin="0,0,0,8">
@@ -2184,19 +2196,34 @@
                                                     <ColumnDefinition Width="*"/>
                                                     <ColumnDefinition Width="Auto"/>
                                                 </Grid.ColumnDefinitions>
-                                                <TextBlock Grid.Column="0" VerticalAlignment="Center" Text="3️⃣ 指尖应变片传感器标定 (零点基线 Offset 与力标定系数 Scale)" FontWeight="Bold" FontSize="12" Foreground="{StaticResource TextPrimary}"/>
-                                                <Button Grid.Column="1" HorizontalAlignment="Right" Style="{StaticResource PrimaryBtn}" Content="下发应变片标定" Command="{Binding ApplyStrainCalibCommand}" Padding="12,3" FontSize="10.5"/>
+                                                <TextBlock Grid.Column="0" VerticalAlignment="Center" Text="3️⃣ 指尖应变片传感器标定 (上电 100 次采样 DAC 拉低恢复基准 ADC 值 &amp; 力标定系数 Scale)" FontWeight="Bold" FontSize="12" Foreground="{StaticResource TextPrimary}"/>
+                                                <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
+                                                    <Button Style="{StaticResource SecondaryBtn}" Content="🔄 重新采样基准 (100次)" Command="{Binding QuickStrainTareAllCommand}" Padding="10,3" FontSize="10.5" Margin="0,0,8,0"/>
+                                                    <Button Style="{StaticResource PrimaryBtn}" Content="下发力标定系数" Command="{Binding ApplyStrainCalibCommand}" Padding="12,3" FontSize="10.5"/>
+                                                </StackPanel>
                                             </Grid>
-                                            <UniformGrid Columns="2">
-                                                <StackPanel Margin="0,0,12,0">
-                                                    <TextBlock Text="零点基线 Offset (count)" FontSize="10.5" Foreground="{StaticResource TextSecondary}"/>
-                                                    <TextBox Text="{Binding StrainZeroOffset, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Height="26" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" FontSize="11" Margin="0,2,0,0"/>
+                                            <UniformGrid Columns="4" Margin="0,0,0,6">
+                                                <StackPanel Margin="0,0,8,0">
+                                                    <TextBlock Text="J1 (拇指) S1 / S2 上电基准" FontSize="10.5" Foreground="{StaticResource TextSecondary}"/>
+                                                    <TextBox Text="{Binding StrainCalibJ1S1Text, Mode=OneWay}" IsReadOnly="True" Background="#F1F5F9" Foreground="#334155" Height="24" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" FontSize="10.5" Margin="0,2,0,2"/>
+                                                    <TextBox Text="{Binding StrainCalibJ1S2Text, Mode=OneWay}" IsReadOnly="True" Background="#F1F5F9" Foreground="#334155" Height="24" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" FontSize="10.5"/>
+                                                </StackPanel>
+                                                <StackPanel Margin="0,0,8,0">
+                                                    <TextBlock Text="J2 (食指) S1 / S2 上电基准" FontSize="10.5" Foreground="{StaticResource TextSecondary}"/>
+                                                    <TextBox Text="{Binding StrainCalibJ2S1Text, Mode=OneWay}" IsReadOnly="True" Background="#F1F5F9" Foreground="#334155" Height="24" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" FontSize="10.5" Margin="0,2,0,2"/>
+                                                    <TextBox Text="{Binding StrainCalibJ2S2Text, Mode=OneWay}" IsReadOnly="True" Background="#F1F5F9" Foreground="#334155" Height="24" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" FontSize="10.5"/>
+                                                </StackPanel>
+                                                <StackPanel Margin="0,0,8,0">
+                                                    <TextBlock Text="J3 (中指) S1 / S2 上电基准" FontSize="10.5" Foreground="{StaticResource TextSecondary}"/>
+                                                    <TextBox Text="{Binding StrainCalibJ3S1Text, Mode=OneWay}" IsReadOnly="True" Background="#F1F5F9" Foreground="#334155" Height="24" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" FontSize="10.5" Margin="0,2,0,2"/>
+                                                    <TextBox Text="{Binding StrainCalibJ3S2Text, Mode=OneWay}" IsReadOnly="True" Background="#F1F5F9" Foreground="#334155" Height="24" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" FontSize="10.5"/>
                                                 </StackPanel>
                                                 <StackPanel>
                                                     <TextBlock Text="力标定系数 Scale (x0.0001 N/ct，默认85)" FontSize="10.5" Foreground="{StaticResource TextSecondary}"/>
-                                                    <TextBox Text="{Binding StrainScaleFactor, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Height="26" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" FontSize="11" Margin="0,2,0,0"/>
+                                                    <TextBox Text="{Binding StrainScaleFactor, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Height="50" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" FontSize="12" FontWeight="SemiBold" Margin="0,2,0,0"/>
                                                 </StackPanel>
                                             </UniformGrid>
+                                            <TextBlock Text="• 标定说明: 每次上电自动由硬件 DAC 拉低使 ADC 恢复至基准区间，并连续采样 100 次求平均得出基准 ADC 值，以此基准值进行实时测力计算（无需手动写入 Offset 与 EKF Q/R）。" Foreground="#64748B" FontSize="10.5"/>
                                         </StackPanel>
                                     </Border>
 
@@ -2236,41 +2263,6 @@
                                         </StackPanel>
                                     </Border>
 
-                                    <!-- ⑤ 动态滤波与 TinyEKF 协方差 -->
-                                    <Border Background="#F8FAFC" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="6" Padding="12,10" Margin="0,0,0,10">
-                                        <StackPanel>
-                                            <Grid Margin="0,0,0,8">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*"/>
-                                                    <ColumnDefinition Width="Auto"/>
-                                                </Grid.ColumnDefinitions>
-                                                <TextBlock Grid.Column="0" VerticalAlignment="Center" Text="5️⃣ 动态滤波与 TinyEKF 协方差 (一阶滤波系数与噪声协方差)" FontWeight="Bold" FontSize="12" Foreground="{StaticResource TextPrimary}"/>
-                                                <Button Grid.Column="1" HorizontalAlignment="Right" Style="{StaticResource PrimaryBtn}" Content="下发滤波参数" Command="{Binding ApplyFilterParamsCommand}" Padding="12,3" FontSize="10.5"/>
-                                            </Grid>
-                                            <UniformGrid Columns="5">
-                                                <StackPanel Margin="0,0,8,0">
-                                                    <TextBlock Text="侧摆 Alpha (x0.01)" FontSize="10.5" Foreground="{StaticResource TextSecondary}"/>
-                                                    <TextBox Text="{Binding FilterAlphaWave, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Height="26" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" FontSize="11" Margin="0,2,0,0"/>
-                                                </StackPanel>
-                                                <StackPanel Margin="0,0,8,0">
-                                                    <TextBlock Text="弯曲 Alpha (x0.01)" FontSize="10.5" Foreground="{StaticResource TextSecondary}"/>
-                                                    <TextBox Text="{Binding FilterAlphaKth, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Height="26" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" FontSize="11" Margin="0,2,0,0"/>
-                                                </StackPanel>
-                                                <StackPanel Margin="0,0,8,0">
-                                                    <TextBlock Text="温度 Alpha (x0.01)" FontSize="10.5" Foreground="{StaticResource TextSecondary}"/>
-                                                    <TextBox Text="{Binding FilterAlphaTemp, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Height="26" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" FontSize="11" Margin="0,2,0,0"/>
-                                                </StackPanel>
-                                                <StackPanel Margin="0,0,8,0">
-                                                    <TextBlock Text="TinyEKF Q (x0.001)" FontSize="10.5" Foreground="{StaticResource TextSecondary}"/>
-                                                    <TextBox Text="{Binding FilterEkfQ, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Height="26" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" FontSize="11" Margin="0,2,0,0"/>
-                                                </StackPanel>
-                                                <StackPanel>
-                                                    <TextBlock Text="TinyEKF R (x0.01)" FontSize="10.5" Foreground="{StaticResource TextSecondary}"/>
-                                                    <TextBox Text="{Binding FilterEkfR, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Height="26" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" FontSize="11" Margin="0,2,0,0"/>
-                                                </StackPanel>
-                                            </UniformGrid>
-                                        </StackPanel>
-                                    </Border>
 
                                     <!-- 存储与掉电保存技术说明 -->
                                     <Border Background="#F1F5F9" CornerRadius="6" Padding="12,8">

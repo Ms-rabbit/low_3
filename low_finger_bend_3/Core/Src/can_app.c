@@ -167,19 +167,21 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
                         int32_t val = (int32_t)(RxData[2] | (RxData[3] << 8) | (RxData[4] << 16) | (RxData[5] << 24));
                         if (param_id == (0x40 + (CAN_DEVICE_ID - 1))) {
                             g_kth7823_offset = (uint16_t)val;
-                        } else if (param_id == 0x53) {
-                            tune_q = (float)val / 1000.0f;
-                        } else if (param_id == 0x54) {
-                            tune_r = (float)val / 100.0f;
-                        } else if (param_id == 0x31) {
-                            hstrains1.scale_factor = (float)val / 10000.0f;
-                            hstrains2.scale_factor = (float)val / 10000.0f;
                         }
                     }
                     else if (subcmd == 0x03) // 固化至本地 Flash
                     {
                         kth7823_save_zero_to_flash(g_kth7823_offset);
                         CAN_Send_Version_Report();
+                    }
+                    else if (subcmd == 0x04) // 应变片重新采样 100 次标定基准值 (Tare)
+                    {
+                        if (!(hstrains1.fault_status & (STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL))) {
+                            Strains_StartTare(&hstrains1, 100);
+                        }
+                        if (!(hstrains2.fault_status & (STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL))) {
+                            Strains_StartTare(&hstrains2, 100);
+                        }
                     }
                 }
             }
@@ -294,6 +296,20 @@ void CAN_Send_Motor_State_FB(void)
     TxHeader.MessageMarker = 0;
 
     TxData[0] = 0x28; // TINT32 特征头
+
+    /* 附带上电/去皮 100 次采样得出的 ADC 基准值与 DAC 拉低补偿值，供主控与上位机观测 */
+    uint16_t z1 = (uint16_t)(hstrains1.zero_offset + 0.5f);
+    uint16_t z2 = (uint16_t)(hstrains2.zero_offset + 0.5f);
+    uint16_t d1 = (uint16_t)dac1_value;
+    uint16_t d2 = (uint16_t)dac2_value;
+    TxData[1]  = (uint8_t)(z1 & 0xFF);
+    TxData[2]  = (uint8_t)((z1 >> 8) & 0xFF);
+    TxData[3]  = (uint8_t)(z2 & 0xFF);
+    TxData[4]  = (uint8_t)((z2 >> 8) & 0xFF);
+    TxData[5]  = (uint8_t)(d1 & 0xFF);
+    TxData[6]  = (uint8_t)((d1 >> 8) & 0xFF);
+    TxData[19] = (uint8_t)(d2 & 0xFF);
+    TxData[20] = (uint8_t)((d2 >> 8) & 0xFF);
 
     int32_t motor_pos = 0;
     int32_t motor_vel = 0;
