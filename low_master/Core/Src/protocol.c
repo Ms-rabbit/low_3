@@ -106,6 +106,9 @@ void Protocol_Init(void)
         for (int i = 0; i < 5; i++) {
             g_cmd_buf[b].target_val[i] = 0;
         }
+        for (int i = 0; i < 3; i++) {
+            g_cmd_buf[b].target_mid[i] = 0;
+        }
     }
     g_cmd_read_idx = 0;
 
@@ -236,6 +239,12 @@ void Protocol_SendStatusFeedback(void)
     for (int i = 0; i < 5; i++) {
         payload->mag_raw[i] = fb->mag_raw[i];
     }
+
+    // 附加上行双阶段数据 (满 64 字节 HID 帧: 4B Header + 57B Ack_Status_Payload_t + 1B stage_mask + 2B CRC = 64B)
+    header->length = sizeof(Ack_Status_Payload_t) + 1; // 57 + 1 = 58 字节
+    uint8_t stage_mask = (fb->stage[0] & 1) | ((fb->stage[1] & 1) << 1) | ((fb->stage[2] & 1) << 2);
+    // 载荷末尾 Byte 57 存放 stage_mask (Bit 0..2 对应 J1..J3 控制阶段: 0=基节闭环, 1=指中蜷缩)
+    tx_buf[sizeof(Protocol_Header_t) + sizeof(Ack_Status_Payload_t)] = stage_mask;
 
     tx_len = sizeof(Protocol_Header_t) + header->length;
 
@@ -467,8 +476,9 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
                 Protocol_SendTelemetry();
                 break;
             }
-            if (length == sizeof(Cmd_TargetCtrl_Payload_t)) {
+            if (length >= sizeof(Cmd_TargetCtrl_Payload_t)) {
                 const Cmd_TargetCtrl_Payload_t *p = (const Cmd_TargetCtrl_Payload_t *)payload;
+                const Cmd_TargetCtrl_DualStage_Payload_t *p_dual = (length >= sizeof(Cmd_TargetCtrl_DualStage_Payload_t)) ? (const Cmd_TargetCtrl_DualStage_Payload_t *)payload : NULL;
 
                 /* 校验 5 个关节的目标角度是否在固件内置软件限位范围内:
                  * J1~J3 弯曲关节: [-45.00°, +45.00°] (单位 0.01°, 即 [-4500, 4500])
@@ -538,6 +548,15 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
                         g_cmd_buf[write_idx].target_val[i] = targets[i];
                     } else {
                         g_cmd_buf[write_idx].target_val[i] = g_fb_buf[g_fb_read_idx].cur_p[i];
+                    }
+                }
+                for (int i = 0; i < 3; i++) {
+                    if (p_dual != NULL) {
+                        if (i == 0) g_cmd_buf[write_idx].target_mid[0] = p_dual->target_mid0;
+                        else if (i == 1) g_cmd_buf[write_idx].target_mid[1] = p_dual->target_mid1;
+                        else if (i == 2) g_cmd_buf[write_idx].target_mid[2] = p_dual->target_mid2;
+                    } else {
+                        g_cmd_buf[write_idx].target_mid[i] = 0;
                     }
                 }
                 /* 原子发布 */

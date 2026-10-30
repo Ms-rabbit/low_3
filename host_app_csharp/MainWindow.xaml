@@ -756,8 +756,9 @@
                                                             <Grid.RowDefinitions>
                                                                 <RowDefinition Height="Auto"/> <!-- Row 0: 关节名称 + 状态徽标 + 使能/卸力/标零按键 -->
                                                                 <RowDefinition Height="Auto"/> <!-- Row 1: 感知读数行 (实测/原始采样、误差、角速度、电流、受力) -->
-                                                                <RowDefinition Height="Auto"/> <!-- Row 2: 宽大滑动条 + 目标数值 + 0° 复位 -->
-                                                                <RowDefinition Height="Auto"/> <!-- Row 3: 运动限速与平滑预设 -->
+                                                                <RowDefinition Height="Auto"/> <!-- Row 2: 宽大滑动条 (指根) + 目标数值 + 0° 复位 -->
+                                                                <RowDefinition Height="Auto"/> <!-- Row 3: 第二阶段指中蜷缩滑块 (仅弯曲指显示) -->
+                                                                <RowDefinition Height="Auto"/> <!-- Row 4: 运动限速与平滑预设 -->
                                                             </Grid.RowDefinitions>
 
                                                             <!-- Row 0: 标题、状态与动作按键 (清晰分立，绝不重叠) -->
@@ -860,6 +861,36 @@
                                                                             </TextBlock.Style>
                                                                         </TextBlock>
                                                                     </Border>
+
+                                                                    <!-- 双阶段运动状态胶囊 (阶段1: 基节闭环 / 阶段2: 指中蜷缩已介入) -->
+                                                                    <Border CornerRadius="4" Padding="6,2" Margin="0,0,6,0" VerticalAlignment="Center">
+                                                                        <Border.Style>
+                                                                            <Style TargetType="Border">
+                                                                                <Setter Property="Visibility" Value="Visible"/>
+                                                                                <Setter Property="Background" Value="#F1F5F9"/>
+                                                                                <Style.Triggers>
+                                                                                    <DataTrigger Binding="{Binding IsWaveJoint}" Value="True">
+                                                                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                                                                    </DataTrigger>
+                                                                                    <DataTrigger Binding="{Binding IsStage2Active}" Value="True">
+                                                                                        <Setter Property="Background" Value="#FEF3C7"/>
+                                                                                    </DataTrigger>
+                                                                                </Style.Triggers>
+                                                                            </Style>
+                                                                        </Border.Style>
+                                                                        <TextBlock Text="{Binding StageStatusText}" FontSize="10" FontWeight="SemiBold">
+                                                                            <TextBlock.Style>
+                                                                                <Style TargetType="TextBlock">
+                                                                                    <Setter Property="Foreground" Value="#64748B"/>
+                                                                                    <Style.Triggers>
+                                                                                        <DataTrigger Binding="{Binding IsStage2Active}" Value="True">
+                                                                                            <Setter Property="Foreground" Value="#D97706"/>
+                                                                                        </DataTrigger>
+                                                                                    </Style.Triggers>
+                                                                                </Style>
+                                                                            </TextBlock.Style>
+                                                                        </TextBlock>
+                                                                    </Border>
                                                                 </StackPanel>
 
                                                                 <!-- 右侧单轴按键组 (使能/卸力/标零) -->
@@ -925,8 +956,48 @@
                                                                         Click="OnResetSingleJointClick" Tag="{Binding}" HorizontalAlignment="Center" VerticalAlignment="Center" ToolTip="目标快速归零"/>
                                                             </Grid>
 
-                                                            <!-- Row 3: 平滑参数与快捷档位 -->
-                                                            <Border Grid.Row="3" Background="#F1F5F9" CornerRadius="6" Padding="6,3">
+                                                            <!-- Row 3: 第二阶段指中蜷缩滑块 (仅弯曲手指 J1~J3 显示) -->
+                                                            <Grid Grid.Row="3" Margin="0,0,0,6">
+                                                                <Grid.Style>
+                                                                    <Style TargetType="Grid">
+                                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                                        <Style.Triggers>
+                                                                            <DataTrigger Binding="{Binding IsWaveJoint}" Value="True">
+                                                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                                            </DataTrigger>
+                                                                        </Style.Triggers>
+                                                                    </Style>
+                                                                </Grid.Style>
+                                                                <Grid.ColumnDefinitions>
+                                                                    <ColumnDefinition Width="68"/>
+                                                                    <ColumnDefinition Width="*"/>
+                                                                    <ColumnDefinition Width="90"/>
+                                                                    <ColumnDefinition Width="34"/>
+                                                                </Grid.ColumnDefinitions>
+
+                                                                <TextBlock Grid.Column="0" Text="指中蜷缩:" Foreground="{StaticResource TextSecondary}" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center"/>
+
+                                                                <Slider Grid.Column="1" 
+                                                                        IsEnabled="{Binding DataContext.IsConnected, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                        Minimum="0" Maximum="55" 
+                                                                        Value="{Binding MidTargetAngleDeg, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" 
+                                                                        IsMoveToPointEnabled="True"
+                                                                        SmallChange="1" LargeChange="5"
+                                                                        VerticalAlignment="Center" Margin="0,0,8,0"/>
+
+                                                                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
+                                                                    <TextBlock Text="{Binding MidTargetAngleDeg, StringFormat='{}{0:F0}°'}" Foreground="{StaticResource AccentGreen}" FontWeight="Bold" FontSize="12" VerticalAlignment="Center"/>
+                                                                    <TextBlock Text="{Binding MidCurrentAngleDeg, StringFormat=' (实:{0:F0}°)'}" Foreground="{StaticResource TextMuted}" FontSize="10" VerticalAlignment="Center" Margin="2,0,0,0"/>
+                                                                </StackPanel>
+
+                                                                <Button Grid.Column="3" Style="{StaticResource SecondaryBtn}" 
+                                                                        IsEnabled="{Binding DataContext.IsConnected, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                        Content="0°" Padding="4,2" FontSize="11"
+                                                                        Click="OnResetMidJointClick" Tag="{Binding}" HorizontalAlignment="Center" VerticalAlignment="Center" ToolTip="指中蜷缩快速归零"/>
+                                                            </Grid>
+
+                                                            <!-- Row 4: 平滑参数与快捷档位 -->
+                                                            <Border Grid.Row="4" Background="#F1F5F9" CornerRadius="6" Padding="6,3">
                                                                 <DockPanel LastChildFill="True">
                                                                     <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0">
                                                                         <TextBlock Text="实时指令:" Foreground="{StaticResource TextSecondary}" FontSize="10" VerticalAlignment="Center" Margin="0,0,3,0"/>
@@ -1898,6 +1969,9 @@
                                             <DataGridTextColumn Header="J1弯曲(°)" Binding="{Binding AngleJ1}" Width="85"/>
                                             <DataGridTextColumn Header="J2弯曲(°)" Binding="{Binding AngleJ2}" Width="85"/>
                                             <DataGridTextColumn Header="J3弯曲(°)" Binding="{Binding AngleJ3}" Width="85"/>
+                                            <DataGridTextColumn Header="J1指中(°)" Binding="{Binding MidJ1}" Width="80"/>
+                                            <DataGridTextColumn Header="J2指中(°)" Binding="{Binding MidJ2}" Width="80"/>
+                                            <DataGridTextColumn Header="J3指中(°)" Binding="{Binding MidJ3}" Width="80"/>
                                             <DataGridTextColumn Header="J4侧摆(°)" Binding="{Binding AngleJ4}" Width="85"/>
                                             <DataGridTextColumn Header="J5侧摆(°)" Binding="{Binding AngleJ5}" Width="85"/>
                                             <DataGridTextColumn Header="速度" Binding="{Binding Speed}" Width="70"/>
@@ -2128,7 +2202,7 @@
                                                     <ColumnDefinition Width="*"/>
                                                     <ColumnDefinition Width="Auto"/>
                                                 </Grid.ColumnDefinitions>
-                                                <TextBlock Grid.Column="0" VerticalAlignment="Center" Text="1️⃣ 运动控制参数 (行程限位、最大速度与侧摆 PID)" FontWeight="Bold" FontSize="12" Foreground="{StaticResource TextPrimary}"/>
+                                                <TextBlock Grid.Column="0" VerticalAlignment="Center" Text="① 运动控制参数 (行程限位、最大速度与侧摆 PID)" FontWeight="Bold" FontSize="12" Foreground="{StaticResource TextPrimary}"/>
                                                 <Button Grid.Column="1" HorizontalAlignment="Right" Style="{StaticResource PrimaryBtn}" Content="下发运动参数" Command="{Binding ApplyMotionParamsCommand}" Padding="12,3" FontSize="10.5"/>
                                             </Grid>
                                             <UniformGrid Columns="6">
@@ -2168,7 +2242,7 @@
                                                     <ColumnDefinition Width="*"/>
                                                     <ColumnDefinition Width="Auto"/>
                                                 </Grid.ColumnDefinitions>
-                                                <TextBlock Grid.Column="0" VerticalAlignment="Center" Text="2️⃣ 力控与微力顺应参数 (最大夹持力、虚拟刚度、微力门限)" FontWeight="Bold" FontSize="12" Foreground="{StaticResource TextPrimary}"/>
+                                                <TextBlock Grid.Column="0" VerticalAlignment="Center" Text="② 力控与微力顺应参数 (最大夹持力、虚拟刚度、微力门限)" FontWeight="Bold" FontSize="12" Foreground="{StaticResource TextPrimary}"/>
                                                 <Button Grid.Column="1" HorizontalAlignment="Right" Style="{StaticResource PrimaryBtn}" Content="下发力控参数" Command="{Binding ApplyForceParamsCommand}" Padding="12,3" FontSize="10.5"/>
                                             </Grid>
                                             <UniformGrid Columns="3">
@@ -2196,7 +2270,7 @@
                                                     <ColumnDefinition Width="*"/>
                                                     <ColumnDefinition Width="Auto"/>
                                                 </Grid.ColumnDefinitions>
-                                                <TextBlock Grid.Column="0" VerticalAlignment="Center" Text="3️⃣ 指尖应变片传感器标定 (上电 100 次采样 DAC 拉低恢复基准 ADC 值 &amp; 力标定系数 Scale)" FontWeight="Bold" FontSize="12" Foreground="{StaticResource TextPrimary}"/>
+                                                <TextBlock Grid.Column="0" VerticalAlignment="Center" Text="③ 指尖应变片传感器标定 (上电 100 次采样 DAC 拉低恢复基准 ADC 值 &amp; 力标定系数 Scale)" FontWeight="Bold" FontSize="12" Foreground="{StaticResource TextPrimary}"/>
                                                 <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
                                                     <Button Style="{StaticResource SecondaryBtn}" Content="🔄 重新采样基准 (100次)" Command="{Binding QuickStrainTareAllCommand}" Padding="10,3" FontSize="10.5" Margin="0,0,8,0"/>
                                                     <Button Style="{StaticResource PrimaryBtn}" Content="下发力标定系数" Command="{Binding ApplyStrainCalibCommand}" Padding="12,3" FontSize="10.5"/>
@@ -2235,7 +2309,7 @@
                                                     <ColumnDefinition Width="*"/>
                                                     <ColumnDefinition Width="Auto"/>
                                                 </Grid.ColumnDefinitions>
-                                                <TextBlock Grid.Column="0" VerticalAlignment="Center" Text="4️⃣ 霍尔绝对零位标定偏置 (J1~J5 绝对角度安装偏置)" FontWeight="Bold" FontSize="12" Foreground="{StaticResource TextPrimary}"/>
+                                                <TextBlock Grid.Column="0" VerticalAlignment="Center" Text="④ 霍尔绝对零位标定偏置 (J1~J5 绝对角度安装偏置)" FontWeight="Bold" FontSize="12" Foreground="{StaticResource TextPrimary}"/>
                                                 <Button Grid.Column="1" HorizontalAlignment="Right" Style="{StaticResource PrimaryBtn}" Content="下发霍尔零位" Command="{Binding ApplyHallZeroCommand}" Padding="12,3" FontSize="10.5"/>
                                             </Grid>
                                             <UniformGrid Columns="5">

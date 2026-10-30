@@ -106,6 +106,8 @@ typedef struct {
     int32_t  MotorTqe;       // 实际电流/力矩 (real_tqe)
     uint8_t  MotorFault;     // 电机侧故障码
     uint32_t LastMotorUpdateTick; // 状态包看门狗
+    uint8_t  Stage;          // 0: 第一阶段基节, 1: 第二阶段指中蜷缩
+    float    MidAngle;       // 指中实际蜷缩角度 (0 ~ 60°)
 
     // --- 新增: 节点故障码与错误码状态 ---
     uint16_t LatestFaultCode;
@@ -137,6 +139,7 @@ void CAN_Send_BendMotor_Current(uint8_t node_id, float current_A);
 void CAN_Send_BendMotor_Torque(uint8_t node_id, float torque_Nm);
 void CAN_Send_BendMotor_Velocity(uint8_t node_id, float velocity);
 void CAN_Send_BendMotor_Position(uint8_t node_id, float position);
+void CAN_Send_BendMotor_DualPosition(uint8_t node_id, float base_position, float mid_position);
 
 /* --- 新增: 故障码 (MSG_TYPE_FAULT_CODE) 与错误码 (MSG_TYPE_ERROR_CODE) 链路收发接口 --- */
 void CAN_Send_Fault_Code(uint8_t node_id, uint16_t fault_code, uint8_t fault_level);

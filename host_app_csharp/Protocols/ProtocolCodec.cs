@@ -66,15 +66,25 @@ public static class ProtocolCodec
     /// <summary>
     /// 组装 5 自由度目标控制报文 (CMD_TARGET_CTRL = 0x02)
     /// </summary>
-    public static byte[] BuildTargetCtrlFrame(byte ctrlMode, short[] targets)
+    public static byte[] BuildTargetCtrlFrame(byte ctrlMode, short[] targets, short[]? targetMids = null)
     {
-        Span<byte> payload = stackalloc byte[ProtocolConstants.LenTargetCtrl];
+        int payloadLen = (targetMids != null && targetMids.Length >= 3) ? ProtocolConstants.LenTargetCtrlDualStage : ProtocolConstants.LenTargetCtrl;
+        byte[] frameBuffer = new byte[payloadLen];
+        Span<byte> payload = frameBuffer.AsSpan();
         payload[0] = ctrlMode;
 
         for (int i = 0; i < 5; i++)
         {
             short val = (targets != null && i < targets.Length) ? targets[i] : (short)0;
             BinaryPrimitives.WriteInt16LittleEndian(payload.Slice(1 + i * 2, 2), val);
+        }
+
+        if (targetMids != null && targetMids.Length >= 3)
+        {
+            for (int i = 0; i < 3; i++)
+            {
+                BinaryPrimitives.WriteInt16LittleEndian(payload.Slice(11 + i * 2, 2), targetMids[i]);
+            }
         }
 
         return PackFrame(ProtocolConstants.CmdTargetCtrl, payload);
@@ -257,9 +267,12 @@ public static class ProtocolCodec
         ushort[] magEncodersRaw = new ushort[5];
         double[] magEncodersDeg = new double[5];
 
+        byte stageMask = 0;
+        double[] midAnglesDeg = new double[3];
+
         if (length == ProtocolConstants.LenStatusFeedbackV2)
         {
-            // V2 规范 55 字节载荷解析
+            // V2 规范载荷解析
             dataType = payload[0];
             reserved = payload[1];
             sysState = payload[2];
@@ -295,6 +308,14 @@ public static class ProtocolCodec
 
             rgbState = payload[53];
             pumpState = payload[54];
+            stageMask = reserved; // Byte 5 (payload[1]) 存放 stage_mask
+
+            if (length >= ProtocolConstants.LenStatusFeedbackDualStage)
+            {
+                midAnglesDeg[0] = payload[55];
+                midAnglesDeg[1] = payload[56];
+                midAnglesDeg[2] = payload[57];
+            }
         }
         else
         {
@@ -342,6 +363,12 @@ public static class ProtocolCodec
                     }
                 }
             }
+
+            if (length >= ProtocolConstants.LenStatusFeedbackDualStage)
+            {
+                // Byte 57: stage_mask (Bit 0..2 对应 J1..J3 双阶段运动状态)
+                stageMask = payload[57];
+            }
             else
             {
                 for (int i = 0; i < 5; i++)
@@ -386,7 +413,9 @@ public static class ProtocolCodec
             MagEncodersRaw = magEncodersRaw,
             IsContacted = isContacted,
             ForcesN = forcesN,
-            IsForceSaturated = isForceSaturated
+            IsForceSaturated = isForceSaturated,
+            StageMask = stageMask,
+            MidAnglesDeg = midAnglesDeg
         };
 
         return true;

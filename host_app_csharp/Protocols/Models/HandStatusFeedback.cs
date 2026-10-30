@@ -23,6 +23,16 @@ public sealed class HandStatusFeedback
     public byte Reserved { get; init; } = 0x00;
 
     /// <summary>
+    /// 3 弯曲手指第二阶段 (指中蜷缩) 状态掩码 (Bit 0..2)
+    /// </summary>
+    public byte StageMask { get; init; } = 0x00;
+
+    /// <summary>
+    /// 3 弯曲手指指中实际蜷缩角度 (0 ~ 60°)
+    /// </summary>
+    public double[] MidAnglesDeg { get; init; } = new double[3];
+
+    /// <summary>
     /// 5 关节目标规划角度 (单位: 角度 °, 转换自 raw / 100.0)
     /// </summary>
     public double[] TargetAnglesDeg { get; init; } = new double[5];

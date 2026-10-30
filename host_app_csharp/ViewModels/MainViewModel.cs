@@ -873,7 +873,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
             {
 
-                if (e.PropertyName == nameof(JointState.TargetAngleDeg))
+                if (e.PropertyName == nameof(JointState.TargetAngleDeg) || e.PropertyName == nameof(JointState.MidTargetAngleDeg))
 
                 {
 
@@ -1006,6 +1006,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 AngleJ4 = 0,
 
                 AngleJ5 = 0,
+                MidJ1 = (i % 2 == 1) ? 20.0 : 0.0,
+                MidJ2 = (i % 2 == 1) ? 20.0 : 0.0,
+                MidJ3 = (i % 2 == 1) ? 20.0 : 0.0,
 
                 Speed = 100,
 
@@ -1477,6 +1480,17 @@ public partial class MainViewModel : ObservableObject, IDisposable
                                 fb.IsContacted[i] = fVal >= (ForceSensAll * 0.001);
                                 Joints[i].IsContacted = fb.IsContacted[i];
 
+                                // 同步第二阶段 (指中蜷缩) 状态与当前实际角度
+                                bool isStage2 = (fb.StageMask & (1 << i)) != 0;
+                                Joints[i].IsStage2Active = isStage2;
+                                if (isStage2)
+                                {
+                                    Joints[i].MidCurrentAngleDeg = Joints[i].MidTargetAngleDeg;
+                                }
+                                else
+                                {
+                                    Joints[i].MidCurrentAngleDeg = 0.0;
+                                }
                             }
 
 
@@ -1895,7 +1909,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
             }
 
-            _worker.SetTargets(targets, ControlMode);
+            short[] targetMids = new short[3];
+            for (int i = 0; i < 3 && i < Joints.Count; i++)
+            {
+                targetMids[i] = (short)Math.Round(Joints[i].MidTargetAngleDeg * 100.0);
+            }
+            _worker.SetTargets(targets, ControlMode, targetMids);
 
         }
 
@@ -2218,7 +2237,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
         {
 
-            _worker.SetTargets(targets, ControlMode);
+            short[] targetMids = new short[3];
+            for (int i = 0; i < 3 && i < Joints.Count; i++)
+            {
+                targetMids[i] = (short)Math.Round(Joints[i].MidTargetAngleDeg * 100.0);
+            }
+            _worker.SetTargets(targets, ControlMode, targetMids);
 
         }
 
@@ -3611,6 +3635,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
                         Joints[4].TargetAngleDeg = step.AngleJ5;
 
+                        Joints[0].MidTargetAngleDeg = step.MidJ1;
+                        Joints[1].MidTargetAngleDeg = step.MidJ2;
+                        Joints[2].MidTargetAngleDeg = step.MidJ3;
+
                     });
 
 
@@ -4199,12 +4227,28 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public ObservableCollection<NodeVersionItemModel> DeviceNodesVersionList { get; } = new();
 
     // 1. 运动参数 (Motion Parameters)
-    [ObservableProperty] private int _bendLimitMin = 0;       // 弯曲关节最小限位
-    [ObservableProperty] private int _bendLimitMax = 1000;    // 弯曲关节最大限位
-    [ObservableProperty] private int _waveLimitMin = -300;    // 侧摆关节最小限位
-    [ObservableProperty] private int _waveLimitMax = 300;     // 侧摆关节最大限位
-    [ObservableProperty] private int _bendMaxVelocity = 20000; // 弯曲关节最大速度 (pulse/s)
-    [ObservableProperty] private int _wavePidKp = 150;        // 侧摆电机位置 PID Kp (0.01)
+    [ObservableProperty] private int _bendLimitMin = -3300;       // 弯曲关节最小限位 (-33.00°)
+    [ObservableProperty] private int _bendLimitMax = 7500;        // 弯曲关节最大限位 (75.00°)
+    [ObservableProperty] private int _waveLimitMin = -4000;       // 侧摆关节最小限位 (-40.00°)
+    [ObservableProperty] private int _waveLimitMax = 9000;        // 侧摆关节最大限位 (90.00°)
+    [ObservableProperty] private int _bendMaxVelocity = 1000000;  // 弯曲关节最大速度 (pulse/s)
+    [ObservableProperty] private int _wavePidKp = 120;            // 侧摆电机位置 PID Kp (0.01)
+
+    partial void OnBendLimitMinChanged(int value)
+    {
+        for (int i = 0; i < 3 && i < Joints.Count; i++)
+        {
+            Joints[i].CustomMinAngle = value / 100.0;
+        }
+    }
+
+    partial void OnBendLimitMaxChanged(int value)
+    {
+        for (int i = 0; i < 3 && i < Joints.Count; i++)
+        {
+            Joints[i].CustomMaxAngle = value / 100.0;
+        }
+    }
 
     // 2. 力控参数 (Force Parameters)
     [ObservableProperty] private int _forceLimitAll = 5000;   // 全局夹持力上限 (mN)

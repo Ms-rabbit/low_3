@@ -2124,4 +2124,11 @@ public partial class MainWindow : Window
 
     }
 
+    private void OnResetMidJointClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button btn && btn.Tag is JointState joint)
+        {
+            joint.MidTargetAngleDeg = 0.0;
+        }
+    }
 }

@@ -1,6 +1,7 @@
 #include "TMC6460.h"
 #include "main.h"  
 #include "tmc_contrl.h"
+#include <stdlib.h>
 #include "PID.h"
 #include <math.h>
 #include "kth7823.h"
@@ -377,7 +378,23 @@ void TMC_Control_Init(void) {
 typedef struct {
     MotorControlMode_t mode;
     float target_val;
+    float target_mid_val;
 } MotorCmd_t;
+
+// ============================================================================
+// 双阶段控制全局状态与动态斜率解算变量
+// ============================================================================
+volatile FingerControlStage_t g_finger_stage = FINGER_STAGE_BASE;
+volatile float g_mid_target_deg = 0.0f;       // 用户指中蜷缩目标角度 (°)
+volatile float g_mid_actual_deg = 0.0f;       // 当前解算出的指中实际蜷缩角度 (°)
+volatile int32_t g_motor_stage2_zero = 0;     // 进入第2阶段瞬间记录的电机绝对脉冲基准零点
+volatile float g_base_lock_deg = 0.0f;        // 锁死的基节角度 (°)
+static float s_mid_target_deg = 0.0f;         // 内部接收的最新指中目标
+static uint8_t s_slope_stall_cnt = 0;         // 动态斜率停滞确认计数
+static int8_t  s_curl_direction = 1;          // 动态识别出的蜷缩方向 (+1 或 -1)
+
+#define PULSES_PER_JOINT_DEG 206461.0f
+#define MID_FINGER_MAX_DEG   55.0f
 
 volatile MotorCmd_t cmd_queue[CMD_QUEUE_SIZE];
 volatile uint8_t cmd_head = 0; // ISR 写入位置
@@ -435,6 +452,14 @@ void TMC_OuterLoop_Init(void) {
 
     s_user_target_deg    = init_pos;
     s_applied_target_deg = init_pos;
+    g_finger_stage       = FINGER_STAGE_BASE;
+    g_mid_target_deg     = 0.0f;
+    g_mid_actual_deg     = 0.0f;
+    g_motor_stage2_zero  = 0;
+    g_base_lock_deg      = init_pos;
+    s_mid_target_deg     = 0.0f;
+    s_slope_stall_cnt    = 0;
+    s_curl_direction     = 1;
     s_target_update_tick = 0U;
     s_last_process_tick  = 0U;
     s_prev_actual_deg    = init_pos;
@@ -532,6 +557,95 @@ void TMC_OuterLoop_Process(float actual_joint_deg, uint32_t current_tick) {
         if (s_current_mode != MOTOR_MODE_POSITION && s_current_mode != MOTOR_MODE_VELOCITY) {
             return;
         }
+
+        // -------------------------------------------------------------
+        // 读取 TMC6460 内部绝对电机脉冲 (用于动态斜率检测与第二阶段解算)
+        // -------------------------------------------------------------
+        int32_t current_motor_pos = 0;
+        tmc6460_readField(MOTOR_IC_ID, TMC6460_FOC_PID_POSITION_ACTUAL_FIELD, (uint32_t *)&current_motor_pos);
+
+        // =============================================================
+        // 1. 动态斜率检测与阶段切换逻辑 (第一阶段 -> 第二阶段)
+        // =============================================================
+        if (g_finger_stage == FINGER_STAGE_BASE) {
+            // 防区门限: 实际角度绝对值 > 18°，且角速度接近0，且控制器正试图驱动或上位机有指中需求
+            if ((fabsf(actual_joint_deg) > 18.0f) && 
+                (fabsf(s_filtered_joint_vel) < 3.0f) && 
+                ((fabsf(g_outer_ctrl.current_cmd_vel) > 30.0f) || (g_mid_target_deg > 0.5f)))
+            {
+                if (++s_slope_stall_cnt >= 8) { // 连续 8 拍 (约 16ms) 确认撞死限位
+                    g_finger_stage = FINGER_STAGE_MID;
+                    g_motor_stage2_zero = current_motor_pos; // 锁存第二阶段电机脉冲零点基准！
+                    g_base_lock_deg = actual_joint_deg;      // 锁死当前基节物理角度
+                    s_curl_direction = (actual_joint_deg > 0.0f) ? 1 : -1; // 自适应确定蜷缩方向
+                    s_slope_stall_cnt = 0;
+                    g_outer_ctrl.integral_err = 0.0f;        // 清除第一阶段位置积分
+                }
+            } else {
+                s_slope_stall_cnt = 0;
+            }
+        }
+
+        // =============================================================
+        // 2. 第二阶段：指中蜷缩执行 (电机脉冲增量闭环)
+        // =============================================================
+        if (g_finger_stage == FINGER_STAGE_MID) {
+            // A. 解算当前指中实际蜷缩角度
+            int32_t pulse_offset = (current_motor_pos - g_motor_stage2_zero) * (int32_t)s_curl_direction;
+            if (pulse_offset < 0) {
+                g_mid_actual_deg = 0.0f;
+            } else {
+                g_mid_actual_deg = (float)pulse_offset / PULSES_PER_JOINT_DEG;
+            }
+
+            // B. 检查是否需要退回第一阶段 (上位机指中目标归零，且基节目标往回拉)
+            bool want_retract = false;
+            if (g_mid_target_deg <= 0.1f) {
+                if (s_curl_direction > 0 && s_user_target_deg < (g_base_lock_deg - 2.0f)) {
+                    want_retract = true;
+                } else if (s_curl_direction < 0 && s_user_target_deg > (g_base_lock_deg + 2.0f)) {
+                    want_retract = true;
+                }
+            }
+
+            // C. 目标脉冲计算与限幅
+            float clamped_mid_target = g_mid_target_deg;
+            if (clamped_mid_target > MID_FINGER_MAX_DEG) clamped_mid_target = MID_FINGER_MAX_DEG;
+            if (clamped_mid_target < 0.0f) clamped_mid_target = 0.0f;
+
+            int32_t target_delta_pulse = (int32_t)(clamped_mid_target * PULSES_PER_JOINT_DEG) * (int32_t)s_curl_direction;
+            int32_t target_motor_pos = g_motor_stage2_zero + target_delta_pulse;
+            int32_t pulse_err = target_motor_pos - current_motor_pos;
+
+            // 如果请求回退，并且电机脉冲已经退回到了第二阶段零点附近 (<= 200 pulse)
+            if (want_retract && (pulse_offset <= 200)) {
+                g_finger_stage = FINGER_STAGE_BASE;
+                g_mid_actual_deg = 0.0f;
+                // 无缝切回基节闭环，让外环重新规划从当前限位角回退的 S 曲线
+                TMC_OuterLoop_Plan(actual_joint_deg, s_user_target_deg);
+                return;
+            }
+
+            // 第二阶段电机内部速度 P 控制 (稳健平滑推进，限速 400 RPM)
+            float motor_rpm_cmd = (float)pulse_err * 0.002f;
+            if (motor_rpm_cmd > 400.0f)  motor_rpm_cmd = 400.0f;
+            if (motor_rpm_cmd < -400.0f) motor_rpm_cmd = -400.0f;
+
+            // 保持在死区内停止微颤
+            if ((pulse_err < 0 ? -pulse_err : pulse_err) < 300) {
+                motor_rpm_cmd = 0.0f;
+            }
+
+            g_outer_ctrl.current_cmd_vel = motor_rpm_cmd;
+            int32_t velocity_internal = velocity_RPM_to_internal(motor_rpm_cmd);
+            tmc6460_writeField(MOTOR_IC_ID, TMC6460_FOC_PID_VELOCITY_TARGET_FIELD, velocity_internal);
+            return;
+        }
+
+        // -------------------------------------------------------------
+        // 第一阶段：基节 S 曲线 + 磁编码器全闭环 (继续执行原逻辑)
+        // -------------------------------------------------------------
+        g_mid_actual_deg = 0.0f;
 
         QuinticScurve_t *sc = &g_outer_ctrl.scurve;
 
@@ -698,18 +812,26 @@ void TMC_OuterLoop_Process(float actual_joint_deg, uint32_t current_tick) {
 }
 
 void TMC_Set_Motor_Cmd(MotorControlMode_t mode, float target_val) {
-    // 计算下一个写入位置
     uint8_t next_head = (cmd_head + 1) % CMD_QUEUE_SIZE;
-    
-    // 如果队列满了，强制让读指针也往前挪一位，丢弃最老的数据，避免后续判定为空
     if (next_head == cmd_tail) {
         cmd_tail = (cmd_tail + 1) % CMD_QUEUE_SIZE;
     }
     
     cmd_queue[cmd_head].mode = mode;
     cmd_queue[cmd_head].target_val = target_val;
+    cmd_queue[cmd_head].target_mid_val = 0.0f;
+    cmd_head = next_head;
+}
+
+void TMC_Set_DualStage_Target(float base_deg, float mid_deg) {
+    uint8_t next_head = (cmd_head + 1) % CMD_QUEUE_SIZE;
+    if (next_head == cmd_tail) {
+        cmd_tail = (cmd_tail + 1) % CMD_QUEUE_SIZE;
+    }
     
-    // 最后更新 head 指针 (单字节写入是原子的)
+    cmd_queue[cmd_head].mode = MOTOR_MODE_POSITION;
+    cmd_queue[cmd_head].target_val = base_deg;
+    cmd_queue[cmd_head].target_mid_val = mid_deg;
     cmd_head = next_head;
 }
 
@@ -726,6 +848,8 @@ void TMC_Motor_Execute_1ms(void) {
     while (cmd_head != cmd_tail) {
         mode_copy = cmd_queue[cmd_tail].mode;
         target_copy = cmd_queue[cmd_tail].target_val;
+        s_mid_target_deg = cmd_queue[cmd_tail].target_mid_val;
+        g_mid_target_deg = s_mid_target_deg;
         
         // 更新 tail 指针 (单字节写入是原子的)
         cmd_tail = (cmd_tail + 1) % CMD_QUEUE_SIZE;
@@ -787,7 +911,7 @@ void TMC_Motor_Execute_1ms(void) {
         
         case MOTOR_MODE_POSITION: {
             // 固件内置软件限位：弯曲关节限位 [-45.0°, +45.0°]，超限拒绝执行运动指令
-            if (target_copy < -45.0f || target_copy > 45.0f) {
+            if (target_copy < -35.0f || target_copy > 75.0f) {
                 break;
             }
 

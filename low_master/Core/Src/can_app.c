@@ -159,6 +159,8 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
                                 memcpy(&g_BendNodes[idx].MotorPos, &RxData[7],  4);
                                 memcpy(&g_BendNodes[idx].MotorVel, &RxData[11], 4);
                                 memcpy(&g_BendNodes[idx].MotorTqe, &RxData[15], 4);
+                                g_BendNodes[idx].Stage    = RxData[22];
+                                g_BendNodes[idx].MidAngle = (float)RxData[23] * 0.5f;
                                 
                                 // 提取应变片上电/去皮 100 次采样基准 ADC 值与 DAC 拉低补偿值
                                 uint16_t z1 = (uint16_t)RxData[1] | ((uint16_t)RxData[2] << 8);
@@ -458,13 +460,18 @@ void CAN_Send_BendMotor_Velocity(uint8_t node_id, float velocity)
  */
 void CAN_Send_BendMotor_Position(uint8_t node_id, float position)
 {
+    CAN_Send_BendMotor_DualPosition(node_id, position, 0.0f);
+}
+
+void CAN_Send_BendMotor_DualPosition(uint8_t node_id, float base_position, float mid_position)
+{
     FDCAN_TxHeaderTypeDef TxHeader;
-    uint8_t TxData[12] = {0}; // 数据在偏移 5，凑 FDCAN 档位 12
+    uint8_t TxData[16] = {0}; // 数据在偏移 5(base) 与 9(mid)，凑 FDCAN 档位 16
 
     TxHeader.Identifier = MAKE_CAN_ID(CAN_DIR_HOST_TO_BOARD, MSG_TYPE_MOTOR_CTRL, 0, 0, node_id);
     TxHeader.IdType = FDCAN_STANDARD_ID;
     TxHeader.TxFrameType = FDCAN_DATA_FRAME;
-    TxHeader.DataLength = FDCAN_DLC_BYTES_12; 
+    TxHeader.DataLength = FDCAN_DLC_BYTES_16; 
     TxHeader.ErrorStateIndicator = FDCAN_ESI_ACTIVE;
     TxHeader.BitRateSwitch = FDCAN_BRS_ON;
     TxHeader.FDFormat = FDCAN_FD_CAN;
@@ -476,15 +483,20 @@ void CAN_Send_BendMotor_Position(uint8_t node_id, float position)
     TxData[2] = 0x0A; // 位置控制特征 0x0A
     TxData[3] = 0x0D; // 位置控制特征 0x0D
 
-    // 将 float 数据安全拆解为 4 字节放入 TxData
-    uint8_t *p_pos = (uint8_t *)&position;
+    // 指根目标角度 (float)
+    uint8_t *p_pos = (uint8_t *)&base_position;
     TxData[5] = p_pos[0];
     TxData[6] = p_pos[1];
     TxData[7] = p_pos[2];
     TxData[8] = p_pos[3];
 
+    // 指中目标角度 (float)
+    uint8_t *p_mid = (uint8_t *)&mid_position;
+    TxData[9]  = p_mid[0];
+    TxData[10] = p_mid[1];
+    TxData[11] = p_mid[2];
+    TxData[12] = p_mid[3];
 
-    // 增加防止 FIFO 满丢包的等待机制
     {
         uint32_t wait_count = FDCAN_TX_WAIT_TIMEOUT;
         while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan2) == 0) && (--wait_count > 0)) { __NOP(); }

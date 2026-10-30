@@ -106,7 +106,7 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
                             p_target[3] = RxData[12];
                             TMC_Set_Motor_Cmd(MOTOR_MODE_VELOCITY, target_value);
                         }
-                        // 4. 【位置指令】
+                        // 4. 【位置指令】(支持双阶段目标: 指根 target_value + 指中 mid_target)
                         else if (RxData[2] == 0x0A && RxData[3] == 0x0D) 
                         {
                             uint8_t *p_target = (uint8_t *)&target_value;
@@ -114,9 +114,20 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
                             p_target[1] = RxData[6];
                             p_target[2] = RxData[7];
                             p_target[3] = RxData[8];
+
+                            float mid_target = 0.0f;
+                            // 若主控下发 16 字节 DLC，则解析 Byte 9..12 的指中目标角度
+                            if (RxHeader.DataLength >= FDCAN_DLC_BYTES_16) {
+                                uint8_t *p_mid = (uint8_t *)&mid_target;
+                                p_mid[0] = RxData[9];
+                                p_mid[1] = RxData[10];
+                                p_mid[2] = RxData[11];
+                                p_mid[3] = RxData[12];
+                            }
+
                             // 固件内置弯曲关节软件限位 [-45.0°, +45.0°]，超限拒绝执行运动指令
-                            if (target_value >= -45.0f && target_value <= 45.0f) {
-                                TMC_Set_Motor_Cmd(MOTOR_MODE_POSITION, target_value);
+                            if (target_value >= -35.0f && target_value <= 75.0f) {
+                                TMC_Set_DualStage_Target(target_value, mid_target);
                             }
                         }
                     }
@@ -328,8 +339,14 @@ void CAN_Send_Motor_State_FB(void)
     uint8_t *p_tqe = (uint8_t *)&motor_tqe;
     TxData[15] = p_tqe[0]; TxData[16] = p_tqe[1]; TxData[17] = p_tqe[2]; TxData[18] = p_tqe[3];
 
-    // Bit 1 标识霍尔传感器故障状态 (不改变原有 24 字节报文结构)
-    TxData[21] = (g_hall_fault_status != HALL_FAULT_NONE) ? 0x02U : 0x00U; 
+    // Bit 1 标识霍尔传感器故障状态
+    TxData[21] = (g_hall_fault_status != HALL_FAULT_NONE) ? 0x02U : 0x00U;
+
+    // Byte 22: 当前所处的弯曲阶段 (0: 第一阶段基节, 1: 第二阶段指中蜷缩)
+    TxData[22] = (uint8_t)g_finger_stage;
+    // Byte 23: 指中当前实际蜷缩角度 (0 ~ 60°, 分辨率 0.5°, 0~120)
+    int16_t mid_code = (int16_t)(g_mid_actual_deg * 2.0f + 0.5f);
+    TxData[23] = (uint8_t)(mid_code > 255 ? 255 : (mid_code < 0 ? 0 : mid_code)); 
 
     {
         uint32_t wait_count = 4000;

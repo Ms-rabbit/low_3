@@ -130,8 +130,8 @@ extern "C" {
 #define JOINT_WAVE_MAX_LIMIT_0_01DEG   ( 9000) /* J4~J5 侧摆关节最大角度: +90.00° */
 
 /* 关节角度软件限位 (单位: 度, float) */
-#define JOINT_BEND_MIN_LIMIT_DEG       (-45.0f)
-#define JOINT_BEND_MAX_LIMIT_DEG       ( 45.0f)
+#define JOINT_BEND_MIN_LIMIT_DEG       (-33.0f)
+#define JOINT_BEND_MAX_LIMIT_DEG       ( 75.0f)
 #define JOINT_WAVE_MIN_LIMIT_DEG       (-40.0f)
 #define JOINT_WAVE_MAX_LIMIT_DEG       ( 90.0f)
 
@@ -157,6 +157,18 @@ typedef struct {
     int16_t  target_val3;
     int16_t  target_val4;
 } Cmd_TargetCtrl_Payload_t;
+
+typedef struct {
+    uint8_t  ctrl_mode;
+    int16_t  target_val0;
+    int16_t  target_val1;
+    int16_t  target_val2;
+    int16_t  target_val3;
+    int16_t  target_val4;
+    int16_t  target_mid0; // J1 弯曲指中蜷缩目标 (0.01°)
+    int16_t  target_mid1; // J2 弯曲指中蜷缩目标 (0.01°)
+    int16_t  target_mid2; // J3 弯曲指中蜷缩目标 (0.01°)
+} Cmd_TargetCtrl_DualStage_Payload_t;
 
 typedef struct {
     uint8_t node_id; /* 0: 所有节点 (1~5), 1~5: 指定节点 */
@@ -272,6 +284,7 @@ typedef struct {
     uint8_t  stop_mode;     /* STOP_MODE_SMOOTH / STOP_MODE_FAST */
     uint8_t  ctrl_mode;     /* CTRL_MODE_POSITION / CTRL_MODE_COMPLIANT */
     int16_t  target_val[5]; /* 目标值（可能是角度0.01°或力矩mA，具体由控制模式/应用决定） */
+    int16_t  target_mid[3]; /* 3个弯曲手指的第二阶段 (指中蜷缩) 目标角度 (单位: 0.01°) */
 } Cmd_Snapshot_t;
 
 /**
@@ -296,6 +309,8 @@ typedef struct {
     int32_t  motor_pos[3];   /* 3 弯曲指 TMC6460 32位电机原始内部位置 */
     int16_t  motor_tqe[3];   /* 3 弯曲指 TMC6460 原始力矩 Iq */
     uint16_t wave_raw_temp[2];/* 2 侧摆指 NTC 12位裸 ADC 读数 */
+    uint8_t  stage[3];        /* 3 弯曲指当前所处阶段 (0: 基节, 1: 指中) */
+    int16_t  cur_mid_p[3];    /* 3 弯曲指指中当前实际蜷缩角度 (0.01°) */
 } Fb_Snapshot_t;
 
 /* ============================================================

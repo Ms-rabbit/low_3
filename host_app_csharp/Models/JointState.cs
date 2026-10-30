@@ -12,8 +12,16 @@ public partial class JointState : ObservableObject
     public string Name { get; init; } = string.Empty;
     public bool IsWaveJoint { get; init; } // true 为侧摆关节，false 为弯曲关节
 
-    public double MinAngle => IsWaveJoint ? -40.0 : -45.0;
-    public double MaxAngle => IsWaveJoint ? 90.0 : 45.0;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(MinAngle))]
+    private double _customMinAngle = double.NaN;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(MaxAngle))]
+    private double _customMaxAngle = double.NaN;
+
+    public double MinAngle => !double.IsNaN(CustomMinAngle) ? CustomMinAngle : (IsWaveJoint ? -40.0 : -33.0);
+    public double MaxAngle => !double.IsNaN(CustomMaxAngle) ? CustomMaxAngle : (IsWaveJoint ? 90.0 : 75.0);
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(DisplayAngleText))]
@@ -47,6 +55,27 @@ public partial class JointState : ObservableObject
 
     [ObservableProperty]
     private double _targetAngleDeg;
+
+    /// <summary>
+    /// 第二阶段 (指中蜷缩) 目标角度 (0 ~ 60°)
+    /// </summary>
+    [ObservableProperty]
+    private double _midTargetAngleDeg = 0.0;
+
+    /// <summary>
+    /// 第二阶段 (指中蜷缩) 实际解算角度 (0 ~ 60°)
+    /// </summary>
+    [ObservableProperty]
+    private double _midCurrentAngleDeg = 0.0;
+
+    /// <summary>
+    /// 当前是否处于第二阶段 (指中蜷缩已介入)
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StageStatusText))]
+    private bool _isStage2Active = false;
+
+    public string StageStatusText => IsWaveJoint ? string.Empty : (IsStage2Active ? "阶段2: 指中蜷缩介入" : "阶段1: 指根闭环");
 
     /// <summary>
     /// 梯形插补器当前实时规划指令输出角度 (°)

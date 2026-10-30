@@ -19,6 +19,15 @@ public partial class ActionStep : ObservableObject
     private double _angleJ3;
 
     [ObservableProperty]
+    private double _midJ1;
+
+    [ObservableProperty]
+    private double _midJ2;
+
+    [ObservableProperty]
+    private double _midJ3;
+
+    [ObservableProperty]
     private double _angleJ4;
 
     [ObservableProperty]

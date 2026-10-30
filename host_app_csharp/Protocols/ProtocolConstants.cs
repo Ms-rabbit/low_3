@@ -109,6 +109,7 @@ public static class ProtocolConstants
     public const int LenSysCtrl = 2;              // 系统控制载荷 (Byte 0: sysCtrl, Byte 1: jointMask)
     public const int LenSysCtrlWithMode = 3;      // 系统控制带模式载荷 (Byte 0: sysCtrl, Byte 1: jointMask, Byte 2: stopMode)
     public const int LenTargetCtrl = 11;
+    public const int LenTargetCtrlDualStage = 17;     // 双阶段目标位置控制载荷 (1B mode + 5*2B base + 3*2B mid = 17B)
     public const int LenForceCtrl = 8;            // 力控参数载荷 (Byte 0: mask, 1..2: maxF, 3..4: Kp, 5..6: sens, 7: save)
     public const int LenZeroCalib = 1;
     public const int LenZeroCalibEx = 2;          // 标定扩展载荷 (Byte 0: nodeId, Byte 1: calibType)
@@ -118,6 +119,7 @@ public static class ProtocolConstants
     public const int LenStatusFeedback = 47;
     public const int LenStatusFeedbackExtended = 57; // 包含 5 关节 KTH7823 芯片磁编码器原始数据 (10B)
     public const int LenStatusFeedbackV2 = 55;       // 新版直接观看数据完整载荷 (含区分位/预留位/目标角度/接触力/板温)
+    public const int LenStatusFeedbackDualStage = 58; // 双阶段直接观看数据完整载荷 (55B + 3B mid angles = 58B)
     public const int LenRawDebugFeedback = 46;       // 科研调试原始数据载荷长度 (含区分位/预留位/5路原始霍尔/6路裸ADC)
 
     // 状态反馈最小包长 (Header 2B + Len 1B + Cmd 1B + Payload 47B + CRC 2B = 53B)

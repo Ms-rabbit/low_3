@@ -320,6 +320,8 @@ void StartCANRouterTask(void *argument)
         g_sys_feedback.temp[i] = (uint16_t)SensorConv_NtcAdcToDegC01(g_BendNodes[i].Temperature, (uint8_t)i);
         g_sys_feedback.strain1[i] = g_BendNodes[i].Strain1;
         g_sys_feedback.strain2[i] = g_BendNodes[i].Strain2;
+        g_sys_feedback.stage[i] = g_BendNodes[i].Stage;
+        g_sys_feedback.cur_mid_p[i] = (int16_t)(g_BendNodes[i].MidAngle * 100.0f);
 
         // [手指观测磁编码] 严格区分：存储 KTH7823 芯片磁编码原始16位计数值 (0~65535)，供上位机第二页芯片磁编码观测使用！
         g_sys_feedback.mag_raw[i] = g_BendNodes[i].Angle;
@@ -1098,7 +1100,8 @@ void StartMotionPlanTask(void *argument)
                   // 触发条件：目标微小变动 >= 0.005° (且防总线拥堵间隔 >= 10ms，即上限 100Hz)，或 50ms 心跳超时
                   // 移除原 0.05° 粗大死区抑制，保证多关节插补微小位移点位流平稳下发，彻底消除阶梯卡顿
                   if ((delta >= 0.005f && elapsed >= 10) || elapsed >= 50) {
-                      CAN_Send_BendMotor_Position(i + 1, target_bend);
+                      float target_mid = (float)cmd.target_mid[i] / 100.0f;
+                      CAN_Send_BendMotor_DualPosition(i + 1, target_bend, target_mid);
                       s_last_sent_bend[i] = target_bend;
                       s_last_bend_tick[i] = current_tick;
                   }

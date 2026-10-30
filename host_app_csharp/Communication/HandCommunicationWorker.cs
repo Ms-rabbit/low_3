@@ -32,6 +32,7 @@ public sealed class HandCommunicationWorker : IDisposable
 
     // 最新目标角度缓存 (5 关节: 0..2 弯曲, 3..4 侧摆)
     private readonly short[] _latestTargets = new short[5];
+    private readonly short[] _latestTargetMids = new short[3];
     private readonly object _targetsLock = new();
 
     // 控制模式 (默认位置模式 0x01)
@@ -168,7 +169,7 @@ public sealed class HandCommunicationWorker : IDisposable
     /// <summary>
     /// 更新 5 自由度目标位置
     /// </summary>
-    public void SetTargets(short[] targets, byte? ctrlMode = null)
+    public void SetTargets(short[] targets, byte? ctrlMode = null, short[]? targetMids = null)
     {
         if (ctrlMode.HasValue)
         {
@@ -179,6 +180,12 @@ public sealed class HandCommunicationWorker : IDisposable
         {
             int len = Math.Min(targets.Length, _latestTargets.Length);
             Array.Copy(targets, _latestTargets, len);
+
+            if (targetMids != null)
+            {
+                int midLen = Math.Min(targetMids.Length, _latestTargetMids.Length);
+                Array.Copy(targetMids, _latestTargetMids, midLen);
+            }
         }
 
         if (ActiveChannel == CommunicationChannel.WebSocket)
@@ -392,11 +399,13 @@ public sealed class HandCommunicationWorker : IDisposable
             else
             {
                 short[] currentTargets = new short[5];
+                short[] currentTargetMids = new short[3];
                 lock (_targetsLock)
                 {
                     Array.Copy(_latestTargets, currentTargets, 5);
+                    Array.Copy(_latestTargetMids, currentTargetMids, 3);
                 }
-                frameToSend = ProtocolCodec.BuildTargetCtrlFrame(_ctrlMode, currentTargets);
+                frameToSend = ProtocolCodec.BuildTargetCtrlFrame(_ctrlMode, currentTargets, currentTargetMids);
             }
 
             // 3. 写入 USB 端点 (仅在有有效待发命令或已完成硬件姿态对齐时下发)
