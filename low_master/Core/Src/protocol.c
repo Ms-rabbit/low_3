@@ -125,6 +125,7 @@ void Protocol_Init(void)
             g_fb_buf[b].cur_i[i] = 0;
             g_fb_buf[b].temp[i]  = 250;
             g_fb_buf[b].mag_raw[i] = 0;
+            g_fb_buf[b].raw_temp[i] = 2048;
         }
         for (int i = 0; i < 3; i++) {
             g_fb_buf[b].strain1[i]   = 0;
@@ -316,8 +317,9 @@ void Protocol_SendRawDebugFeedback(void)
         payload->motor_pos[i]   = fb->motor_pos[i];
         payload->motor_tqe[i]   = fb->motor_tqe[i];
     }
-    payload->wave_raw_temp[0] = fb->wave_raw_temp[0];
-    payload->wave_raw_temp[1] = fb->wave_raw_temp[1];
+    for (int i = 0; i < 5; i++) {
+        payload->raw_temp[i] = fb->raw_temp[i];
+    }
 
     uint16_t tx_len = sizeof(Protocol_Header_t) + header->length;
     uint16_t crc  = CRC16_Modbus(tx_buf, tx_len);

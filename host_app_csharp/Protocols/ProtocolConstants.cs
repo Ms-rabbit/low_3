@@ -120,7 +120,8 @@ public static class ProtocolConstants
     public const int LenStatusFeedbackExtended = 57; // 包含 5 关节 KTH7823 芯片磁编码器原始数据 (10B)
     public const int LenStatusFeedbackV2 = 55;       // 新版直接观看数据完整载荷 (含区分位/预留位/目标角度/接触力/板温)
     public const int LenStatusFeedbackDualStage = 58; // 双阶段直接观看数据完整载荷 (55B + 3B mid angles = 58B)
-    public const int LenRawDebugFeedback = 46;       // 科研调试原始数据载荷长度 (含区分位/预留位/5路原始霍尔/6路裸ADC)
+    public const int LenRawDebugFeedbackLegacy = 46; // 历史科研调试原始数据载荷长度 (仅含侧摆2路裸ADC)
+    public const int LenRawDebugFeedback = 52;       // 科研调试原始数据载荷长度 (含区分位/预留位/5路原始霍尔/6路裸应变片/3路电机/5路裸温度ADC = 52B)
 
     // 状态反馈最小包长 (Header 2B + Len 1B + Cmd 1B + Payload 47B + CRC 2B = 53B)
     public const int MinFeedbackFrameLength = 53;

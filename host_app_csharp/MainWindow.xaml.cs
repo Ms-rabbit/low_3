@@ -853,12 +853,17 @@ public partial class MainWindow : Window
                     SafeAddPoint(_overRawStrainLoggers[i + 3], _sampleTimeSec, s2, 1000);
                 }
 
-                // 原始温度与 ADC 采样
+                // 原始温度与 ADC 采样 (全 5 关节底层真实 12 位裸 ADC 码值)
                 ushort[] rawTemps = new ushort[5];
                 for (int i = 0; i < 5; i++)
                 {
                     double tVal;
-                    if (i < 3)
+                    if (rawFb.RawTemps != null && i < rawFb.RawTemps.Length && rawFb.RawTemps[i] > 0)
+                    {
+                        tVal = rawFb.RawTemps[i];
+                        rawTemps[i] = rawFb.RawTemps[i];
+                    }
+                    else if (i < 3)
                     {
                         tVal = (fb != null && i < fb.TemperaturesDegC.Length) ? fb.TemperaturesDegC[i] : (i < vm.Joints.Count ? vm.Joints[i].TemperatureDegC : 25.0);
                         rawTemps[i] = (ushort)Math.Clamp(Math.Round(tVal * 10), 0, 65535);

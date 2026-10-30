@@ -51,7 +51,12 @@ public sealed class HandRawDebugFeedback
     public short[] MotorTqeRaw { get; init; } = new short[3];
 
     /// <summary>
-    /// 2 侧摆指温度传感器原始 ADC 码值
+    /// 5 关节温度传感器原始 ADC 码值 (索引 0..2: 弯曲 J1~J3, 索引 3..4: 侧摆 J4~J5)
+    /// </summary>
+    public ushort[] RawTemps { get; init; } = new ushort[5];
+
+    /// <summary>
+    /// 2 侧摆指温度传感器原始 ADC 码值 (向下兼容)
     /// </summary>
     public ushort[] WaveRawTemp { get; init; } = new ushort[2];
 }

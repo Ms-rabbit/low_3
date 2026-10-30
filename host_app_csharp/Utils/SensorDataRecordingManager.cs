@@ -355,7 +355,7 @@ public sealed class SensorDataRecordingManager
     private static void WriteRawTempCsv(string path, List<RawSensorSample> list)
     {
         using var sw = new StreamWriter(path, false, Utf8Bom);
-        sw.WriteLine("时间(秒),绝对时间戳,J1温度原始码,J2温度原始码,J3温度原始码,J4侧摆裸ADC,J5侧摆裸ADC");
+        sw.WriteLine("时间(秒),绝对时间戳,J1温度裸ADC,J2温度裸ADC,J3温度裸ADC,J4侧摆裸ADC,J5侧摆裸ADC");
         foreach (var s in list)
         {
             sw.WriteLine($"{s.TimeSec:F3},{s.Timestamp:yyyy-MM-dd HH:mm:ss.fff},{s.RawTemps[0]},{s.RawTemps[1]},{s.RawTemps[2]},{s.RawTemps[3]},{s.RawTemps[4]}");

@@ -196,7 +196,7 @@ typedef struct {
     uint16_t mag_raw[5]; /* 5关节磁编码 (0..2: 弯曲手指 KTH7823 芯片磁编码原始16位计数值; 3..4: 侧摆角度 0.01°) */
 } Ack_Status_Payload_t;
 
-/* CMD_RAW_DEBUG_FEEDBACK = 0x15: 科研调试原始数据报文载荷 (定长 46 字节) */
+/* CMD_RAW_DEBUG_FEEDBACK = 0x15: 科研调试原始数据报文载荷 (定长 52 字节) */
 typedef struct {
     uint8_t  data_type;         /* 0x02: 科研调试原始数据区分位 (DataTypeRawDebug) */
     uint8_t  reserved;          /* 预留字节 (0x00) */
@@ -205,7 +205,7 @@ typedef struct {
     int16_t  raw_strain2[3];    /* 3 弯曲指原始应变片 S2 裸读数 */
     int32_t  motor_pos[3];      /* 3 弯曲指 TMC6460 32位电机内部位置 */
     int16_t  motor_tqe[3];      /* 3 弯曲指 TMC6460 原始力矩 Iq */
-    uint16_t wave_raw_temp[2];  /* 2 侧摆指 NTC 12位裸 ADC 读数 */
+    uint16_t raw_temp[5];       /* 5 关节温度传感器 12位裸 ADC 读数 (0..2: Bend, 3..4: Wave) */
 } Ack_RawDebug_Payload_t;
 
 /* CMD_PARAM_WRITE = 0x07: 参数写入载荷 (5 字节) */
@@ -309,6 +309,7 @@ typedef struct {
     int32_t  motor_pos[3];   /* 3 弯曲指 TMC6460 32位电机原始内部位置 */
     int16_t  motor_tqe[3];   /* 3 弯曲指 TMC6460 原始力矩 Iq */
     uint16_t wave_raw_temp[2];/* 2 侧摆指 NTC 12位裸 ADC 读数 */
+    uint16_t raw_temp[5];     /* 5 关节温度传感器 12位裸 ADC 读数 (0..2: Bend, 3..4: Wave) */
     uint8_t  stage[3];        /* 3 弯曲指当前所处阶段 (0: 基节, 1: 指中) */
     int16_t  cur_mid_p[3];    /* 3 弯曲指指中当前实际蜷缩角度 (0.01°) */
 } Fb_Snapshot_t;

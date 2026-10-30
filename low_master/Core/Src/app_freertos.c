@@ -318,6 +318,7 @@ void StartCANRouterTask(void *argument)
         
         // 弯曲温度与应变片采样
         g_sys_feedback.temp[i] = (uint16_t)SensorConv_NtcAdcToDegC01(g_BendNodes[i].Temperature, (uint8_t)i);
+        g_sys_feedback.raw_temp[i] = g_BendNodes[i].Temperature; // 保存弯曲指 12 位裸 ADC 原始码
         g_sys_feedback.strain1[i] = g_BendNodes[i].Strain1;
         g_sys_feedback.strain2[i] = g_BendNodes[i].Strain2;
         g_sys_feedback.stage[i] = g_BendNodes[i].Stage;
@@ -366,8 +367,9 @@ void StartCANRouterTask(void *argument)
         // [侧摆温度换算] 侧摆小 MCU 采集的 12 位裸 ADC 统一在大 MCU 换算为物理摄氏度 (0.1°C)
         g_sys_feedback.temp[3+i] = (uint16_t)SensorConv_NtcAdcToDegC01(g_WaveNodes[i].Temperature, (uint8_t)(3 + i));
 
-        // 侧摆原始 NTC ADC 读数存入 wave_raw_temp 供科研调试包上报
+        // 侧摆原始 NTC ADC 读数存入 wave_raw_temp 与 raw_temp 供科研调试包上报
         g_sys_feedback.wave_raw_temp[i] = g_WaveNodes[i].Temperature;
+        g_sys_feedback.raw_temp[3+i]    = g_WaveNodes[i].Temperature;
     }
     
     // 主控状态 (先给默认值，如果后续有专门任务更新可被覆盖)

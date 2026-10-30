@@ -74,7 +74,7 @@
 | **`0x10`** | `CMD_VERSION_QUERY`   | Host $\rightarrow$ Master | 0 字节       | 硬件/固件版本、设备类型与编译时间查询 |
 | **`0x11`** | `CMD_CALIB_ACK`       | Master $\rightarrow$ Host | 15 字节      | 标定执行结果与零位偏置异步应答 |
 | **`0x12`** | `CMD_STATUS_FEEDBACK` | Master $\rightarrow$ Host | 55 字节      | **直接观看数据报文**（目标/实际角度、力值、温度、故障） |
-| **`0x15`** | `CMD_RAW_DEBUG_FEEDBACK` | Master $\rightarrow$ Host | 46 字节   | **科研调试原始数据报文**（原始霍尔计数值、裸ADC采样等） |
+| **`0x15`** | `CMD_RAW_DEBUG_FEEDBACK` | Master $\rightarrow$ Host | 52 字节   | **科研调试原始数据报文**（原始霍尔计数值、裸ADC采样等） |
 | **`0x16`** | `CMD_PARAM_ACK`       | Master $\rightarrow$ Host | 6 字节       | 参数读取/写入执行状态与生效值回传 |
 
 ---
@@ -153,7 +153,7 @@
 | `Byte 22..27` | `raw_strain2[3]`| `uint16_t[3]` | 小端序 | **3 弯曲指尖应变片 2 裸原始 ADC 采样值** (0~4095)                       |
 | `Byte 28..39` | `motor_pos_raw[3]` | `int32_t[3]` | 小端序 | **3 弯曲指 TMC6460 电机底层原始脉冲计数值**                            |
 | `Byte 40..45` | `motor_tqe_raw[3]` | `int16_t[3]` | 小端序 | **3 弯曲指 TMC6460 底层原始力矩电流计数值**                            |
-| `Byte 46..49` | `wave_raw_temp[2]` | `uint16_t[2]`| 小端序 | **2 侧摆指温度传感器原始 ADC 码值**                                    |
+| `Byte 46..55` | `raw_temp[5]`      | `uint16_t[5]`| 小端序 | **5 关节温度传感器原始 12 位裸 ADC 码值** (0..2: 弯曲, 3..4: 侧摆)      |
 
 ---
 

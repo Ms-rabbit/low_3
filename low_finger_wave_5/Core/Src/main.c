@@ -27,6 +27,7 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include "temperature.h"
 #include "hall.h"
 #include "can_app.h"
 #include "motor.h"
@@ -131,6 +132,7 @@ int main(void)
 	HAL_ADC_Start_DMA(&hadc2, (uint32_t*)&temperature, 1);
 	// 3. 启动 TIM6 定时器，用于触发 ADC 采样
 	HAL_TIM_Base_Start(&htim6);
+  Temperature_Init(); // 初始化温敏电阻卡尔曼滤波器
 	// 启动 TIM15 更新中断 (用于 32 位时间戳溢出累加)
 	__HAL_TIM_ENABLE_IT(&htim15, TIM_IT_UPDATE);
 	// 启动 TIM15 通道 1 输入捕获中断 (MOTOR-FG PB14 测速)
@@ -157,6 +159,7 @@ int main(void)
 
   // 进入主循环前先读取一次角度
   hall_angle = hall_read_angle();
+          Temperature_Update(temperature); // 实时执行卡尔曼滤波
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -192,6 +195,7 @@ int main(void)
       {
           tick_1ms = current_tick;
           hall_angle = hall_read_angle();
+          Temperature_Update(temperature); // 实时执行卡尔曼滤波
           /* BR-GL-063: 检测到霍尔断线/无反馈/数据异常时，瞬时主动上报对应故障码 */
           if (g_hall_fault_status != HALL_FAULT_NONE)
           {

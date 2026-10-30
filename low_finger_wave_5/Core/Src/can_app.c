@@ -1,4 +1,5 @@
 #include "can_app.h"
+#include "temperature.h"
 #include "motor.h"
 #include "hall.h"
 #include <string.h>
@@ -91,9 +92,10 @@ void CAN_Send_Feedback(void)
     TxData[0] = (current_angle_0_01 >> 8) & 0xFF;
     TxData[1] = current_angle_0_01 & 0xFF;
 
-    // 2. 反馈温敏电阻 ADC 值 (2 字节)
-    TxData[2] = (temperature >> 8) & 0xFF;
-    TxData[3] = temperature & 0xFF;
+    // 2. 反馈温敏电阻 ADC 值 (2 字节) - 经卡尔曼滤波后平滑输出
+    uint16_t filtered_temp = (uint16_t)Temperature_GetFiltered();
+    TxData[2] = (filtered_temp >> 8) & 0xFF;
+    TxData[3] = filtered_temp & 0xFF;
 
     // 3. 反馈转速大小 (float, 4 字节)
     float current_rpm = motor_real_rpm;
@@ -179,6 +181,12 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
                         if (param_id == (0x40 + (CAN_DEVICE_ID - 1))) {
                             hall_offset = (uint16_t)val;
                         }
+                        else if (param_id == 0x53) {
+                            tune_q = (float)val / 1000.0f; // EKF Q 过程噪声
+                        }
+                        else if (param_id == 0x54) {
+                            tune_r = (float)val / 100.0f;  // EKF R 测量噪声
+                        }
                     }
                     else if (subcmd == 0x03) // \xb9\xcc\xbb\xaf\xd6\xc1\xb1\xbe\xb promoters Flash
                     {
@@ -256,7 +264,7 @@ void CAN_Send_Fault_Code(uint16_t fault_code, uint8_t fault_level, uint8_t sub_r
     TxData[4] = (uint8_t)(hall_angle & 0xFFU);
     TxData[5] = (uint8_t)((hall_angle >> 8) & 0xFFU);
     TxData[6] = sub_reason;
-    TxData[7] = (uint8_t)(temperature & 0xFFU);
+    TxData[7] = (uint8_t)((uint16_t)Temperature_GetFiltered() & 0xFFU);
 
     HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan1, &TxHeader, TxData);
 }
@@ -286,7 +294,7 @@ void CAN_Send_Error_Code(uint16_t error_code, uint8_t fault_level, uint8_t sub_r
     TxData[4] = (uint8_t)(hall_angle & 0xFFU);
     TxData[5] = (uint8_t)((hall_angle >> 8) & 0xFFU);
     TxData[6] = sub_reason;
-    TxData[7] = (uint8_t)(temperature & 0xFFU);
+    TxData[7] = (uint8_t)((uint16_t)Temperature_GetFiltered() & 0xFFU);
 
     HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan1, &TxHeader, TxData);
 }

@@ -432,7 +432,7 @@ public static class ProtocolCodec
             return false;
         }
 
-        if (length < ProtocolConstants.LenRawDebugFeedback) return false;
+        if (length < ProtocolConstants.LenRawDebugFeedbackLegacy) return false;
 
         ReadOnlySpan<byte> payload = rawData.Slice(4, length);
         byte dataType = payload[0];
@@ -468,9 +468,25 @@ public static class ProtocolCodec
             motorTqeRaw[i] = BinaryPrimitives.ReadInt16LittleEndian(payload.Slice(36 + i * 2, 2));
         }
 
+        ushort[] rawTemps = new ushort[5];
         ushort[] waveRawTemp = new ushort[2];
-        waveRawTemp[0] = BinaryPrimitives.ReadUInt16LittleEndian(payload.Slice(42, 2));
-        waveRawTemp[1] = BinaryPrimitives.ReadUInt16LittleEndian(payload.Slice(44, 2));
+
+        if (length >= ProtocolConstants.LenRawDebugFeedback)
+        {
+            for (int i = 0; i < 5; i++)
+            {
+                rawTemps[i] = BinaryPrimitives.ReadUInt16LittleEndian(payload.Slice(42 + i * 2, 2));
+            }
+            waveRawTemp[0] = rawTemps[3];
+            waveRawTemp[1] = rawTemps[4];
+        }
+        else
+        {
+            waveRawTemp[0] = BinaryPrimitives.ReadUInt16LittleEndian(payload.Slice(42, 2));
+            waveRawTemp[1] = BinaryPrimitives.ReadUInt16LittleEndian(payload.Slice(44, 2));
+            rawTemps[3] = waveRawTemp[0];
+            rawTemps[4] = waveRawTemp[1];
+        }
 
         feedback = new HandRawDebugFeedback
         {
@@ -482,6 +498,7 @@ public static class ProtocolCodec
             RawStrain2 = rawStrain2,
             MotorPosRaw = motorPosRaw,
             MotorTqeRaw = motorTqeRaw,
+            RawTemps = rawTemps,
             WaveRawTemp = waveRawTemp
         };
 
