@@ -1,4 +1,5 @@
 #include "protocol.h"
+#include "admittance.h"
 #include "string.h"
 #include "main.h"
 #include "flash_storage.h"
@@ -45,9 +46,9 @@ extern volatile uint8_t g_joint_enable[5];
 
 /* 全局力控参数与微力感知配置 (FR-FC-006 / FR-FC-007) */
 Joint_ForceConfig_t g_joint_force_cfg[3] = {
-    {5.0f, 0.50f, 0.50f, 0, 0.0f}, /* J1 默认: 最大力 5.0N, 刚度 0.50 N/°, 微触灵敏度 0.50N (500mN) */
-    {5.0f, 0.50f, 0.50f, 0, 0.0f}, /* J2 默认: 最大力 5.0N, 刚度 0.50 N/°, 微触灵敏度 0.50N (500mN) */
-    {5.0f, 0.50f, 0.50f, 0, 0.0f}  /* J3 默认: 最大力 5.0N, 刚度 0.50 N/°, 微触灵敏度 0.50N (500mN) */
+    {5.0f, 0.50f, 0.50f, 0, 0.0f, 0.05f, 0.002f, 1},
+    {5.0f, 0.50f, 0.50f, 0, 0.0f, 0.05f, 0.002f, 1},
+    {5.0f, 0.50f, 0.50f, 0, 0.0f, 0.05f, 0.002f, 1}
 };
 volatile uint8_t g_force_saturated_flag = 0;
 volatile uint8_t g_telemetry_mode = TELEMETRY_MODE_ALTERNATE;
@@ -316,6 +317,7 @@ void Protocol_SendRawDebugFeedback(void)
         payload->raw_strain2[i] = (int16_t)(b2 + fb->strain2[i]);
         payload->motor_pos[i]   = fb->motor_pos[i];
         payload->motor_tqe[i]   = fb->motor_tqe[i];
+        payload->adm_offset[i]  = fb->adm_offset[i];
     }
     for (int i = 0; i < 5; i++) {
         payload->raw_temp[i] = fb->raw_temp[i];
@@ -726,6 +728,26 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
                         for (int fi = 0; fi < 3; fi++) g_joint_force_cfg[fi].sensitivity_N = (float)sens / 1000.0f;
                         break;
                     }
+                    case PARAM_ID_FORCE_DAMP_ALL: {
+                        int32_t b_val = (p->param_val < 50) ? 50 : ((p->param_val > 10000) ? 10000 : p->param_val);
+                        for (int fi = 0; fi < 3; fi++) g_joint_force_cfg[fi].adm_damp_B = (float)b_val / 10000.0f;
+                        break;
+                    }
+                    case PARAM_ID_FORCE_MASS_ALL: {
+                        int32_t m_val = (p->param_val < 100) ? 100 : ((p->param_val > 20000) ? 20000 : p->param_val);
+                        for (int fi = 0; fi < 3; fi++) g_joint_force_cfg[fi].adm_mass_M = (float)m_val / 1000000.0f;
+                        break;
+                    }
+                    case PARAM_ID_ADM_ENABLE: {
+                        uint8_t en = (p->param_val != 0) ? 1 : 0;
+                        for (int fi = 0; fi < 3; fi++) g_joint_force_cfg[fi].adm_enable = en;
+                        break;
+                    }
+                    case PARAM_ID_ADM_MAX_OFFSET: {
+                        int32_t max_off = (p->param_val < 100) ? 100 : ((p->param_val > 3000) ? 3000 : p->param_val);
+                        g_adm_max_offset_deg = (float)max_off / 100.0f;
+                        break;
+                    }
                     case PARAM_ID_STRAIN_ZERO_OFFSET:
                         /* 零点基线由从机每次上电 DAC 调零并采样 100 次自动标定，无需上位机写入 */
                         break;
@@ -830,6 +852,18 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
                         break;
                     case PARAM_ID_FORCE_SENS_ALL:
                         ack.param_val = (int32_t)(g_joint_force_cfg[0].sensitivity_N * 1000.0f + 0.5f);
+                        break;
+                    case PARAM_ID_FORCE_DAMP_ALL:
+                        ack.param_val = (int32_t)(g_joint_force_cfg[0].adm_damp_B * 10000.0f + 0.5f);
+                        break;
+                    case PARAM_ID_FORCE_MASS_ALL:
+                        ack.param_val = (int32_t)(g_joint_force_cfg[0].adm_mass_M * 1000000.0f + 0.5f);
+                        break;
+                    case PARAM_ID_ADM_ENABLE:
+                        ack.param_val = g_joint_force_cfg[0].adm_enable;
+                        break;
+                    case PARAM_ID_ADM_MAX_OFFSET:
+                        ack.param_val = (int32_t)(g_adm_max_offset_deg * 100.0f + 0.5f);
                         break;
                     case PARAM_ID_STRAIN_ZERO_OFFSET:
                         ack.param_val = (g_BendNodes[0].Strain1ZeroOffset > 0) ? g_BendNodes[0].Strain1ZeroOffset : 2048;

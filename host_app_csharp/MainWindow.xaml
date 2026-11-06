@@ -1194,6 +1194,16 @@
                                                 <Border Background="#F8FAFC" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="4" Padding="5,2">
                                                     <TextBlock Text="{Binding J3ForceN, StringFormat='J3: {0:F2}N'}" FontSize="10" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}"/>
                                                 </Border>
+                                                <TextBlock Text="退让:" FontSize="11" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center" Margin="8,0,4,0"/>
+                                                <Border Background="#F8FAFC" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="4" Padding="5,2" Margin="0,0,4,0">
+                                                    <TextBlock Text="{Binding J1AdmOffsetDeg, StringFormat='J1: {0:F1}°'}" FontSize="10" FontWeight="SemiBold" Foreground="{StaticResource PrimaryBlue}"/>
+                                                </Border>
+                                                <Border Background="#F8FAFC" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="4" Padding="5,2" Margin="0,0,4,0">
+                                                    <TextBlock Text="{Binding J2AdmOffsetDeg, StringFormat='J2: {0:F1}°'}" FontSize="10" FontWeight="SemiBold" Foreground="{StaticResource PrimaryBlue}"/>
+                                                </Border>
+                                                <Border Background="#F8FAFC" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="4" Padding="5,2">
+                                                    <TextBlock Text="{Binding J3AdmOffsetDeg, StringFormat='J3: {0:F1}°'}" FontSize="10" FontWeight="SemiBold" Foreground="{StaticResource PrimaryBlue}"/>
+                                                </Border>
                                             </StackPanel>
                                         </DockPanel>
 
@@ -2242,21 +2252,38 @@
                                                     <ColumnDefinition Width="*"/>
                                                     <ColumnDefinition Width="Auto"/>
                                                 </Grid.ColumnDefinitions>
-                                                <TextBlock Grid.Column="0" VerticalAlignment="Center" Text="② 力控与微力顺应参数 (最大夹持力、虚拟刚度、微力门限)" FontWeight="Bold" FontSize="12" Foreground="{StaticResource TextPrimary}"/>
+                                                <TextBlock Grid.Column="0" VerticalAlignment="Center" Text="② 力控与导纳柔顺参数 (限力/刚度/灵敏度/阻尼/质量/最大退让)" FontWeight="Bold" FontSize="12" Foreground="{StaticResource TextPrimary}"/>
                                                 <Button Grid.Column="1" HorizontalAlignment="Right" Style="{StaticResource PrimaryBtn}" Content="下发力控参数" Command="{Binding ApplyForceParamsCommand}" Padding="12,3" FontSize="10.5"/>
                                             </Grid>
-                                            <UniformGrid Columns="3">
+                                            <UniformGrid Columns="3" Margin="0,0,0,8">
                                                 <StackPanel Margin="0,0,10,0">
                                                     <TextBlock Text="夹持力上限 (mN)" FontSize="10.5" Foreground="{StaticResource TextSecondary}"/>
                                                     <TextBox Text="{Binding ForceLimitAll, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Height="26" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" FontSize="11" Margin="0,2,0,0"/>
                                                 </StackPanel>
                                                 <StackPanel Margin="0,0,10,0">
-                                                    <TextBlock Text="力控刚度 Kp (x0.01 N/°)" FontSize="10.5" Foreground="{StaticResource TextSecondary}"/>
+                                                    <TextBlock Text="虚拟刚度 K (x0.01 N/°)" FontSize="10.5" Foreground="{StaticResource TextSecondary}"/>
                                                     <TextBox Text="{Binding ForceKpAll, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Height="26" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" FontSize="11" Margin="0,2,0,0"/>
                                                 </StackPanel>
                                                 <StackPanel>
                                                     <TextBlock Text="微力接触灵敏度 (mN)" FontSize="10.5" Foreground="{StaticResource TextSecondary}"/>
                                                     <TextBox Text="{Binding ForceSensAll, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Height="26" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" FontSize="11" Margin="0,2,0,0"/>
+                                                </StackPanel>
+                                            </UniformGrid>
+                                            <UniformGrid Columns="4">
+                                                <StackPanel Margin="0,0,8,0">
+                                                    <TextBlock Text="虚拟阻尼 B (x0.0001 N·s/°)" FontSize="10.5" Foreground="{StaticResource TextSecondary}"/>
+                                                    <TextBox Text="{Binding ForceDampAll, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Height="26" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" FontSize="11" Margin="0,2,0,0"/>
+                                                </StackPanel>
+                                                <StackPanel Margin="0,0,8,0">
+                                                    <TextBlock Text="虚拟质量 M (x1e-6 N·s²/°)" FontSize="10.5" Foreground="{StaticResource TextSecondary}"/>
+                                                    <TextBox Text="{Binding ForceMassAll, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Height="26" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" FontSize="11" Margin="0,2,0,0"/>
+                                                </StackPanel>
+                                                <StackPanel Margin="0,0,8,0">
+                                                    <TextBlock Text="最大柔顺退让角 (°)" FontSize="10.5" Foreground="{StaticResource TextSecondary}"/>
+                                                    <TextBox Text="{Binding AdmMaxOffsetDeg, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Height="26" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" FontSize="11" Margin="0,2,0,0"/>
+                                                </StackPanel>
+                                                <StackPanel VerticalAlignment="Center" Margin="8,14,0,0">
+                                                    <CheckBox IsChecked="{Binding AdmEnable, Mode=TwoWay}" Content="启用导纳柔顺" FontWeight="SemiBold" FontSize="11" Foreground="{StaticResource TextPrimary}"/>
                                                 </StackPanel>
                                             </UniformGrid>
                                         </StackPanel>

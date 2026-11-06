@@ -480,6 +480,16 @@ public static class ProtocolCodec
             waveRawTemp[0] = rawTemps[3];
             waveRawTemp[1] = rawTemps[4];
         }
+
+        double[] admOffsetDeg = new double[3];
+        if (length >= ProtocolConstants.LenRawDebugFeedbackEx)
+        {
+            for (int i = 0; i < 3; i++)
+            {
+                short offRaw = BinaryPrimitives.ReadInt16LittleEndian(payload.Slice(52 + i * 2, 2));
+                admOffsetDeg[i] = offRaw / 100.0;
+            }
+        }
         else
         {
             waveRawTemp[0] = BinaryPrimitives.ReadUInt16LittleEndian(payload.Slice(42, 2));
@@ -499,7 +509,8 @@ public static class ProtocolCodec
             MotorPosRaw = motorPosRaw,
             MotorTqeRaw = motorTqeRaw,
             RawTemps = rawTemps,
-            WaveRawTemp = waveRawTemp
+            WaveRawTemp = waveRawTemp,
+            AdmOffsetDeg = admOffsetDeg
         };
 
         return true;

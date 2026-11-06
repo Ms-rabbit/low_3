@@ -221,6 +221,12 @@ public partial class JointState : ObservableObject
     private double _forceN = 0.0;
 
     /// <summary>
+    /// 导纳柔顺退让偏置角 (°)
+    /// </summary>
+    [ObservableProperty]
+    private double _admOffsetDeg = 0.0;
+
+    /// <summary>
     /// 根据当前数据流模式（实际数据 vs 原始数据）格式化展示角度或原始霍尔计数
     /// </summary>
     public string DisplayAngleText => IsRawViewMode 

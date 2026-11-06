@@ -149,13 +149,14 @@ int main(void)
   // Wave 电机单项测试函数 (取消对应行的注释进行测试)
   // ====================================================================
   // --- 步骤 1：硬件直通诊断 (完全跳过定时器PWM，直控PB15电平，排查供电与驱动) ---
-//  Wave_Test_Hardware_Diagnose(1);   // 强行输出高电平 3.3V (NMOS全导通)
-  // Wave_Test_Hardware_Diagnose(0);   // 强行输出低电平 0.0V (NMOS全截止)
-  // Wave_Test_Hardware_Diagnose(3);   // 反向全速 dir=0, pwm=100 (排查是否卡在正向限位)
+//Wave_Test_Hardware_Diagnose(1);   // 强行输出高电平 3.3V (NMOS全导通)
+//Wave_Test_Hardware_Diagnose(0);   // 强行输出低电平 0.0V (NMOS全截止)
+//Wave_Test_Hardware_Diagnose(3);   // 反向全速 dir=0, pwm=100 (排查是否卡在正向限位)
+//Wave_Test_Hardware_Diagnose(2);   // 反向全速 dir=0, pwm=100 (排查是否卡在正向限位)
 
   // 闭环位置控制测试 (注释掉此行，即可进入正常的 CAN 通信控制模式)
   // 你可以在 Keil 的 Watch 窗口中添加 wave_test_target_angle 测试，或通过上位机发送 CAN 报文
-  // Wave_Test_Direct_Position(wave_test_target_angle);
+  //Wave_Test_Direct_Position(wave_test_target_angle);
 
   // 进入主循环前先读取一次角度
   hall_angle = hall_read_angle();

@@ -948,7 +948,7 @@ uint8_t FaultError_CheckHallSensors(uint32_t current_tick)
                     }
                     s_bend_prev_raw[i] = raw;
                     s_bend_stuck_cnt[i] = 0U;
-                } else if (s_bend_hall_online[i] && raw == 0xFFFFU) {
+                } else if (raw == 0xFFFFU) {
                     if (s_bend_stuck_cnt[i] < 255U) s_bend_stuck_cnt[i]++;
                     if (s_bend_stuck_cnt[i] >= MASTER_HALL_STUCK_THRESHOLD) {
                         sub_fault |= HALL_SUB_FAULT_DISCONNECT;

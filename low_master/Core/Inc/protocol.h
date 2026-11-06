@@ -45,6 +45,10 @@ extern "C" {
 #define PARAM_ID_FORCE_LIMIT_ALL    0x10 /* 最大夹持力上限 (mN) */
 #define PARAM_ID_FORCE_KP_ALL       0x11 /* 力控刚度 (0.01 N/°) */
 #define PARAM_ID_FORCE_SENS_ALL     0x12 /* 微力灵敏度 (mN) */
+#define PARAM_ID_FORCE_DAMP_ALL     0x13 /* 导纳虚拟阻尼 (0.0001 N·s/°) */
+#define PARAM_ID_FORCE_MASS_ALL     0x14 /* 导纳虚拟质量 (1e-6 N·s²/°) */
+#define PARAM_ID_ADM_ENABLE         0x15 /* 导纳控制使能 (0:禁用, 1:启用) */
+#define PARAM_ID_ADM_MAX_OFFSET     0x16 /* 导纳最大退让角度 (0.01°) */
 #define PARAM_ID_BEND_LIMIT_MIN     0x20 /* 弯曲关节最小限位 (0.01°) */
 #define PARAM_ID_BEND_LIMIT_MAX     0x21 /* 弯曲关节最大限位 (0.01°) */
 #define PARAM_ID_WAVE_LIMIT_MIN     0x22 /* 侧摆关节最小限位 (0.01°) */
@@ -206,6 +210,7 @@ typedef struct {
     int32_t  motor_pos[3];      /* 3 弯曲指 TMC6460 32位电机内部位置 */
     int16_t  motor_tqe[3];      /* 3 弯曲指 TMC6460 原始力矩 Iq */
     uint16_t raw_temp[5];       /* 5 关节温度传感器 12位裸 ADC 读数 (0..2: Bend, 3..4: Wave) */
+    int16_t  adm_offset[3];     /* 3 弯曲指导纳顺应退让角 (单位: 0.01°) */
 } Ack_RawDebug_Payload_t;
 
 /* CMD_PARAM_WRITE = 0x07: 参数写入载荷 (5 字节) */
@@ -312,6 +317,7 @@ typedef struct {
     uint16_t raw_temp[5];     /* 5 关节温度传感器 12位裸 ADC 读数 (0..2: Bend, 3..4: Wave) */
     uint8_t  stage[3];        /* 3 弯曲指当前所处阶段 (0: 基节, 1: 指中) */
     int16_t  cur_mid_p[3];    /* 3 弯曲指指中当前实际蜷缩角度 (0.01°) */
+    int16_t  adm_offset[3];   /* 3 弯曲指导纳顺应退让角 (0.01°) */
 } Fb_Snapshot_t;
 
 /* ============================================================
@@ -385,6 +391,9 @@ typedef struct {
     float   sensitivity_N;      /* 响应灵敏度 / 微力接触判定阈值 (单位: N, 例如 0.05N = 50mN) */
     uint8_t contact_state;      /* 实时微力接触状态 (0: 离空, 1: 轻微接触) */
     float   current_force_N;    /* 实时解算滤波后的指尖实际作用力 (单位: N) */
+    float   adm_damp_B;         /* 导纳虚拟阻尼 (单位: N·s/°, 默认 0.05) */
+    float   adm_mass_M;         /* 导纳虚拟质量 (单位: N·s²/°, 默认 0.002) */
+    uint8_t adm_enable;         /* 导纳控制使能 (0: 禁用, 1: 启用) */
 } Joint_ForceConfig_t;
 
 extern Joint_ForceConfig_t g_joint_force_cfg[3];

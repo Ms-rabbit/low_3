@@ -78,6 +78,10 @@ public static class ProtocolConstants
     public const byte ParamIdForceLimitAll     = 0x10; // 最大夹持力上限 (mN)
     public const byte ParamIdForceKpAll        = 0x11; // 力控刚度 (0.01 N/°)
     public const byte ParamIdForceSensAll      = 0x12; // 微力灵敏度 (mN)
+    public const byte ParamIdForceDampAll     = 0x13; // 导纳虚拟阻尼 (0.0001 N·s/°)
+    public const byte ParamIdForceMassAll     = 0x14; // 导纳虚拟质量 (1e-6 N·s²/°)
+    public const byte ParamIdAdmEnable        = 0x15; // 导纳控制使能 (0: 禁用, 1: 启用)
+    public const byte ParamIdAdmMaxOffset     = 0x16; // 导纳最大退让角度 (0.01°)
     public const byte ParamIdBendLimitMin      = 0x20; // 弯曲关节最小限位
     public const byte ParamIdBendLimitMax      = 0x21; // 弯曲关节最大限位
     public const byte ParamIdWaveLimitMin      = 0x22; // 侧摆关节最小限位
@@ -122,6 +126,7 @@ public static class ProtocolConstants
     public const int LenStatusFeedbackDualStage = 58; // 双阶段直接观看数据完整载荷 (55B + 3B mid angles = 58B)
     public const int LenRawDebugFeedbackLegacy = 46; // 历史科研调试原始数据载荷长度 (仅含侧摆2路裸ADC)
     public const int LenRawDebugFeedback = 52;       // 科研调试原始数据载荷长度 (含区分位/预留位/5路原始霍尔/6路裸应变片/3路电机/5路裸温度ADC = 52B)
+    public const int LenRawDebugFeedbackEx = 58;     // 扩展科研调试原始数据载荷长度 (含 3 弯曲指导纳退让角 = 58B)
 
     // 状态反馈最小包长 (Header 2B + Len 1B + Cmd 1B + Payload 47B + CRC 2B = 53B)
     public const int MinFeedbackFrameLength = 53;

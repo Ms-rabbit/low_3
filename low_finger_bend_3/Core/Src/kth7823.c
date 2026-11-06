@@ -129,13 +129,11 @@ uint16_t kth7823_read(void)
 	{
 		sample_ok = 0U;
 		g_hall_err_cnt++;
-		if (s_sensor_online) {
-			if (s_no_fb_cnt < 255U) {
-				s_no_fb_cnt++;
-			}
-			if (s_no_fb_cnt >= HALL_SPI_ERR_THRESHOLD) {
-				new_fault |= HALL_FAULT_NO_FEEDBACK;
-			}
+		if (s_no_fb_cnt < 255U) {
+			s_no_fb_cnt++;
+		}
+		if (s_no_fb_cnt >= HALL_SPI_ERR_THRESHOLD) {
+			new_fault |= HALL_FAULT_NO_FEEDBACK;
 		}
 	}
 	else
@@ -143,22 +141,9 @@ uint16_t kth7823_read(void)
 		s_no_fb_cnt = 0U;
 		raw_angle = ((uint16_t)rx[0] << 8) | rx[1];
 
-		/* 传感器初次上线检测：避免未贴片通道上电误判断线 */
-		if (!s_sensor_online)
+		if (raw_angle != 0x0000U && raw_angle != 0xFFFFU)
 		{
-			if (raw_angle != 0x0000U && raw_angle != 0xFFFFU)
-			{
-				s_sensor_online = 1U;
-				s_disc_cnt = 0U;
-				s_prev_raw = raw_angle;
-			}
-			else
-			{
-				sample_ok = 0U;
-			}
-		}
-		else
-		{
+			s_sensor_online = 1U;
 			s_disc_cnt = 0U;
 
 			/* 检测霍尔传感器数据异常 (2ms 内单步物理不可能的突变 > 45°) */
@@ -193,8 +178,20 @@ uint16_t kth7823_read(void)
 			}
 			s_prev_raw = raw_angle;
 		}
+		else
+		{
+			/* 读到 0x0000 或 0xFFFF (空片、断线或硬件失效) */
+			sample_ok = 0U;
+			g_hall_err_cnt++;
+			if (s_disc_cnt < 255U) {
+				s_disc_cnt++;
+			}
+			/* 连续 10 次 (20ms) 读数卡死在 0x0000 或 0xFFFF，判定为断线/损坏 */
+			if (s_disc_cnt >= HALL_STUCK_ERR_THRESHOLD) {
+				new_fault |= HALL_FAULT_DISCONNECT;
+			}
+		}
 	}
-
 	/* 4. 更新故障锁存状态与数据有效性标志 (遵循 BRGL026: 拦截无效数据，保持最后有效角度) */
 	if (new_fault != HALL_FAULT_NONE)
 	{

@@ -19,6 +19,11 @@ volatile uint32_t debug_foc_pid_position_coeff = 0;
 volatile int32_t  debug_foc_pid_position_actual = 0;
 volatile float debug_tmc_current_rpm = 0.0f;
 volatile float debug_tmc_current_ma = 0.0f;  // 实时显示当前力矩电流 (mA RMS)
+volatile uint16_t debug_phi_e_offset_set      = 0; // 手动测试时写入的 PHI_E_OFFSET 设定值
+volatile uint16_t debug_phi_e_offset_measured = 0; // 自动校准(D轴吸合锁零)测算出的最佳 PHI_E_OFFSET 值
+volatile uint16_t debug_phi_converted_a       = 0; // 编码器转换后的原始电角度 PHI_CONVERTED_A (0~65535)
+volatile uint16_t debug_phi_e_foc             = 0; // 当前参与 FOC 运算的实际电角度 PHI_E_FOC (0~65535)
+volatile uint32_t debug_phi_ext_a             = 0; // 电机 SPI 编码器原始反馈值 PHI_EXT_A
 // +++ 结束 +++
 // ============================================================================
 // 1. 总线类型选择
@@ -45,21 +50,29 @@ enum TMC6460BusType tmc6460_getBusType(uint16_t icID) {
 
 // PID_TORQUE_LIMIT 是电机的相电流限幅 (mA RMS)。
 // 兼顾动态提速响应与电源母线稳定性，设为 800mA (既有充足力矩克服肌腱阻力迅速提速，又预留安全裕量杜绝母线欠压断连)
-#define PID_FLUX_LIMIT     1187.45f // mA RMS
-#define PID_TORQUE_LIMIT   1187.45f // mA RMS
+#define PID_FLUX_LIMIT     1187.45f // mA RMS (从 1187.45f 降低)
+#define PID_TORQUE_LIMIT   1187.45f // mA RMS (从 1187.45f 降低)
 
 // Current PI settings
 #define CURRENT_NORM_P 1  // CUR_P_SHIFT_BY_8
 #define CURRENT_NORM_I 1  // CUR_I_SHIFT_BY_8
+//B0-0
 #define FLUX_P         727 
 #define FLUX_I         59 
 #define TORQUE_P       727 
 #define TORQUE_I       59 
-
+//B0-1
+//#define FLUX_P         849 
+//#define FLUX_I         63 
+//#define TORQUE_P       849 
+//#define TORQUE_I       63 
 // Primary feedback: SPI
 #define SPIENC_INVERT_DIRECTION 1
 #define SPIENC_CPR              63353
+//B0-0
 #define PHI_E_OFFSET            30000
+//B0-1
+//#define PHI_E_OFFSET            10000
 #define SPIENC_DATA_MASK        0x001FFFFF
 #define SPIENC_SEND_DATA        0x30030000
 #define SPIENC_FREQUENCY_CONFIG 29  // 1 MHz
@@ -216,6 +229,8 @@ void TMC_Control_Init(void) {
     tmc6460_writeField(icID, TMC6460_MCC_CONFIG_PWM_PERIOD_AUTO_KIRCHOFF_LIM_FIELD, 53084);
     // 依据 tmc6460.pdf 第54页：更改 USE_INTERNAL_R_REF 与 LS_RES_ON 后复位 IO Controller 触发 ADC 重新自动校准
     tmc6460_writeField(icID, TMC6460_IO_CONTROLLER_CONTROL_RESET_FIELD, 1);
+    HAL_Delay(10);
+    tmc6460_writeField(icID, TMC6460_IO_CONTROLLER_CONTROL_RESET_FIELD, 0);
     HAL_Delay(10);
 
     // Limits
@@ -824,6 +839,12 @@ void TMC_Set_DualStage_Target(float base_deg, float mid_deg) {
 }
 
 void TMC_Motor_Execute_1ms(void) {
+    // 支持在 Keil Watch 窗口在线动态修改 debug_phi_e_offset_set 并实时写入 TMC6460
+    static uint16_t s_last_phi_e_offset = PHI_E_OFFSET;
+    if (debug_phi_e_offset_set != 0U && debug_phi_e_offset_set != s_last_phi_e_offset) {
+        tmc6460_writeField(MOTOR_IC_ID, TMC6460_FEEDBACK_PHI_E_OFFSET_FIELD, debug_phi_e_offset_set);
+        s_last_phi_e_offset = debug_phi_e_offset_set;
+    }
     // 如果头尾相等，说明没有新指令
     if (cmd_head == cmd_tail) {
         return; 
@@ -1161,3 +1182,117 @@ void TMC_Get_Motor_State(int32_t *pos, int32_t *vel, int32_t *tqe) {
 //    // 7. 写入目标位置到 RAMPER.POSITION 寄存器
 //    tmc6460_writeRegister(MOTOR_IC_ID, 0x152 /* TMC6460_FOC_PID_POSITION_TARGET */, position_internal);
 //}
+
+
+/* ==================================================================== */
+/* TMC6460 PHI_E_OFFSET 专用测试与校准函数                               */
+/*   - 当 phi_e_offset == 0 时：进入【D轴吸合锁零自动测量校准模式】       */
+/*     通过强制电角度为 0° 并注入 D 轴对齐电流 (默认 300mA)，等待转子稳定 */
+/*     后读取编码器电角度 PHI_CONVERTED_A，自动计算最佳 PHI_E_OFFSET 写入 */
+/*     芯片并存入 debug_phi_e_offset_measured 供 Keil Watch 窗口读取。    */
+/*   - 当 phi_e_offset > 0 时：进入【手动在线测试模式】                  */
+/*     将指定的 phi_e_offset 写入 TMC6460，若 test_current_ma != 0 则以   */
+/*     闭环力矩模式驱动电机，同时支持在 Watch 窗口动态修改                */
+/*     debug_phi_e_offset_set 实时对比正反转转速对称性与电流表现。        */
+/* ==================================================================== */
+uint16_t TMC_Test_Phi_E_Offset(uint16_t phi_e_offset, float test_current_ma) {
+    uint32_t phi_conv_raw = 0;
+    uint32_t phi_e_raw    = 0;
+
+    // 关闭外环干扰，防止 2ms 外环任务覆盖测试状态
+    g_outer_ctrl.enable = false;
+
+    if (phi_e_offset == 0U) {
+        /* ------------------------------------------------------------ */
+        /* 模式 1: D 轴电流强拖对齐电角度零点，自动测算最佳 PHI_E_OFFSET */
+        /* ------------------------------------------------------------ */
+        s_current_mode = MOTOR_MODE_STOP;
+        float align_ma = (test_current_ma > 0.0f) ? test_current_ma : 300.0f;
+
+        // 1. 唤醒硬件功率级并使能驱动器，开启 Ramper (速度模式、目标速度0) 以使 RAMP_USE_PHI_E 生效
+        HAL_GPIO_WritePin(DRV_EN_GPIO_Port, DRV_EN_Pin, GPIO_PIN_SET);
+        tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_GDRV_DRV_EN_BIT_FIELD, 1);
+        tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_PWM_CHOP_FIELD, 7); // CENTERED
+        tmc6460_writeRegister(MOTOR_IC_ID, TMC6460_FOC_PID_VELOCITY_TARGET, 0);
+        tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_RAMP_MODE_FIELD, 1); // RAMP_VELOCITY
+        tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_RAMP_EN_FIELD, 1);
+
+        // 2. 将 PHI_E_OFFSET 清零，切换电角度源为内部 RAMPER.PHI_E (通过可写字段 PHI_E_OFFSET 控制电角度)
+        tmc6460_writeField(MOTOR_IC_ID, TMC6460_FEEDBACK_PHI_E_OFFSET_FIELD, 0);
+        tmc6460_writeField(MOTOR_IC_ID, TMC6460_RAMPER_PHI_E_PHI_E_OFFSET_FIELD, 0);
+        tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_RAMP_USE_PHI_E_FIELD, 1);
+
+        // 3. 切入电流/力矩模式 (MOTION_MODE = 2)，向 D 轴 (FLUX) 注入对齐电流锁定转子
+        tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_MOTION_MODE_FIELD, 2);
+        tmc6460_writeField(MOTOR_IC_ID, TMC6460_FOC_PID_TORQUE_FLUX_TARGET_TORQUE_FIELD, 0);
+        tmc6460_writeField(MOTOR_IC_ID, TMC6460_FOC_PID_TORQUE_FLUX_TARGET_FLUX_FIELD, current_RMS_mA_to_internal(align_ma));
+
+        // 4. 正反双向平滑牵引至电角度零点 (消除 180° 死点及 40:1 减速箱双向静摩擦误差)
+        for (int32_t phi = -16384; phi <= 0; phi += 512) {
+            tmc6460_writeField(MOTOR_IC_ID, TMC6460_RAMPER_PHI_E_PHI_E_OFFSET_FIELD, (uint16_t)phi);
+            HAL_Delay(10);
+        }
+        HAL_Delay(300);
+        tmc6460_readField(MOTOR_IC_ID, TMC6460_FEEDBACK_PHI_CONVERTED_PHI_CONVERTED_A_FIELD, &phi_conv_raw);
+        uint16_t phi_conv_fwd = (uint16_t)(phi_conv_raw & 0xFFFFU);
+
+        for (int32_t phi = 16384; phi >= 0; phi -= 512) {
+            tmc6460_writeField(MOTOR_IC_ID, TMC6460_RAMPER_PHI_E_PHI_E_OFFSET_FIELD, (uint16_t)phi);
+            HAL_Delay(10);
+        }
+        HAL_Delay(300);
+        tmc6460_readField(MOTOR_IC_ID, TMC6460_FEEDBACK_PHI_EXT_A_FIELD, (uint32_t*)&debug_phi_ext_a);
+        tmc6460_readField(MOTOR_IC_ID, TMC6460_FEEDBACK_PHI_CONVERTED_PHI_CONVERTED_A_FIELD, &phi_conv_raw);
+        uint16_t phi_conv_bwd = (uint16_t)(phi_conv_raw & 0xFFFFU);
+
+        // 5. 取正反双向零点均值作为 PHI_CONVERTED_A，并计算最佳 PHI_E_OFFSET
+        //    公式: (PHI_CONVERTED_A + PHI_E_OFFSET) mod 65536 == 0
+        int16_t  phi_diff           = (int16_t)(phi_conv_bwd - phi_conv_fwd);
+        debug_phi_converted_a       = (uint16_t)(phi_conv_fwd + (phi_diff / 2));
+        debug_phi_e_offset_measured = (uint16_t)((65536U - (uint32_t)debug_phi_converted_a) & 0xFFFFU);
+        debug_phi_e_offset_set      = debug_phi_e_offset_measured;
+
+        // 6. 将测算出的 PHI_E_OFFSET 写入寄存器，并恢复使用编码器反馈电角度
+        tmc6460_writeField(MOTOR_IC_ID, TMC6460_FEEDBACK_PHI_E_OFFSET_FIELD, debug_phi_e_offset_measured);
+        tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_RAMP_USE_PHI_E_FIELD, 0);
+        HAL_Delay(5);
+
+        // 7. 读取校准后的 FOC 实际电角度 (正常应接近 0 或 65535)
+        tmc6460_readField(MOTOR_IC_ID, TMC6460_FEEDBACK_PHI_E_PHI_E_FOC_FIELD, &phi_e_raw);
+        debug_phi_e_foc = (uint16_t)(phi_e_raw & 0xFFFFU);
+
+        // 8. 校准完成，清零电流并切回待机模式
+        tmc6460_writeRegister(MOTOR_IC_ID, TMC6460_FOC_PID_TORQUE_FLUX_TARGET, 0);
+        tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_MOTION_MODE_FIELD, 1);
+
+        return debug_phi_e_offset_measured;
+    } else {
+        /* ------------------------------------------------------------ */
+        /* 模式 2: 手动写入指定 PHI_E_OFFSET 并以闭环力矩模式在线测试   */
+        /* ------------------------------------------------------------ */
+        s_current_mode = MOTOR_MODE_TORQUE;
+        debug_phi_e_offset_set = phi_e_offset;
+
+        // 1. 确保使用编码器电角度反馈，并写入目标 PHI_E_OFFSET
+        tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_RAMP_USE_PHI_E_FIELD, 0);
+        tmc6460_writeField(MOTOR_IC_ID, TMC6460_FEEDBACK_PHI_E_OFFSET_FIELD, phi_e_offset);
+
+        // 2. 若指定了测试电流 (mA RMS)，启动闭环力矩驱动 (正值正转，负值反转)
+        if (test_current_ma != 0.0f) {
+            HAL_GPIO_WritePin(DRV_EN_GPIO_Port, DRV_EN_Pin, GPIO_PIN_SET);
+            tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_GDRV_DRV_EN_BIT_FIELD, 1);
+            tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_PWM_CHOP_FIELD, 7); // CENTERED
+            tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_MOTION_MODE_FIELD, 2); // TORQUE
+            tmc6460_writeField(MOTOR_IC_ID, TMC6460_FOC_PID_TORQUE_FLUX_TARGET_FLUX_FIELD, 0);
+            tmc6460_writeField(MOTOR_IC_ID, TMC6460_FOC_PID_TORQUE_FLUX_TARGET_TORQUE_FIELD, current_RMS_mA_to_internal(test_current_ma));
+        }
+
+        // 3. 更新电角度观测变量供 Watch 窗口查看
+        tmc6460_readField(MOTOR_IC_ID, TMC6460_FEEDBACK_PHI_CONVERTED_PHI_CONVERTED_A_FIELD, &phi_conv_raw);
+        tmc6460_readField(MOTOR_IC_ID, TMC6460_FEEDBACK_PHI_E_PHI_E_FOC_FIELD, &phi_e_raw);
+        debug_phi_converted_a = (uint16_t)(phi_conv_raw & 0xFFFFU);
+        debug_phi_e_foc       = (uint16_t)(phi_e_raw & 0xFFFFU);
+
+        return phi_e_offset;
+    }
+}

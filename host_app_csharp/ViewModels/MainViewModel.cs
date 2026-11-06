@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 
 using System.Collections.ObjectModel;
 
@@ -391,6 +391,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
             SaveForceToFlash
 
         );
+
+        if (SaveForceToFlash)
+        {
+            _worker.PostParamWrite(ProtocolConstants.ParamIdSaveToFlash, 1);
+        }
 
         ForceControlStatusText = $"已生效: 最大力 {MaxGripForceMn / 1000.0:F2}N, 刚度 {ForceStiffnessKp / 100.0:F2}N/°, 微触阈值 {ForceSensitivityMn / 1000.0:F2}N";
 
@@ -2887,11 +2892,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
         DerateStatusText = report.DerateActive ? "⚠️ 散热部件异常，电机最大输出力矩降额 50% 保护中" : "正常输出 (未限矩)";
         CoolingStatusText = report.DerateActive ? "⚠️ 散热部件故障 (风扇/水冷回路异常)" : "散热系统正常 (风扇/水冷回路正常)";
 
-        var currentCodes = new HashSet<ushort>();
+        var currentKeys = new HashSet<(ushort Code, byte JointId)>();
         foreach (var f in report.Faults)
         {
             if (f.Code == 0) continue;
-            currentCodes.Add(f.Code);
+            currentKeys.Add((f.Code, f.JointId));
 
             var existing = ActiveFaults.FirstOrDefault(x => x.Code == f.Code && x.JointId == f.JointId);
             if (existing != null)
@@ -2929,7 +2934,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         // 移除下位机已恢复不再上报的故障
         for (int i = ActiveFaults.Count - 1; i >= 0; i--)
         {
-            if (!currentCodes.Contains(ActiveFaults[i].Code))
+            if (!currentKeys.Contains((ActiveFaults[i].Code, ActiveFaults[i].JointId)))
             {
                 ActiveFaults.RemoveAt(i);
             }
@@ -2952,7 +2957,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         switch (code)
         {
             case ProtocolConstants.FaultHallOpenCircuit:
-            case ProtocolConstants.ErrHallDisconnect:
+
                 item.RequirementId = "FRSAF004";
                 item.Name = $"J{jointId} 霍尔传感器断线/采样跳变异常";
                 item.Category = "传感器故障";
@@ -2963,6 +2968,19 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 item.IsClearable = true;
                 item.ActionTaken = $"已切断 J{jointId} 驱动输出，其余健康关节正常运转";
                 item.Description = "实时监测霍尔编码器信号，出现信号丢失、数据跳变异常立即保护";
+                break;
+
+            case ProtocolConstants.FaultJointPosOverlimit:
+                item.RequirementId = "FRSAF008";
+                item.Name = jointId > 0 ? $"J{jointId} 关节软限位超程报警" : "整机/关节目标位置超限";
+                item.Category = "运动限位保护";
+                item.Level = "严重致命 (P0)";
+                item.LevelBadgeBg = "#FEE2E2";
+                item.LevelBadgeFg = "#DC2626";
+                item.IsFatal = true;
+                item.IsClearable = true;
+                item.ActionTaken = jointId > 0 ? $"已限制 J{jointId} 驱动输出，退回安全限位内可恢复" : "拒绝超限控制指令，维持当前姿态";
+                item.Description = "目标控制角度超出设定的安全运动限位区间";
                 break;
 
             case ProtocolConstants.FaultHallZeroOffset:
@@ -2980,7 +2998,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
             case ProtocolConstants.FaultStrainOpenShort:
                 item.RequirementId = "FRSAF005";
-                item.Name = $"J{jointId} 应变片力传感器断线/短路";
+                item.Name = jointId > 0 ? $"J{jointId} 应变片力传感器断线/短路" : "应变片力传感器断线/短路";
                 item.Category = "力传感故障";
                 item.Level = "非严重故障 (P1)";
                 item.LevelBadgeBg = "#FEF3C7";
@@ -3124,7 +3142,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         if (fb.IsStrainSensorFault && !ActiveFaults.Any(x => x.RequirementId == "FRSAF005"))
         {
             // 使用标准的 0x0103 (FaultStrainOpenShort) 映射应变片故障，杜绝 0x0402 同码冲突
-            var item = CreateFaultItem(ProtocolConstants.FaultStrainOpenShort, 1, 1, (uint)Environment.TickCount);
+            var item = CreateFaultItem(ProtocolConstants.FaultStrainOpenShort, 1, 0, (uint)Environment.TickCount);
             if (_clearedNonFatalFaultCodes.Contains(item.Code))
             {
                 item.IsCleared = true;
@@ -4255,6 +4273,15 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private int _forceKpAll = 100;       // 全局力控刚度 (0.01 N/°)
     [ObservableProperty] private int _forceSensAll = 50;      // 微力接触灵敏度 (mN)
 
+    // 2.1 导纳控制参数 (Admittance Parameters)
+    [ObservableProperty] private int _forceDampAll = 500;     // 虚拟阻尼 B (0.0001 N·s/deg, 500 = 0.05 N·s/deg)
+    [ObservableProperty] private int _forceMassAll = 2000;    // 虚拟质量 M (1e-6 N·s²/deg, 2000 = 0.002 N·s²/deg)
+    [ObservableProperty] private bool _admEnable = true;      // 导纳柔顺使能
+    [ObservableProperty] private int _admMaxOffsetDeg = 15;   // 最大柔顺退让角 (deg)
+    [ObservableProperty] private double _j1AdmOffsetDeg;      // J1 导纳退让角 (deg)
+    [ObservableProperty] private double _j2AdmOffsetDeg;      // J2 导纳退让角 (deg)
+    [ObservableProperty] private double _j3AdmOffsetDeg;      // J3 导纳退让角 (deg)
+
     // 3. 应变片标定参数 (Strain Gauge Calibration: 上电 DAC 拉低补偿 + 100 次采样基准值只读显示 & 力标定系数 Scale)
     [ObservableProperty] private int _strainZeroOffset = 2048;   // 兼容旧字段: 应变片零点基线 (count)
     [ObservableProperty] private int _strainScaleFactor = 85;    // 应变片力标定系数 (0.0001 N/ct)
@@ -4687,6 +4714,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _worker.PostParamRead(ProtocolConstants.ParamIdForceLimitAll);
         _worker.PostParamRead(ProtocolConstants.ParamIdForceKpAll);
         _worker.PostParamRead(ProtocolConstants.ParamIdForceSensAll);
+        _worker.PostParamRead(ProtocolConstants.ParamIdForceDampAll);
+        _worker.PostParamRead(ProtocolConstants.ParamIdForceMassAll);
+        _worker.PostParamRead(ProtocolConstants.ParamIdAdmEnable);
+        _worker.PostParamRead(ProtocolConstants.ParamIdAdmMaxOffset);
 
         _worker.PostParamRead(ProtocolConstants.ParamIdStrainScale);
         ReadStrainCalibBaselines();
@@ -4844,8 +4875,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _worker.PostParamWrite(ProtocolConstants.ParamIdForceLimitAll, ForceLimitAll);
         _worker.PostParamWrite(ProtocolConstants.ParamIdForceKpAll, ForceKpAll);
         _worker.PostParamWrite(ProtocolConstants.ParamIdForceSensAll, ForceSensAll);
+        _worker.PostParamWrite(ProtocolConstants.ParamIdForceDampAll, ForceDampAll);
+        _worker.PostParamWrite(ProtocolConstants.ParamIdForceMassAll, ForceMassAll);
+        _worker.PostParamWrite(ProtocolConstants.ParamIdAdmEnable, AdmEnable ? 1 : 0);
+        _worker.PostParamWrite(ProtocolConstants.ParamIdAdmMaxOffset, AdmMaxOffsetDeg);
 
-        ParamStatusText = $"已下发力控参数: 限力 {ForceLimitAll}mN, 刚度 {ForceKpAll * 0.01:F2}N/°, 灵敏度 {ForceSensAll}mN";
+        ParamStatusText = $"已下发力控与导纳参数: 限力 {ForceLimitAll}mN, 刚度 {ForceKpAll * 0.01:F2}N/°, 灵敏度 {ForceSensAll}mN, 阻尼 {ForceDampAll * 0.0001:F4}, 质量 {ForceMassAll * 1e-6:F6}, 导纳使能 {AdmEnable}, 最大退让 {AdmMaxOffsetDeg}°";
         AddLog("INFO", "力控参数", ParamStatusText);
     }
 
@@ -5054,6 +5089,18 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
             }
 
+            if (fb.AdmOffsetDeg != null && fb.AdmOffsetDeg.Length >= 3)
+            {
+                J1AdmOffsetDeg = fb.AdmOffsetDeg[0];
+                J2AdmOffsetDeg = fb.AdmOffsetDeg[1];
+                J3AdmOffsetDeg = fb.AdmOffsetDeg[2];
+
+                for (int i = 0; i < 3 && i < Joints.Count; i++)
+                {
+                    Joints[i].AdmOffsetDeg = fb.AdmOffsetDeg[i];
+                }
+            }
+
 
 
             RawDebugSummaryText = $"[原始采样] 霍尔: J1={RawHallJ1}, J2={RawHallJ2}, J3={RawHallJ3}, J4={RawHallJ4}, J5={RawHallJ5} | 应变S1={RawS1J1}/{RawS1J2}/{RawS1J3}";
@@ -5259,6 +5306,22 @@ public partial class MainViewModel : ObservableObject, IDisposable
             else if (ack.ParamId == ProtocolConstants.ParamIdForceSensAll)
             {
                 ForceSensAll = ack.ParamVal;
+            }
+            else if (ack.ParamId == ProtocolConstants.ParamIdForceDampAll)
+            {
+                ForceDampAll = ack.ParamVal;
+            }
+            else if (ack.ParamId == ProtocolConstants.ParamIdForceMassAll)
+            {
+                ForceMassAll = ack.ParamVal;
+            }
+            else if (ack.ParamId == ProtocolConstants.ParamIdAdmEnable)
+            {
+                AdmEnable = (ack.ParamVal != 0);
+            }
+            else if (ack.ParamId == ProtocolConstants.ParamIdAdmMaxOffset)
+            {
+                AdmMaxOffsetDeg = ack.ParamVal;
             }
             else if (ack.ParamId == ProtocolConstants.ParamIdStrainZeroOffset)
             {

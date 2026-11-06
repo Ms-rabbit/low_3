@@ -2,6 +2,6 @@
 Build target 'low_master'
 compiling app_freertos.c...
 linking...
-Program Size: Code=85372 RO-data=1044 RW-data=452 ZI-data=18212  
+Program Size: Code=97616 RO-data=1056 RW-data=544 ZI-data=18608  
 "low_master\low_master.axf" - 0 Error(s), 0 Warning(s).
-Build Time Elapsed:  00:00:02
+Build Time Elapsed:  00:00:01

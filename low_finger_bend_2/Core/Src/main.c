@@ -198,6 +198,8 @@ int main(void)
 
 //TMC_Test_Direct_Run(200.0f);
  //TMC_Test_Direct_Position(180.0f);
+ //TMC_Test_Phi_E_Offset(0, 300.0f);       // 自动校准模式：D轴300mA吸合锁零，测算结果存入 debug_phi_e_offset_measured
+ //TMC_Test_Phi_E_Offset(10000, 200.0f);   // 手动测试模式：写入指定 PHI_E_OFFSET 并以 200mA 闭环力矩驱动测试
   /* USER CODE END 2 */
 
   /* Infinite loop */

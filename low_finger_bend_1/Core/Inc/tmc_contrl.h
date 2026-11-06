@@ -100,5 +100,7 @@ void TMC_OuterLoop_SetMode(OuterLoopMode_t mode);
 void TMC_Test_Direct_Run(float speed_rpm);
 void TMC_Test_Direct_Stop(void);
 void TMC_Test_Direct_Position(float target_angle_deg);
+uint16_t TMC_Test_Phi_E_Offset(uint16_t phi_e_offset, float test_current_ma);
+void TMC_Test_Normal_Torque_Mode(float target_current_ma);
 
 #endif /* TMC_CONTRL_H_ */

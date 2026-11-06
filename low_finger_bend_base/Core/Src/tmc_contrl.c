@@ -44,8 +44,8 @@ enum TMC6460BusType tmc6460_getBusType(uint16_t icID) {
 
 // PID_TORQUE_LIMIT 是电机的相电流限幅 (mA RMS)。
 // 之前是 500.1f (约 0.5A)。你可以根据你的电机额定电流把它改大，比如 1000~2000。
-#define PID_FLUX_LIMIT     1187.45f // mA RMS (先放到 1A 试试)
-#define PID_TORQUE_LIMIT   1187.45f // mA RMS (先放到 1A 试试)
+#define PID_FLUX_LIMIT     900.0f // mA RMS (从 1187.45f 降低)
+#define PID_TORQUE_LIMIT   900.0f // mA RMS (从 1187.45f 降低)
 
 // Current PI settings
 #define CURRENT_NORM_P 1  // CUR_P_SHIFT_BY_8

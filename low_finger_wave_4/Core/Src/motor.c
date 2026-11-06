@@ -20,7 +20,7 @@ static uint8_t  s_wave_in_deadband = 0;
 static float    s_wave_latched_target = 0.0f;
 
 volatile uint8_t  wave_test_mode = 0; // 0: 正常CAN控制, 1: 闭环位置测试, 2: 开环PWM测试
-volatile float    wave_test_target_angle = 180.0f;
+volatile float    wave_test_target_angle = 0.0f; // 初始测试目标角度设为 0.0° (必须在 [-40.0°, 90.0°] 软限位内)
 volatile uint8_t  wave_test_dir = 1;
 volatile uint16_t wave_test_pwm = 0;
 
@@ -63,16 +63,22 @@ void motor_set_pwm(uint16_t pwm)
 }
 
 // 2. 设置电机正反转方向
-// dir: 1 为正转, 0 为反转 (可根据实际硬件连线调整)
+// dir: 1 为正转, 0 为反转 (B0版本: 1->RESET, 0->SET; B1版本正反方向交换: 1->SET, 0->RESET)
 void motor_set_dir(uint8_t dir)
 {
     if (dir)
     {
-        HAL_GPIO_WritePin(MOTOR_DIR_GPIO_Port, MOTOR_DIR_Pin, GPIO_PIN_RESET);
+        // B0版本：dir=1 正转时输出低电平 (GPIO_PIN_RESET)
+        // HAL_GPIO_WritePin(MOTOR_DIR_GPIO_Port, MOTOR_DIR_Pin, GPIO_PIN_RESET);
+        // B1版本：正反方向交换，dir=1 正转时输出高电平 (GPIO_PIN_SET)
+        HAL_GPIO_WritePin(MOTOR_DIR_GPIO_Port, MOTOR_DIR_Pin, GPIO_PIN_SET);
     }
     else
     {
-        HAL_GPIO_WritePin(MOTOR_DIR_GPIO_Port, MOTOR_DIR_Pin, GPIO_PIN_SET);
+        // B0版本：dir=0 反转时输出高电平 (GPIO_PIN_SET)
+        // HAL_GPIO_WritePin(MOTOR_DIR_GPIO_Port, MOTOR_DIR_Pin, GPIO_PIN_SET);
+        // B1版本：正反方向交换，dir=0 反转时输出低电平 (GPIO_PIN_RESET)
+        HAL_GPIO_WritePin(MOTOR_DIR_GPIO_Port, MOTOR_DIR_Pin, GPIO_PIN_RESET);
     }
 }
 
