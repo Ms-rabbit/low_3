@@ -1,0 +1,27 @@
+[
+  {
+    "MaxVelocity": 45,
+    "MaxAcceleration": 90,
+    "InPositionTolerance": 3
+  },
+  {
+    "MaxVelocity": 45,
+    "MaxAcceleration": 90,
+    "InPositionTolerance": 3
+  },
+  {
+    "MaxVelocity": 120,
+    "MaxAcceleration": 300,
+    "InPositionTolerance": 3
+  },
+  {
+    "MaxVelocity": 120,
+    "MaxAcceleration": 300,
+    "InPositionTolerance": 2.5
+  },
+  {
+    "MaxVelocity": 120,
+    "MaxAcceleration": 300,
+    "InPositionTolerance": 2.5
+  }
+]

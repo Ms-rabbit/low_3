@@ -420,23 +420,15 @@ void motor_can_ctrl_handler(void)
     float abs_pwm = (pwm_out >= 0.0f) ? pwm_out : -pwm_out;
     uint8_t last_dir = (pwm_out >= 0.0f) ? 1 : 0;
 
-    // 4. 死区与平滑渐进静摩擦补偿 (消除阶跃突跳，杜绝极限环抽搐与共振抖动)
-    if (abs_error < 0.3f) {
-        // 在目标 ±0.3° 容差内停机保持，防止静止抖动
-        abs_pwm = 0.0f;
-        pos_pid.integrator = 0.0f; // 清除积分
-    } else {
-        // 在 0.3° ~ 1.5° 区间平滑线性注入静摩擦补偿 (0% ~ 16%)，克服静摩擦起步并消除突跳
-        float friction_ff = 0.0f;
-        if (abs_error < 1.5f) {
-            friction_ff = 16.0f * (abs_error - 0.3f) / 1.2f;
-        } else {
-            friction_ff = 16.0f;
-        }
-
-        if (abs_pwm < friction_ff) {
-            abs_pwm = friction_ff;
-        }
+    // 4. 死区与平滑渐进静摩擦补偿 (增强底力至 22%，平滑过渡并保持至少 18% 克服摩擦，将侧摆指节有力推入 ±1.5° 死区)
+    float friction_ff = 22.0f;
+    if (abs_error < 3.0f) {
+        float ff_scale = (abs_error - WAVE_DEADBAND_ENTER_DEG) / (3.0f - WAVE_DEADBAND_ENTER_DEG);
+        if (ff_scale < 0.0f) ff_scale = 0.0f;
+        friction_ff = 18.0f + 4.0f * ff_scale;
+    }
+    if (abs_pwm < friction_ff) {
+        abs_pwm = friction_ff;
     }
 
     // 动态降力限幅: 遭遇受阻干涉触发一级降力时，将最大占空比限制在 60%，兼顾阻尼柔顺与机构运行

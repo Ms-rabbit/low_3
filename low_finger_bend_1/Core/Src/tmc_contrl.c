@@ -583,12 +583,13 @@ void TMC_OuterLoop_Process(float actual_joint_deg, uint32_t current_tick) {
         // 1. 动态斜率检测与阶段切换逻辑 (第一阶段 -> 第二阶段)
         // =============================================================
         if (g_finger_stage == FINGER_STAGE_BASE) {
-            // 防区门限: 实际角度绝对值 > 18°，且角速度接近0，且控制器正试图驱动或上位机有指中需求
-            if ((fabsf(actual_joint_deg) > 18.0f) && 
-                (fabsf(s_filtered_joint_vel) < 3.0f) && 
-                ((fabsf(g_outer_ctrl.current_cmd_vel) > 30.0f) || (g_mid_target_deg > 0.5f)))
+            // 防区门限: 上位机明确下发指中需求 (g_mid_target_deg > 0.5f)，或实际角度已达硬机械限位 (>42°) 且电机持续受阻死卡 (>=200ms)
+            if ((g_mid_target_deg > 0.5f) || 
+                ((fabsf(actual_joint_deg) >= 42.0f) && 
+                 (fabsf(s_filtered_joint_vel) < 3.0f) && 
+                 (fabsf(g_outer_ctrl.current_cmd_vel) > 30.0f)))
             {
-                if (++s_slope_stall_cnt >= 8) { // 连续 8 拍 (约 16ms) 确认撞死限位
+                if (++s_slope_stall_cnt >= 100) { // 连续 100 拍 (约 200ms) 确认限位死卡或明确蜷缩意图，防止正常旋转时误判进入蜷缩态导致基节冻结
                     g_finger_stage = FINGER_STAGE_MID;
                     g_motor_stage2_zero = current_motor_pos; // 锁存第二阶段电机脉冲零点基准！
                     g_base_lock_deg = actual_joint_deg;      // 锁死当前基节物理角度
@@ -1000,7 +1001,7 @@ void TMC_Motor_Execute_1ms(void) {
                     }
 
                     // 判断是否为上位机高频密集流式插补 (间隔 <= 70ms 且单步位移 < 5.0°，覆盖 120°/s @ 40Hz 约 3.0° 步长并容忍 Windows 调度抖动)
-                    if (dt_cmd <= 70U && abs_target_change < 5.00f) {
+                    if (dt_cmd <= 150U && abs_target_change < 8.00f) {
                         QuinticScurve_t *sc = &g_outer_ctrl.scurve;
                         // 若上位机因单指进入死区而将插补目标直接跳变对齐至最终目标 (误差已在死区内)，立即归零速度并锁存死区
                         if (abs_diff_to_actual <= g_outer_ctrl.deadband_enter && abs_target_change > 1.20f) {

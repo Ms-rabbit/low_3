@@ -109,7 +109,7 @@ void FlashStorage_RestoreDefault(void)
         g_joint_force_cfg[i].sensitivity_N = 0.50f;
         g_joint_force_cfg[i].adm_damp_B    = ADM_DEFAULT_DAMP_B;
         g_joint_force_cfg[i].adm_mass_M    = ADM_DEFAULT_MASS_M;
-        g_joint_force_cfg[i].adm_enable    = 1;
+        g_joint_force_cfg[i].adm_enable    = 0;
     }
     g_adm_max_offset_deg = ADM_DEFAULT_MAX_OFFSET;
 
@@ -173,7 +173,7 @@ void FlashStorage_Init(void)
             g_joint_force_cfg[i].sensitivity_N = (float)cfg->sensitivity_mN[i] / 1000.0f;
             g_joint_force_cfg[i].adm_damp_B    = (cfg->adm_damp_B[i] > 0) ? ((float)cfg->adm_damp_B[i] / 10000.0f) : ADM_DEFAULT_DAMP_B;
             g_joint_force_cfg[i].adm_mass_M    = (cfg->adm_mass_M[i] > 0) ? ((float)cfg->adm_mass_M[i] / 1000000.0f) : ADM_DEFAULT_MASS_M;
-            g_joint_force_cfg[i].adm_enable    = (cfg->adm_enable != 0 || cfg->adm_damp_B[i] == 0) ? 1 : 0;
+            g_joint_force_cfg[i].adm_enable    = (cfg->adm_enable == 1) ? 1 : 0;
         }
         g_adm_max_offset_deg = (cfg->adm_max_offset > 0) ? ((float)cfg->adm_max_offset / 100.0f) : ADM_DEFAULT_MAX_OFFSET;
 

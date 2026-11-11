@@ -96,8 +96,8 @@ static const int32_t JOINT_CURRENT_DERATE_THRES[5]  = { 820, 820, 820, 450, 450 
 static const int32_t JOINT_CURRENT_STALL_THRES[5]   = { 860, 860, 860, 650, 650 };
 static const int32_t JOINT_CURRENT_RECOVER_THRES[5] = { 480, 480, 480, 250, 250 };
 
-#define DERATE_DURATION_MS              150   // 弯曲电机持续 150ms 触发一级顺应降力 (避开快速起步 80~100ms 动态加速峰值，避免误判)
-#define OVERCURRENT_DURATION_MS         400   // 弯曲电机持续 400ms 触发二级死卡停机保护
+#define DERATE_DURATION_MS              300   // 弯曲电机持续 300ms 触发一级顺应降力 (避开快速起步与换向动态峰值，避免误判)
+#define OVERCURRENT_DURATION_MS         800   // 弯曲电机持续 800ms 触发二级死卡停机保护
 
 // 侧摆电机 (J4~J5 微型减速直流电机，转速与目标偏差估算)
 #define WAVE_DERATE_DURATION_MS         1500  // 侧摆电机持续受阻 1500ms 触发顺应降力保持 (避免正常运动起步与调速误触发)
@@ -129,35 +129,35 @@ osThreadId_t defaultTaskHandle;
 const osThreadAttr_t defaultTask_attributes = {
   .name = "defaultTask",
   .priority = (osPriority_t) osPriorityNormal,
-  .stack_size = 128 * 4
+  .stack_size = 512 * 4
 };
 /* Definitions for myCANRouterTask */
 osThreadId_t myCANRouterTaskHandle;
 const osThreadAttr_t myCANRouterTask_attributes = {
   .name = "myCANRouterTask",
   .priority = (osPriority_t) osPriorityRealtime,
-  .stack_size = 128 * 4
+  .stack_size = 512 * 4
 };
 /* Definitions for myMotionPlanTas */
 osThreadId_t myMotionPlanTasHandle;
 const osThreadAttr_t myMotionPlanTas_attributes = {
   .name = "myMotionPlanTas",
   .priority = (osPriority_t) osPriorityHigh,
-  .stack_size = 128 * 4
+  .stack_size = 512 * 4
 };
 /* Definitions for myPumpControlTa */
 osThreadId_t myPumpControlTaHandle;
 const osThreadAttr_t myPumpControlTa_attributes = {
   .name = "myPumpControlTa",
   .priority = (osPriority_t) osPriorityNormal,
-  .stack_size = 128 * 4
+  .stack_size = 256 * 4
 };
 /* Definitions for myRGBTask */
 osThreadId_t myRGBTaskHandle;
 const osThreadAttr_t myRGBTask_attributes = {
   .name = "myRGBTask",
   .priority = (osPriority_t) osPriorityLow,
-  .stack_size = 128 * 4
+  .stack_size = 256 * 4
 };
 
 /* Private function prototypes -----------------------------------------------*/
@@ -510,7 +510,7 @@ void StartCANRouterTask(void *argument)
                 derate_th = derate_th * 6 / 10;
                 stall_th  = stall_th * 6 / 10;
             }
-            if (!(current_ma >= derate_th && pos_err >= 3.8f && is_speed_stalled)) {
+            if (!(current_ma >= derate_th && pos_err >= 6.0f && is_speed_stalled)) {
                 derate_start[i] = 0;
             } else {
                 if (derate_start[i] == 0) {
@@ -556,7 +556,7 @@ void StartCANRouterTask(void *argument)
             }
 
             // 二级严重堵转/超负荷切断: 电流持续超过 STALL 阈值 (电机2为 860mA, 电机1/3为 1050mA) 且电机停滞死卡
-            if (current_ma >= stall_th && pos_err >= 3.8f && is_speed_stalled) {
+            if (current_ma >= stall_th && pos_err >= 8.0f && is_speed_stalled) {
                 if (over_current_start[i] == 0) {
                     over_current_start[i] = current_tick;
                 } else if (current_tick - over_current_start[i] > OVERCURRENT_DURATION_MS) {
@@ -722,11 +722,25 @@ void StartCANRouterTask(void *argument)
         g_sys_feedback.sys_state = 0xFF;
     }
 
-    // 4. 将打包好的状态写入协议层，USB 会在后台自动回传上位机
+    // 4. 将打包好的状态写入协议层
     for (int k = 0; k < 3; k++) {
         g_sys_feedback.adm_offset[k] = (int16_t)(Adm_GetOffset(k) * 100.0f);
     }
     Protocol_UpdateFeedback(&g_sys_feedback);
+
+    // 5. 周期性主动向 USB 上位机推送遥测数据 (遵循 usb_communication_specification.md 第 5.1/5.4 节)
+    // 当上位机处于监听模式或未以 Ping-Pong 方式频繁发包时，确保后台 40Hz (25ms) 恒定遥测上传不中断
+    static uint32_t s_last_telemetry_tick = 0;
+    uint16_t t_period = g_telemetry_period_ms;
+    if (t_period < 5) t_period = 5;
+    if (t_period > 1000) t_period = 1000;
+    if (current_tick - s_last_telemetry_tick >= t_period) {
+        s_last_telemetry_tick = current_tick;
+        /* 仅当上位机处于监听/空闲态 (>60ms 无指令回包触发) 时周期性推送，防止 40Hz 控制下双倍推包引发 USB HID 缓冲区积压 */
+        if (current_tick - g_last_host_cmd_tick >= 60U) {
+            Protocol_SendTelemetry();
+        }
+    }
 
     // 后台低频自动补齐 1~5 节点的版本、UID 与磁编码 Flash 零偏缓存 (仅对未就绪节点每 100ms 查 1 次)
     static uint8_t s_poll_node = 1;
@@ -739,6 +753,16 @@ void StartCANRouterTask(void *argument)
                 CAN_SendVersionQuery(n);
                 s_poll_node = (uint8_t)((n % 5U) + 1U);
                 break;
+            }
+        }
+    }
+
+    // 6. 主动向下位机已应答的节点推送最新版本信息与 UID 到上位机
+    if (g_version_push_pending_mask != 0U) {
+        for (uint8_t id = 1; id <= 5; id++) {
+            if (g_version_push_pending_mask & (1U << id)) {
+                g_version_push_pending_mask &= (uint8_t)~(1U << id);
+                Protocol_SendVersionInfo(id);
             }
         }
     }
@@ -802,6 +826,7 @@ void StartMotionPlanTask(void *argument)
 
           // 2. 同步重置主控本地缓存的实际位置与反馈角度，并校验清除零点偏移告警 (BR-GL-063 / BR-GL-064)
           FaultError_ClearHallFaultOnZeroing(target_node);
+          SensorConv_ResetJointZero(target_node);
           for (int k = 0; k < 3; k++) Adm_Reset(k, current_tick);
           for (int i = 0; i < 3; i++) {
               if (target_node == 0 || target_node == (i + 1)) {
@@ -1345,6 +1370,12 @@ void StartRGBTasksk05(void *argument)
 
 /* Private application code --------------------------------------------------*/
 /* USER CODE BEGIN Application */
-
+void vApplicationStackOverflowHook(TaskHandle_t xTask, char *pcTaskName)
+{
+  (void)xTask;
+  (void)pcTaskName;
+  taskDISABLE_INTERRUPTS();
+  for (;;);
+}
 /* USER CODE END Application */
 

@@ -47,6 +47,12 @@ void SensorConv_UpdateConfig(void);
 void SensorConv_Init(void);
 
 /**
+ * @brief  重置关节零位滤波历史状态 (零位标定时消除历史滤波拖尾)
+ * @param  target_node: 目标节点 (0: 全关节, 1~3: 弯曲指, 4~5: 侧摆指)
+ */
+void SensorConv_ResetJointZero(uint8_t target_node);
+
+/**
  * @brief  TMC6460 电机 32 位原始脉冲转物理实际关节角度 (用于正常电机闭环位置控制)
  * @param  motor_pos: TMC6460 real_pos (32位有符号整数)
  * @retval 物理关节角度 (单位: 度 °)

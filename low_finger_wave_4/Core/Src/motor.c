@@ -69,16 +69,16 @@ void motor_set_dir(uint8_t dir)
     if (dir)
     {
         // B0版本：dir=1 正转时输出低电平 (GPIO_PIN_RESET)
-        // HAL_GPIO_WritePin(MOTOR_DIR_GPIO_Port, MOTOR_DIR_Pin, GPIO_PIN_RESET);
+        HAL_GPIO_WritePin(MOTOR_DIR_GPIO_Port, MOTOR_DIR_Pin, GPIO_PIN_RESET);
         // B1版本：正反方向交换，dir=1 正转时输出高电平 (GPIO_PIN_SET)
-        HAL_GPIO_WritePin(MOTOR_DIR_GPIO_Port, MOTOR_DIR_Pin, GPIO_PIN_SET);
+        //HAL_GPIO_WritePin(MOTOR_DIR_GPIO_Port, MOTOR_DIR_Pin, GPIO_PIN_SET);
     }
     else
     {
         // B0版本：dir=0 反转时输出高电平 (GPIO_PIN_SET)
-        // HAL_GPIO_WritePin(MOTOR_DIR_GPIO_Port, MOTOR_DIR_Pin, GPIO_PIN_SET);
+        HAL_GPIO_WritePin(MOTOR_DIR_GPIO_Port, MOTOR_DIR_Pin, GPIO_PIN_SET);
         // B1版本：正反方向交换，dir=0 反转时输出低电平 (GPIO_PIN_RESET)
-        HAL_GPIO_WritePin(MOTOR_DIR_GPIO_Port, MOTOR_DIR_Pin, GPIO_PIN_RESET);
+        //HAL_GPIO_WritePin(MOTOR_DIR_GPIO_Port, MOTOR_DIR_Pin, GPIO_PIN_RESET);
     }
 }
 
@@ -414,8 +414,13 @@ void motor_can_ctrl_handler(void)
     float abs_pwm = (pwm_out >= 0.0f) ? pwm_out : -pwm_out;
     uint8_t last_dir = (pwm_out >= 0.0f) ? 1 : 0;
 
-    // 5. 死区外静摩擦补偿 (克服静摩擦起步)
-    float friction_ff = 16.0f;
+    // 5. 死区外静摩擦补偿 (增强底力至 22%，平滑过渡并保持至少 18% 克服摩擦，将侧摆指节有力推入 ±1.5° 死区)
+    float friction_ff = 22.0f;
+    if (abs_error < 3.0f) {
+        float ff_scale = (abs_error - WAVE_DEADBAND_ENTER_DEG) / (3.0f - WAVE_DEADBAND_ENTER_DEG);
+        if (ff_scale < 0.0f) ff_scale = 0.0f;
+        friction_ff = 18.0f + 4.0f * ff_scale;
+    }
     if (abs_pwm < friction_ff) {
         abs_pwm = friction_ff;
     }

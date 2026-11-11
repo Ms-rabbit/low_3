@@ -46,9 +46,9 @@ extern volatile uint8_t g_joint_enable[5];
 
 /* 全局力控参数与微力感知配置 (FR-FC-006 / FR-FC-007) */
 Joint_ForceConfig_t g_joint_force_cfg[3] = {
-    {5.0f, 0.50f, 0.50f, 0, 0.0f, 0.05f, 0.002f, 1},
-    {5.0f, 0.50f, 0.50f, 0, 0.0f, 0.05f, 0.002f, 1},
-    {5.0f, 0.50f, 0.50f, 0, 0.0f, 0.05f, 0.002f, 1}
+    {5.0f, 0.50f, 0.50f, 0, 0.0f, 0.05f, 0.002f, 0},
+    {5.0f, 0.50f, 0.50f, 0, 0.0f, 0.05f, 0.002f, 0},
+    {5.0f, 0.50f, 0.50f, 0, 0.0f, 0.05f, 0.002f, 0}
 };
 volatile uint8_t g_force_saturated_flag = 0;
 volatile uint8_t g_telemetry_mode = TELEMETRY_MODE_ALTERNATE;

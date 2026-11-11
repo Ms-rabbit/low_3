@@ -414,9 +414,10 @@ public sealed class HandCommunicationWorker : IDisposable
                 _hidService.WriteReport(frameToSend);
             }
 
-            // 4. 读取下位机定长 64 字节回包并根据功能码精准分流分发 (适当放宽超时至35ms，容忍Windows调度抖动，收到时会立即返回)
+            // 4. 读取下位机定长 64 字节回包并排空驱动内核积压队列 (彻底消除秒级显示滞后)
             byte[]? readBuffer = _hidService.ReadReport(35);
-            if (readBuffer != null && readBuffer.Length > 0)
+            int drainLimit = 50;
+            while (readBuffer != null && readBuffer.Length > 0)
             {
                 ReadOnlySpan<byte> span = readBuffer;
                 if (span.Length > 2 && span[0] == 0x00 && span[1] == 0xAA && span[2] == 0x55)
@@ -476,6 +477,10 @@ public sealed class HandCommunicationWorker : IDisposable
                             break;
                     }
                 }
+
+                // 排空读取后续在操作系统 HID 驱动中积压的数据包 (超时 1ms，若无积压立刻返回 null 退出循环)
+                if (--drainLimit <= 0 || _cts.IsCancellationRequested) break;
+                readBuffer = _hidService.ReadReport(1);
             }
 
             // 5. 检查物理硬件断开

@@ -1,6 +1,10 @@
 #ifndef STRAINS_H
 #define STRAINS_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <stdint.h>
 
 /* 应变片模块状态枚举 */
@@ -40,6 +44,7 @@ typedef struct {
     uint8_t  fault_status;        // 当前通道故障状态 (STRAIN_FAULT_xxx 位掩码)
     uint16_t stuck_extreme_cnt;   // 极值卡死计数器 (用于断路/断线防抖)
     uint16_t saturate_cnt;        // 信号饱和计数器 (用于饱和防抖)
+    uint16_t stuck_mid_cnt;       // 2048 中轨死锁计数器 (用于断线假平衡防抖)
 
     // --- 滤波器通道号 ---
     uint8_t  ch_id;           // 绑定的传感器通道号 (0~3)
@@ -48,6 +53,9 @@ typedef struct {
 /* 全局句柄声明，供其他文件调用 */
 extern Strains_HandleTypeDef hstrains1;
 extern Strains_HandleTypeDef hstrains2;
+
+/* 通道物理接入状态声明 (1: 正常接入, 0: 未接/断开/失效) */
+extern uint8_t hstrains1_connected;
 extern uint8_t hstrains2_connected;
 
 /* 全局应变片故障状态与触发脉冲 (低4位S1, 高4位S2) */
@@ -64,6 +72,9 @@ extern volatile uint32_t adc1_debug_cnt;
 extern volatile uint32_t adc2_debug_cnt;
 extern uint32_t dac1_value;
 extern uint32_t dac2_value;
+extern uint8_t  calibration_done;
+extern volatile uint16_t strain1_val;
+extern volatile uint16_t strain2_val;
 
 /* ================= 常用调用接口 ================= */
 
@@ -108,5 +119,9 @@ void Strains_Hardware_Calibrate(void);
  * @note  放入 1ms 任务等周期调用即可
  */
 void Strains_Process(void);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* STRAINS_H */

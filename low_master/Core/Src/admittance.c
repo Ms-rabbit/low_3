@@ -59,6 +59,9 @@ float Adm_Step(uint8_t joint_idx, float f_meas, float f_ref, uint32_t now_ms)
 
     /* 2. 计算力误差: 仅当外力超过期望力 f_ref 时产生正驱动力退让 */
     float f_err = s->f_filt - f_ref;
+    if (f_err < 0.0f) {
+        f_err = 0.0f;
+    }
 
     /* 3. 获取虚拟物理参数 M, B, K */
     float K = cfg->stiffness_Kp;

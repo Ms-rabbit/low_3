@@ -66,7 +66,11 @@ extern USBD_DescriptorsTypeDef CUSTOM_HID_Desc;
 void MX_USB_Device_Init(void)
 {
   /* USER CODE BEGIN USB_Device_Init_PreTreatment */
-
+  static uint8_t s_usb_inited = 0;
+  if (s_usb_inited) {
+    return;
+  }
+  s_usb_inited = 1;
   /* USER CODE END USB_Device_Init_PreTreatment */
 
   /* Init Device Library, add supported class and start the library. */
