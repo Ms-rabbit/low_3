@@ -69,16 +69,16 @@ void motor_set_dir(uint8_t dir)
     if (dir)
     {
         // B0版本：dir=1 正转时输出低电平 (GPIO_PIN_RESET)
-        HAL_GPIO_WritePin(MOTOR_DIR_GPIO_Port, MOTOR_DIR_Pin, GPIO_PIN_RESET);
+        //HAL_GPIO_WritePin(MOTOR_DIR_GPIO_Port, MOTOR_DIR_Pin, GPIO_PIN_RESET);
         // B1版本：正反方向交换，dir=1 正转时输出高电平 (GPIO_PIN_SET)
-        //HAL_GPIO_WritePin(MOTOR_DIR_GPIO_Port, MOTOR_DIR_Pin, GPIO_PIN_SET);
+        HAL_GPIO_WritePin(MOTOR_DIR_GPIO_Port, MOTOR_DIR_Pin, GPIO_PIN_SET);
     }
     else
     {
         // B0版本：dir=0 反转时输出高电平 (GPIO_PIN_SET)
-        HAL_GPIO_WritePin(MOTOR_DIR_GPIO_Port, MOTOR_DIR_Pin, GPIO_PIN_SET);
+        //AL_GPIO_WritePin(MOTOR_DIR_GPIO_Port, MOTOR_DIR_Pin, GPIO_PIN_SET);
         // B1版本：正反方向交换，dir=0 反转时输出低电平 (GPIO_PIN_RESET)
-        //HAL_GPIO_WritePin(MOTOR_DIR_GPIO_Port, MOTOR_DIR_Pin, GPIO_PIN_RESET);
+        HAL_GPIO_WritePin(MOTOR_DIR_GPIO_Port, MOTOR_DIR_Pin, GPIO_PIN_RESET);
     }
 }
 
@@ -389,7 +389,8 @@ void motor_can_ctrl_handler(void)
     }
     s_wave_latched_target = can_motor_target_angle;
 
-    if (abs_error <= WAVE_DEADBAND_ENTER_DEG) {
+    // 进入死区：误差 <= 1.5°，或小误差 (<= 2.0°) 且转速很低已接近停稳时平稳进入锁存
+    if (abs_error <= WAVE_DEADBAND_ENTER_DEG || (abs_error <= 2.0f && fabsf(motor_real_rpm) < 50.0f)) {
         s_wave_in_deadband = 1;
     } else if (abs_error > WAVE_DEADBAND_EXIT_DEG) {
         s_wave_in_deadband = 0;
@@ -404,6 +405,11 @@ void motor_can_ctrl_handler(void)
         return;
     }
 
+    // 积分分离：大误差时不积累积分，防止大范围转动时积分饱和导致过冲
+    if (abs_error > 3.0f) {
+        pos_pid.integrator = 0.0f;
+    }
+
     // 3. PID 计算 (直接当做单环用)
     float pwm_out = PIDController_Update(&pos_pid, can_motor_target_angle, motor_current_angle);
 
@@ -414,12 +420,15 @@ void motor_can_ctrl_handler(void)
     float abs_pwm = (pwm_out >= 0.0f) ? pwm_out : -pwm_out;
     uint8_t last_dir = (pwm_out >= 0.0f) ? 1 : 0;
 
-    // 5. 死区外静摩擦补偿 (增强底力至 22%，平滑过渡并保持至少 18% 克服摩擦，将侧摆指节有力推入 ±1.5° 死区)
-    float friction_ff = 22.0f;
-    if (abs_error < 3.0f) {
+    // 5. 死区外静摩擦补偿 (大误差时提供20%启动底力，在 3.0°~1.5° 区间平滑线性衰减至 0，杜绝死区边缘阶跃振荡)
+    float friction_ff = 0.0f;
+    if (abs_error >= 3.0f) {
+        friction_ff = 20.0f;
+    } else if (abs_error > WAVE_DEADBAND_ENTER_DEG) {
         float ff_scale = (abs_error - WAVE_DEADBAND_ENTER_DEG) / (3.0f - WAVE_DEADBAND_ENTER_DEG);
+        if (ff_scale > 1.0f) ff_scale = 1.0f;
         if (ff_scale < 0.0f) ff_scale = 0.0f;
-        friction_ff = 18.0f + 4.0f * ff_scale;
+        friction_ff = 20.0f * ff_scale;
     }
     if (abs_pwm < friction_ff) {
         abs_pwm = friction_ff;

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 
 using System.Collections.ObjectModel;
 
@@ -3140,9 +3140,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
             return;
         }
 
-        // 3. 仅在底层尚未回传 0x13 多故障列表且遥测字明确报出特定故障时，做单包基础兜底
+        // 3. 仅在底层尚未回传 0x13 多故障列表且遥测字明确报出特定故障时，做单包基础兜底并即刻拉取精确列表
         if (fb.IsStrainSensorFault && !ActiveFaults.Any(x => x.RequirementId == "FRSAF005"))
         {
+            _worker.PostFaultListQuery();
             // 使用标准的 0x0103 (FaultStrainOpenShort) 映射应变片故障，杜绝 0x0402 同码冲突
             var item = CreateFaultItem(ProtocolConstants.FaultStrainOpenShort, 1, 0, (uint)Environment.TickCount);
             if (_clearedNonFatalFaultCodes.Contains(item.Code))

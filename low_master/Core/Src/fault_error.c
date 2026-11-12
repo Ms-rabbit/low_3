@@ -661,12 +661,12 @@ void FaultError_AutoClearIfRecovered(uint16_t error_code, uint16_t fault_code, u
     for (uint8_t i = 0; i < g_FaultErrMgr.active_count; ) {
         Fault_Snapshot_Log_t *item = &g_FaultErrMgr.active_list[i];
         uint8_t match_err   = (error_code != 0U && item->error_code == error_code);
-        uint8_t match_fault = (fault_code != 0U && item->fault_code == fault_code);
+        uint8_t match_fault = (fault_code != 0U && (item->fault_code == fault_code || fault_code == 0xFFFFU));
         uint8_t j_target    = (joint_ch_id >= 0x10U) ? (uint8_t)(joint_ch_id >> 4U) : joint_ch_id;
         uint8_t item_j      = (item->joint_ch_id >= 0x10U) ? (uint8_t)(item->joint_ch_id >> 4U) : item->joint_ch_id;
         uint8_t match_joint = (joint_ch_id == 0U || item->joint_ch_id == joint_ch_id || (j_target != 0U && item_j == j_target));
 
-        if ((match_err || match_fault) && match_joint && (item->auto_clearable || error_code == ERR_STRAIN_SATURATE)) {
+        if ((match_err || match_fault) && match_joint && (item->auto_clearable || error_code == ERR_STRAIN_SATURATE || fault_code == 0xFFFFU)) {
             /* 记录清除时间到历史日志 (3.14.5) */
             for (uint16_t h = 0; h < g_FaultErrMgr.history_total_count; h++) {
                 if (g_FaultErrMgr.history_log[h].trigger_tick == item->trigger_tick &&
@@ -769,9 +769,12 @@ void FaultError_OnCanRxMsg(uint8_t node_id, uint8_t msg_type, const uint8_t *rx_
             /* 下位机上报 0x0000 空故障码 (如零点标定校验通过后上报正常)，清除该节点霍尔、应变片与可自愈故障 */
             FaultError_ClearHallFaultOnZeroing(joint_id);
             if (joint_id >= 1U && joint_id <= 3U) {
+                g_BendNodes[joint_id - 1U].LatestFaultCode = FAULT_CODE_NONE;
+                g_BendNodes[joint_id - 1U].StrainSubReason = 0U;
                 g_FaultErrMgr.fault_cat_sensor.strain_sub_reason[joint_id - 1U] = 0U;
                 g_FaultErrMgr.fault_cat_sensor.strain_data_valid[joint_id - 1U] = 1U;
 
+                Update_FaultCategoryStruct(FAULT_STRAIN_OPEN_SHORT, joint_id, 0U);
                 Update_FaultCategoryStruct(FAULT_STRAIN_ZERO_DRIFT, joint_id, 0U);
                 Update_ErrorCategoryStruct(ERR_STRAIN_DISCONNECT, joint_id, 0U);
                 Update_ErrorCategoryStruct(ERR_STRAIN_SATURATE, joint_id, 0U);
@@ -1171,7 +1174,7 @@ uint8_t FaultError_CheckStrainSensors(uint32_t current_tick)
         if (g_BendNodes[i].LatestFaultCode == FAULT_STRAIN_OPEN_SHORT ||
             g_BendNodes[i].LatestErrorCode == ERR_STRAIN_DISCONNECT) {
             is_disconnect = 1U;
-            sub_reason |= 0x01U;
+            sub_reason |= g_BendNodes[i].StrainSubReason;
         }
         if (g_BendNodes[i].LatestErrorCode == ERR_STRAIN_SATURATE) {
             is_saturate = 1U;

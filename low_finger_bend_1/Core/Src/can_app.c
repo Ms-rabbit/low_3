@@ -152,6 +152,8 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
                 {
                     if (g_hall_fault_status != HALL_FAULT_NONE) {
                         CAN_Send_Fault_Code(0x0101U, 3U, g_hall_fault_status);
+                    } else if (g_strain_fault_status & ((STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL) | ((STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL) << 4))) {
+                        CAN_Send_Fault_Code(0x0103U, 3U, g_strain_fault_status);
                     } else {
                         CAN_Send_Fault_Code(0x0000U, 0U, 0U);
                     }
@@ -160,6 +162,10 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
                 {
                     if (g_hall_fault_status != HALL_FAULT_NONE) {
                         CAN_Send_Error_Code(0x0401U, 2U, g_hall_fault_status);
+                    } else if (g_strain_fault_status & ((STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL) | ((STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL) << 4))) {
+                        CAN_Send_Error_Code(0x0402U, 2U, g_strain_fault_status);
+                    } else if (g_strain_fault_status & (STRAIN_FAULT_SATURATE | (STRAIN_FAULT_SATURATE << 4))) {
+                        CAN_Send_Error_Code(0x0403U, 1U, g_strain_fault_status);
                     } else {
                         CAN_Send_Error_Code(0x0000U, 0U, 0U);
                     }

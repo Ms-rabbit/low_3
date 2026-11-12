@@ -57,22 +57,22 @@ enum TMC6460BusType tmc6460_getBusType(uint16_t icID) {
 #define CURRENT_NORM_P 1  // CUR_P_SHIFT_BY_8
 #define CURRENT_NORM_I 1  // CUR_I_SHIFT_BY_8
 //B0-0
-#define FLUX_P         473 
-#define FLUX_I         46 
-#define TORQUE_P       473 
-#define TORQUE_I       46 
+//#define FLUX_P         473 
+//#define FLUX_I         46 
+//#define TORQUE_P       473 
+//#define TORQUE_I       46 
 //B0-1
-//#define FLUX_P         676 
-//#define FLUX_I         62 
-//#define TORQUE_P       676 
-//#define TORQUE_I       62 
+#define FLUX_P         676 
+#define FLUX_I         62 
+#define TORQUE_P       676 
+#define TORQUE_I       62 
 // Primary feedback: SPI
 #define SPIENC_INVERT_DIRECTION 1
 #define SPIENC_CPR              63353
 //B0-0
-#define PHI_E_OFFSET            14500
+//#define PHI_E_OFFSET            14500
 //B0-1
-//#define PHI_E_OFFSET            17500
+#define PHI_E_OFFSET            17500
 #define SPIENC_DATA_MASK        0x001FFFFF
 #define SPIENC_SEND_DATA        0x30030000
 #define SPIENC_FREQUENCY_CONFIG 29  // 1 MHz

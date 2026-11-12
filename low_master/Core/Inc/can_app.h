@@ -113,6 +113,7 @@ typedef struct {
     uint16_t LatestFaultCode;
     uint16_t LatestErrorCode;
     uint8_t  FaultLevel;
+    uint8_t  StrainSubReason; // ±£´æ´Ó»úÉÏ±¨µÄ S1/S2 ×ÓÔ­ÒòÑÚÂë (Byte 6)
 
     // --- æ–°å¢: åº”å˜ç‰‡ä¸Šç”µ/å»çš® 100 æ¬¡é‡‡æ ·åŸºå‡†å€¼ä¸ DAC æ‹‰ä½è¡¥å¿å€¼ ---
     uint16_t Strain1ZeroOffset;

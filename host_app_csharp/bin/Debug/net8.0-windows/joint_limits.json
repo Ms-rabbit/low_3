@@ -15,13 +15,13 @@
     "InPositionTolerance": 3
   },
   {
-    "MaxVelocity": 120,
-    "MaxAcceleration": 300,
+    "MaxVelocity": 30,
+    "MaxAcceleration": 60,
     "InPositionTolerance": 2.5
   },
   {
-    "MaxVelocity": 120,
-    "MaxAcceleration": 300,
+    "MaxVelocity": 30,
+    "MaxAcceleration": 60,
     "InPositionTolerance": 2.5
   }
 ]
