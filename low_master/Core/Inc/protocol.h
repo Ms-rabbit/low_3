@@ -34,6 +34,7 @@ extern "C" {
 #define PARAM_ID_COMM_TIMEOUT_LIMIT 0x03 /* 通信超时判定阈值 (单位: ms, FRSAF007) */
 #define PARAM_ID_TIMEOUT_POLICY     0x04 /* 超时安全策略 (0:失能释放, 1:保持姿态, FRSAF007) */
 #define PARAM_ID_STRAIN_FAULT_POLICY 0x05 /* 应变片故障策略 (0:停止力控退回位置模式, 1:保持力控, FRSAF005) */
+#define PARAM_ID_FAULT_OVERRIDE_MASK 0x06 /* 故障码屏蔽与单指调试模式掩码 (Bit0~4: J1~J5屏蔽位, Bit7: 全局屏蔽使能) */
 
 /* 通信超时策略定义 (FRSAF007) */
 #define TIMEOUT_POLICY_DISABLE          0x00 /* 电机失能释放 */
@@ -98,6 +99,7 @@ extern "C" {
 #define SYS_CTRL_CLEAR_FAULT        0x02
 #define SYS_CTRL_ESTOP              0x03 /* 急停停止控制 (FR007) */
 #define SYS_CTRL_CLEAR_NON_FATAL    0x04 /* 清除非严重故障码 (不影响手转动，保留错误码记录) */
+#define SYS_CTRL_SET_FAULT_OVERRIDE 0x05 /* 设置故障码屏蔽/单指测试放行模式 (joint_mask: 关节屏蔽掩码, stop_mode: 1使能/0禁用) */
 
 /* 停止模式配置 (FR007 Stop Mode) */
 #define STOP_MODE_SMOOTH        0x00 /* 减速平稳停机 (按受控减速度斜坡平滑降速至0并闭环保持) */
@@ -128,16 +130,18 @@ extern "C" {
 #define USB_ERR_USB_TIMEOUT          (1U << 15) /* Bit 15: USB 离线超时保护 (>1000ms) */
 
 /* 关节角度软件限位 (单位: 0.01度) */
-#define JOINT_BEND_MIN_LIMIT_0_01DEG   (-4500) /* J1~J3 弯曲关节最小角度: -45.00° */
-#define JOINT_BEND_MAX_LIMIT_0_01DEG   ( 4500) /* J1~J3 弯曲关节最大角度: +45.00° */
-#define JOINT_WAVE_MIN_LIMIT_0_01DEG   (-4000) /* J4~J5 侧摆关节最小角度: -40.00° */
-#define JOINT_WAVE_MAX_LIMIT_0_01DEG   ( 9000) /* J4~J5 侧摆关节最大角度: +90.00° */
+#define JOINT_BEND_MIN_LIMIT_0_01DEG   (-200)  /* J1~J3 弯曲关节最小角度: -45.00° */
+#define JOINT_BEND_MAX_LIMIT_0_01DEG   (14500) /* J1~J3 弯曲关节最大角度: +45.00° */
+#define JOINT_WAVE_MIN_LIMIT_0_01DEG   (    0)  /* J4~J5: 0.00 deg (aligned with URDF) */
+#define JOINT_WAVE_MAX_LIMIT_0_01DEG   ( 9000)  /* J4~J5: +90.00 deg */
+#define JOINT_WAVE_DEBUG_MIN_LIMIT_0_01DEG (-2000) /* J4~J5 debug min: -20.00 deg */
 
 /* 关节角度软件限位 (单位: 度, float) */
-#define JOINT_BEND_MIN_LIMIT_DEG       (-33.0f)
-#define JOINT_BEND_MAX_LIMIT_DEG       ( 75.0f)
-#define JOINT_WAVE_MIN_LIMIT_DEG       (-40.0f)
-#define JOINT_WAVE_MAX_LIMIT_DEG       ( 90.0f)
+#define JOINT_BEND_MIN_LIMIT_DEG       (-2.0f)
+#define JOINT_BEND_MAX_LIMIT_DEG       (145.0f)
+#define JOINT_WAVE_MIN_LIMIT_DEG       ( 0.0f)
+#define JOINT_WAVE_MAX_LIMIT_DEG       (90.0f)
+#define JOINT_WAVE_DEBUG_MIN_LIMIT_DEG (-20.0f)
 
 #pragma pack(push, 1)
 
@@ -381,6 +385,10 @@ extern volatile uint16_t g_comm_timeout_limit_ms; /* FRSAF007: 通信超时判�
 extern volatile uint8_t  g_comm_timeout_policy;   /* FRSAF007: 超时策略 (0:失能释放, 1:保持姿态) */
 extern volatile uint8_t  g_strain_fault_policy;   /* FRSAF005: 应变片故障策略 (0:停止力控, 1:保持) */
 extern volatile uint8_t  g_cooling_derate_active; /* FRSAF006: 散热异常降额限矩生效标志 */
+
+/** 故障码屏蔽与单指调试模式掩码 (Bit0~4: 对应J1~J5, Bit7: 全局开启) */
+extern volatile uint8_t  g_fault_override_mask;
+#define IS_JOINT_FAULT_MASKED(idx) (((g_fault_override_mask) & 0x80U) && ((g_fault_override_mask) & (1U << (idx))))
 
 /**
  * @brief 力控参数与实时微力感知结构体 (FR-FC-006 / FR-FC-007)

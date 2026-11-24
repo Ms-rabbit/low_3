@@ -88,6 +88,7 @@ float kth7823_raw_to_angle(uint16_t raw_data)
 	int32_t diff = (int32_t)raw_data - (int32_t)g_kth7823_offset;
 	while (diff > 32767) diff -= 65536;
 	while (diff < -32768) diff += 65536;
+	diff = -diff; /* Invert angle measurement */
 	g_hall_angle_deg = ((float)diff * KTH7823_FULL_SCALE_DEG) / KTH7823_FULL_SCALE_COUNTS;
 	g_bend_angle = g_hall_angle_deg;
 	return g_hall_angle_deg;

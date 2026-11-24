@@ -42,3 +42,5 @@ void CAN_Send_Error_Code(uint16_t error_code, uint8_t fault_level, uint8_t sub_r
 void CAN_Send_Version_Report(void);
 
 #endif /* _CAN_APP_H_ */
+
+extern volatile uint8_t g_fault_override_active;

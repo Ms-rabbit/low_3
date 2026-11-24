@@ -20,7 +20,7 @@ static uint8_t  s_wave_in_deadband = 0;
 static float    s_wave_latched_target = 0.0f;
 
 volatile uint8_t  wave_test_mode = 0; // 0: 正常CAN控制, 1: 闭环位置测试, 2: 开环PWM测试
-volatile float    wave_test_target_angle = 0.0f;
+volatile float    wave_test_target_angle = 180.0f;
 volatile uint8_t  wave_test_dir = 1;
 volatile uint16_t wave_test_pwm = 0;
 
@@ -63,22 +63,16 @@ void motor_set_pwm(uint16_t pwm)
 }
 
 // 2. 设置电机正反转方向
-// dir: 1 为正转, 0 为反转 (B0版本: 1->SET, 0->RESET; B1版本正反方向交换: 1->RESET, 0->SET)
+// dir: 1 为正转, 0 为反转 (可根据实际硬件连线调整)
 void motor_set_dir(uint8_t dir)
 {
     if (dir)
     {
-        // B0版本：dir=1 正转时输出高电平 (GPIO_PIN_SET)
-        //HAL_GPIO_WritePin(MOTOR_DIR_GPIO_Port, MOTOR_DIR_Pin, GPIO_PIN_SET);
-        // B1版本：正反方向交换，dir=1 正转时输出低电平 (GPIO_PIN_RESET)
-        HAL_GPIO_WritePin(MOTOR_DIR_GPIO_Port, MOTOR_DIR_Pin, GPIO_PIN_RESET);
+        HAL_GPIO_WritePin(MOTOR_DIR_GPIO_Port, MOTOR_DIR_Pin, GPIO_PIN_SET);
     }
     else
     {
-        // B0版本：dir=0 反转时输出低电平 (GPIO_PIN_RESET)
-        //HAL_GPIO_WritePin(MOTOR_DIR_GPIO_Port, MOTOR_DIR_Pin, GPIO_PIN_RESET);
-        // B1版本：正反方向交换，dir=0 反转时输出高电平 (GPIO_PIN_SET)
-        HAL_GPIO_WritePin(MOTOR_DIR_GPIO_Port, MOTOR_DIR_Pin, GPIO_PIN_SET);
+        HAL_GPIO_WritePin(MOTOR_DIR_GPIO_Port, MOTOR_DIR_Pin, GPIO_PIN_RESET);
     }
 }
 
@@ -235,7 +229,7 @@ void motor_cascade_pid_init(void)
 void Wave_Test_Direct_Position(float target_angle_deg)
 {
     // 固件内置侧摆关节软件限位：[-40.0°, 90.0°]，超限拒绝执行运动指令
-    if (target_angle_deg < -40.0f || target_angle_deg > 90.0f) {
+    if (target_angle_deg < -20.0f || target_angle_deg > 90.0f) {
         return;
     }
     wave_test_mode = 1;
@@ -364,7 +358,7 @@ void motor_can_ctrl_handler(void)
     }
 
     // 固件内置侧摆关节软件限位：[-40.0°, 90.0°]，超限拒绝执行运动指令
-    if (can_motor_target_angle < -40.0f || can_motor_target_angle > 90.0f) {
+    if (can_motor_target_angle < -20.0f || can_motor_target_angle > 90.0f) {
         motor_set_pwm(0);
         motor_disable();
         return;
@@ -392,9 +386,8 @@ void motor_can_ctrl_handler(void)
         }
     }
 
-    // 进入死区：误差 <= 1.5°，或小误差 (<= 2.0°) 且转速很低已接近停稳时平稳进入锁存
     if (!s_wave_in_deadband) {
-        if (abs_error <= WAVE_DEADBAND_ENTER_DEG || (abs_error <= 2.0f && fabsf(motor_real_rpm) < 50.0f)) {
+        if (abs_error <= WAVE_DEADBAND_ENTER_DEG) {
             s_wave_in_deadband = 1;
         }
     } else {
@@ -411,11 +404,6 @@ void motor_can_ctrl_handler(void)
         return;
     }
 
-    // 积分分离：大误差时不积累积分，防止大范围转动时积分饱和导致过冲
-    if (abs_error > 3.0f) {
-        pos_pid.integrator = 0.0f;
-    }
-
     // 2. PID 计算 (直接当做单环用)
     float pwm_out = PIDController_Update(&pos_pid, can_motor_target_angle, motor_current_angle);
 
@@ -426,18 +414,23 @@ void motor_can_ctrl_handler(void)
     float abs_pwm = (pwm_out >= 0.0f) ? pwm_out : -pwm_out;
     uint8_t last_dir = (pwm_out >= 0.0f) ? 1 : 0;
 
-    // 4. 死区与平滑渐进静摩擦补偿 (大误差时提供20%启动底力，在 3.0°~1.5° 区间平滑线性衰减至 0，杜绝死区边缘阶跃振荡)
-    float friction_ff = 0.0f;
-    if (abs_error >= 3.0f) {
-        friction_ff = 20.0f;
-    } else if (abs_error > WAVE_DEADBAND_ENTER_DEG) {
-        float ff_scale = (abs_error - WAVE_DEADBAND_ENTER_DEG) / (3.0f - WAVE_DEADBAND_ENTER_DEG);
-        if (ff_scale > 1.0f) ff_scale = 1.0f;
-        if (ff_scale < 0.0f) ff_scale = 0.0f;
-        friction_ff = 20.0f * ff_scale;
-    }
-    if (abs_pwm < friction_ff) {
-        abs_pwm = friction_ff;
+    // 4. 死区与平滑渐进静摩擦补偿 (消除阶跃突跳，杜绝极限环抽搐与共振抖动)
+    if (abs_error < 0.3f) {
+        // 在目标 ±0.3° 容差内停机保持，防止静止抖动
+        abs_pwm = 0.0f;
+        pos_pid.integrator = 0.0f; // 清除积分
+    } else {
+        // 在 0.3° ~ 1.5° 区间平滑线性注入静摩擦补偿 (0% ~ 16%)，克服静摩擦起步并消除突跳
+        float friction_ff = 0.0f;
+        if (abs_error < 1.5f) {
+            friction_ff = 16.0f * (abs_error - 0.3f) / 1.2f;
+        } else {
+            friction_ff = 16.0f;
+        }
+
+        if (abs_pwm < friction_ff) {
+            abs_pwm = friction_ff;
+        }
     }
 
     // 动态降力限幅: 遭遇受阻干涉触发一级降力时，将最大占空比限制在 60%，兼顾阻尼柔顺与机构运行

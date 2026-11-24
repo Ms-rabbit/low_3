@@ -88,6 +88,8 @@
   - `0x01` (`SYS_CTRL_ENABLE`)：整机伺服使能，进入正常闭环运行状态。
   - `0x02` (`SYS_CTRL_CLEAR_FAULT`)：清除堵转、超温、急停等系统故障保护锁死。
   - `0x03` (`SYS_CTRL_ESTOP`)：**急停停止控制 (FR007)**，所有关节立即停止运动并进入急停锁死状态。
+  - `0x04` (`SYS_CTRL_CLEAR_NON_FATAL`)：清除非严重告警故障码，不影响手转动。
+  - `0x05` (`SYS_CTRL_SET_FAULT_OVERRIDE`)：**故障码屏蔽与单指调试模式**（整条链路上位机-Master-Finger放行单指测试运行，`stop_mode`: 1=启用屏蔽, 0=关闭恢复严格保护）。
 * `joint_mask` (uint8, Byte 5, 可选)：
   - `0x1F` 或 `0x00`：控制全部 5 个关节；Bit 0~4：独立控制 J1~J5。
 * `stop_mode` (uint8, Byte 6, 当 `sys_ctrl == 0x03` 时生效)：

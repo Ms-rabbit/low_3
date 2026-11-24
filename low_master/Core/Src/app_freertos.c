@@ -106,6 +106,7 @@ static const int32_t JOINT_CURRENT_RECOVER_THRES[5] = { 480, 480, 480, 250, 250 
 #define WAVE_STALL_RPM_THRESH           50.0f // 侧摆堵转转速上限 (RPM)
 
 uint32_t over_current_start[5] = {0};
+uint8_t  g_stall_fault_latched[5] = {0}; // 严重堵转过流故障持久锁存标志 (FRSAF008: 锁存保持至上位机显式清错)
 uint32_t derate_start[5] = {0};
 uint32_t derate_recover_start[5] = {0};
 volatile uint8_t g_joint_derated[5] = {0};       // 0: 正常刚度伺服, 1: 自动顺应降力保持
@@ -272,6 +273,10 @@ void StartCANRouterTask(void *argument)
     /* FRSAF004 霍尔传感器故障检测：停止对应关节输出，上报霍尔异常故障码 */
     for (int i = 0; i < 5; i++) {
         if ((hall_fault_mask & (1 << i)) != 0 || g_FaultErrMgr.fault_cat_sensor.hall_data_valid[i] == 0) {
+            /* 故障码屏蔽与单指调试放行：若开启屏蔽，不强制失能停机 */
+            if (IS_JOINT_FAULT_MASKED(i)) {
+                continue;
+            }
             if (g_joint_enable[i]) {
                 g_joint_enable[i] = 0; /* 停止对应故障关节输出 */
                 if (i < 3) {
@@ -455,6 +460,9 @@ void StartCANRouterTask(void *argument)
     // (3) 行程超限与底层驱动芯片故障检测 [BR-GL-073: 0x0401 / 3.12: 0x0102 & 0x0304]
     if (new_state == PROTECT_NONE) {
         for (int i = 0; i < 3; i++) {
+            if (IS_JOINT_FAULT_MASKED(i)) {
+                continue;
+            }
             if (g_BendNodes[i].MotorFault & 0x01) {
                 new_state = PROTECT_OVERLIMIT;
                 FaultError_ReportFault(FAULT_JOINT_POS_OVERLIMIT, (uint8_t)(i + 1), 1U);
@@ -556,11 +564,16 @@ void StartCANRouterTask(void *argument)
             }
 
             // 二级严重堵转/超负荷切断: 电流持续超过 STALL 阈值 (电机2为 860mA, 电机1/3为 1050mA) 且电机停滞死卡
+            if (IS_JOINT_FAULT_MASKED(i)) {
+                over_current_start[i] = 0;
+                continue;
+            }
             if (current_ma >= stall_th && pos_err >= 8.0f && is_speed_stalled) {
                 if (over_current_start[i] == 0) {
                     over_current_start[i] = current_tick;
                 } else if (current_tick - over_current_start[i] > OVERCURRENT_DURATION_MS) {
                     is_stall = 1;
+                    g_stall_fault_latched[i] = 1U;
                     FaultError_ReportFault(FAULT_MOTOR_STALL_OVERLOAD, (uint8_t)(i + 1), 1U);
                     FaultError_ReportError(ERR_MOTOR_OVER_CURRENT, (uint8_t)(i + 1), 1U);
                 }
@@ -571,6 +584,7 @@ void StartCANRouterTask(void *argument)
             // 下位机主动上报堵转故障码 (0x0402)
             if (g_BendNodes[i].LatestFaultCode == FAULT_MOTOR_STALL_OVERLOAD) {
                 is_stall = 1;
+                g_stall_fault_latched[i] = 1U;
             }
         }
 
@@ -619,6 +633,10 @@ void StartCANRouterTask(void *argument)
                                        (current_tick - s_last_wave_progress_tick[i] > 300));
 
             // 侧摆一级降力判定: 持续受阻死卡 > 1500ms
+            if (IS_JOINT_FAULT_MASKED(j_idx)) {
+                over_current_start[j_idx] = 0;
+                continue;
+            }
             if (wave_is_stalled) {
                 if (derate_start[j_idx] == 0) {
                     derate_start[j_idx] = current_tick;
@@ -666,6 +684,7 @@ void StartCANRouterTask(void *argument)
                     over_current_start[j_idx] = current_tick;
                 } else if (current_tick - over_current_start[j_idx] > WAVE_OVERCURRENT_DURATION_MS) {
                     is_stall = 1;
+                    g_stall_fault_latched[j_idx] = 1U;
                     FaultError_ReportFault(FAULT_MOTOR_STALL_OVERLOAD, (uint8_t)(j_idx + 1), 1U);
                     FaultError_ReportError(ERR_MOTOR_OVER_CURRENT, (uint8_t)(j_idx + 1), 1U);
                 }
@@ -675,6 +694,14 @@ void StartCANRouterTask(void *argument)
 
             if (g_WaveNodes[i].LatestFaultCode == FAULT_MOTOR_STALL_OVERLOAD) {
                 is_stall = 1;
+                g_stall_fault_latched[j_idx] = 1U;
+            }
+        }
+
+        for (int k = 0; k < 5; k++) {
+            if (g_stall_fault_latched[k]) {
+                is_stall = 1;
+                break;
             }
         }
 
@@ -691,7 +718,7 @@ void StartCANRouterTask(void *argument)
     if (g_SysVoltage > SYS_VOLTAGE_MAX) usb_err |= USB_ERR_BUS_OVER_VOLTAGE;
     if (g_SysVoltage < SYS_VOLTAGE_MIN) usb_err |= USB_ERR_BUS_UNDER_VOLTAGE;
     for (int i = 0; i < 5; i++) {
-        if (over_current_start[i] != 0 && (current_tick - over_current_start[i] > OVERCURRENT_DURATION_MS)) {
+        if (g_stall_fault_latched[i] != 0 || (over_current_start[i] != 0 && (current_tick - over_current_start[i] > OVERCURRENT_DURATION_MS))) {
             usb_err |= (1 << (2 + i));
         }
     }
@@ -718,8 +745,15 @@ void StartCANRouterTask(void *argument)
 
     // 如果有硬件保护或急停锁止，系统状态置为 0xFF
     if (g_estop_active ||
+        g_FaultErrMgr.motor_output_locked ||
+        (g_FaultErrMgr.active_count > 0 && g_FaultErrMgr.top_fault_level >= FAULT_LEVEL_FATAL) ||
         (g_protect_state != PROTECT_NONE && g_protect_state != PROTECT_OVERLIMIT && g_protect_state != PROTECT_COMM_LOSS)) {
-        g_sys_feedback.sys_state = 0xFF;
+        /* 若开启了故障码屏蔽调试模式且有被使能的手指，反馈置为 0x01 运行态放行测试 */
+        if ((g_fault_override_mask & 0x80U) && any_joint_active) {
+            g_sys_feedback.sys_state = 0x01;
+        } else {
+            g_sys_feedback.sys_state = 0xFF;
+        }
     }
 
     // 4. 将打包好的状态写入协议层
@@ -900,6 +934,7 @@ void StartMotionPlanTask(void *argument)
                   g_WaveNodes[i].LatestErrorCode = ERR_OK;
               }
               for (int i = 0; i < 5; i++) {
+                  g_stall_fault_latched[i] = 0U;
                   over_current_start[i]   = 0U;
                   derate_start[i]         = 0U;
                   derate_recover_start[i] = 0U;
@@ -939,7 +974,8 @@ void StartMotionPlanTask(void *argument)
               }
               for (int i = 0; i < 2; i++) {
                   float cur_ang = (float)g_sys_feedback.cur_p[3 + i] / 100.0f;
-                  if (cur_ang < JOINT_WAVE_MIN_LIMIT_DEG) cur_ang = JOINT_WAVE_MIN_LIMIT_DEG;
+                  float wave_min_deg = (g_fault_override_mask & 0x80U) ? JOINT_WAVE_DEBUG_MIN_LIMIT_DEG : JOINT_WAVE_MIN_LIMIT_DEG;
+                  if (cur_ang < wave_min_deg) cur_ang = wave_min_deg;
                   if (cur_ang > JOINT_WAVE_MAX_LIMIT_DEG) cur_ang = JOINT_WAVE_MAX_LIMIT_DEG;
                   s_comm_hold_pos[3 + i] = cur_ang;
                   g_joint_enable[3 + i] = 1;
@@ -960,19 +996,21 @@ void StartMotionPlanTask(void *argument)
       }
       else if (g_protect_state != PROTECT_NONE) {
           s_estop_prev_active = 0;
-          // 其他故障或失能策略 (TIMEOUT_POLICY_DISABLE): 强制失能卸力停机保持，绝不自主驱动或回零
+          // 故障停机保护：若开启了单指故障屏蔽，被屏蔽关节不强制失能 (允许单指调试)
           for (int i = 0; i < 5; i++) {
-              g_joint_enable[i] = 0;
+              if (!IS_JOINT_FAULT_MASKED(i)) {
+                  g_joint_enable[i] = 0;
+              }
           }
-          // 节拍下发停机保持（每 200ms 下发一次，避免 CAN 总线高频拥堵）
           static uint32_t s_last_protect_tick = 0;
           if (current_tick - s_last_protect_tick >= 200) {
               s_last_protect_tick = current_tick;
-              CAN_Send_BendMotor_Stop(1);
-              CAN_Send_BendMotor_Stop(2);
-              CAN_Send_BendMotor_Stop(3);
-              CAN_Send_Motor_Ctrl(4, 0, 0, 0);
-              CAN_Send_Motor_Ctrl(5, 0, 0, 0);
+              for (int i = 0; i < 3; i++) {
+                  if (!IS_JOINT_FAULT_MASKED(i)) CAN_Send_BendMotor_Stop(i + 1);
+              }
+              for (int i = 0; i < 2; i++) {
+                  if (!IS_JOINT_FAULT_MASKED(3 + i)) CAN_Send_Motor_Ctrl(4 + i, 0, 0, 0);
+              }
           }
       }
       else if (g_estop_active) {
@@ -996,7 +1034,8 @@ void StartMotionPlanTask(void *argument)
               }
               for (int i = 0; i < 2; i++) {
                   float cur_ang = (float)g_sys_feedback.cur_p[3 + i] / 100.0f;
-                  if (cur_ang < JOINT_WAVE_MIN_LIMIT_DEG) cur_ang = JOINT_WAVE_MIN_LIMIT_DEG;
+                  float wave_min_deg = (g_fault_override_mask & 0x80U) ? JOINT_WAVE_DEBUG_MIN_LIMIT_DEG : JOINT_WAVE_MIN_LIMIT_DEG;
+                  if (cur_ang < wave_min_deg) cur_ang = wave_min_deg;
                   if (cur_ang > JOINT_WAVE_MAX_LIMIT_DEG) cur_ang = JOINT_WAVE_MAX_LIMIT_DEG;
                   s_estop_hold_pos[3 + i] = cur_ang;
                   g_joint_enable[3 + i] = 1;
@@ -1038,7 +1077,10 @@ void StartMotionPlanTask(void *argument)
                               // 【安全核心：使能无缝接管 Bumpless Transfer】
                               // 关节在失能卸力期间可能被外力自由拨动到了新位置
                               // 必须先读取编码器当前实际物理角度，将目标值同步为当前角度，再进入闭环
-                              cmd.target_val[i] = g_sys_feedback.cur_p[i];
+                              int16_t cur_val = g_sys_feedback.cur_p[i];
+                              if (cur_val < g_joint_min_limit_0_01deg[i]) cur_val = g_joint_min_limit_0_01deg[i];
+                              if (cur_val > g_joint_max_limit_0_01deg[i]) cur_val = g_joint_max_limit_0_01deg[i];
+                              cmd.target_val[i] = cur_val;
                               if (i < 3) {
                                   float cur_ang = (float)g_sys_feedback.cur_p[i] / 100.0f;
                                   if (cur_ang < JOINT_BEND_MIN_LIMIT_DEG) cur_ang = JOINT_BEND_MIN_LIMIT_DEG;
@@ -1050,7 +1092,8 @@ void StartMotionPlanTask(void *argument)
                                   Adm_Reset(i, current_tick);
                               } else {
                                   float cur_ang = (float)g_sys_feedback.cur_p[i] / 100.0f;
-                                  if (cur_ang < JOINT_WAVE_MIN_LIMIT_DEG) cur_ang = JOINT_WAVE_MIN_LIMIT_DEG;
+                                  float wave_min_deg = (g_fault_override_mask & 0x80U) ? JOINT_WAVE_DEBUG_MIN_LIMIT_DEG : JOINT_WAVE_MIN_LIMIT_DEG;
+                  if (cur_ang < wave_min_deg) cur_ang = wave_min_deg;
                                   if (cur_ang > JOINT_WAVE_MAX_LIMIT_DEG) cur_ang = JOINT_WAVE_MAX_LIMIT_DEG;
                                   s_last_sent_wave[i - 3] = cur_ang;
                                   s_last_wave_tick[i - 3] = current_tick;
@@ -1091,8 +1134,8 @@ void StartMotionPlanTask(void *argument)
 
           // 3. 驱动 1, 2, 3 号 Bend 弯曲电机
           for (int i = 0; i < 3; i++) {
-              /* FRSAF004: 霍尔传感器故障时停止对应关节输出 */
-              if (g_FaultErrMgr.fault_cat_sensor.hall_open_circuit & (1 << i)) {
+              /* FRSAF004: 霍尔传感器故障时停止对应关节输出 (若未开启故障屏蔽) */
+              if ((g_FaultErrMgr.fault_cat_sensor.hall_open_circuit & (1 << i)) && !IS_JOINT_FAULT_MASKED(i)) {
                   CAN_Send_BendMotor_Stop(i + 1);
                   continue;
               }
@@ -1109,33 +1152,33 @@ void StartMotionPlanTask(void *argument)
                   }
 
 // 【导纳柔顺控制解算 Admittance Control】
-                  // ?? 10ms ?????????? 10ms CAN ????????
+                  // 按 10ms 周期执行导纳控制解算，对齐 10ms CAN 传感器力反馈周期
                   if (g_joint_force_cfg[i].adm_enable) {
                       if (current_tick - s_last_adm_tick[i] >= ADM_PERIOD_MS) {
                           s_last_adm_tick[i] = current_tick;
                           if (g_FaultErrMgr.fault_cat_sensor.strain_data_valid[i] != 0U) {
-                              // ???????:
-                              // CTRL_MODE_COMPLIANT (????) -> sensitivity_N (?????)
-                              // CTRL_MODE_POSITION (????)  -> max_force_N (???????)
+                              // 参考力设定:
+                              // CTRL_MODE_COMPLIANT (柔顺模式) -> sensitivity_N (触觉感知灵敏度阈值)
+                              // CTRL_MODE_POSITION (位置模式)  -> max_force_N (最大夹持力上限)
                               float f_ref = (cmd.ctrl_mode == CTRL_MODE_COMPLIANT)
                                             ? g_joint_force_cfg[i].sensitivity_N
                                             : g_joint_force_cfg[i].max_force_N;
                               Adm_Step(i, g_joint_force_cfg[i].current_force_N, f_ref, current_tick);
                           } else {
-                              // ????????/??: ??????????
+                              // 应变片断线/故障: 导纳偏移量冻结
                               Adm_Freeze(i, current_tick);
                           }
                       }
                   } else {
-                      // ???????????
+                      // 未开启导纳柔顺时，衰减复位
                       Adm_DecayToZero(i, current_tick);
                   }
 
-                  // ????????? (ADM_OPEN_DIR[i] ? -1.0f?????/??????)
+                  // 叠加导纳柔顺位移修正 (ADM_OPEN_DIR[i] 为 -1.0f，受压时反向开指释放压力)
                   target_bend += ADM_OPEN_DIR[i] * Adm_GetOffset(i);
 
-                  // ?????????? (???????????????????)
-                  if (g_joint_derated[i]) {
+                  // 顺应降力位移拦截 (防止堵转降力后目标继续向堵死方向推进；若开启故障码屏蔽/单指调试放行，不强制锁存拦截，允许持续测力)
+                  if (g_joint_derated[i] && !IS_JOINT_FAULT_MASKED(i)) {
                       if (s_derate_dir[i] > 0 && target_bend > s_derate_latched_pos[i]) {
                           target_bend = s_derate_latched_pos[i];
                       } else if (s_derate_dir[i] < 0 && target_bend < s_derate_latched_pos[i]) {
@@ -1143,7 +1186,7 @@ void StartMotionPlanTask(void *argument)
                       }
                   }
 
-                  // ????????????? (???????????????????????????)
+                  // 限位区间最终防线裁切 (确保导纳偏移后仍不会超越机械极限)
                   if (target_bend < bend_min_deg) target_bend = bend_min_deg;
                   if (target_bend > bend_max_deg) target_bend = bend_max_deg;
 
@@ -1171,8 +1214,8 @@ void StartMotionPlanTask(void *argument)
 
           // 4. 驱动 4, 5 号 Wave 侧摆电机
           for (int i = 0; i < 2; i++) {
-              /* FRSAF004: 霍尔传感器故障时停止对应关节输出 */
-              if (g_FaultErrMgr.fault_cat_sensor.hall_open_circuit & (1 << (3 + i))) {
+              /* FRSAF004: 霍尔传感器故障时停止对应关节输出 (若未开启故障屏蔽) */
+              if ((g_FaultErrMgr.fault_cat_sensor.hall_open_circuit & (1 << (3 + i))) && !IS_JOINT_FAULT_MASKED(3 + i)) {
                   CAN_Send_Motor_Ctrl(4 + i, 0, 0, 0);
                   continue;
               }
@@ -1184,12 +1227,14 @@ void StartMotionPlanTask(void *argument)
                   // 软件限位防线：使用可配置限位参数 (默认 [-40.0°, +90.0°])
                   float wave_min_deg = (float)g_joint_min_limit_0_01deg[3 + i] / 100.0f;
                   float wave_max_deg = (float)g_joint_max_limit_0_01deg[3 + i] / 100.0f;
-                  if (target_wave < wave_min_deg || target_wave > wave_max_deg) {
-                      continue;
+                  if (target_wave < wave_min_deg) {
+                      target_wave = wave_min_deg;
+                  } else if (target_wave > wave_max_deg) {
+                      target_wave = wave_max_deg;
                   }
 
-                  // 【侧摆电机自动顺应降力机制】
-                  if (g_joint_derated[3 + i]) {
+                  // 【侧摆电机自动顺应降力机制】 (若开启故障码屏蔽/单指调试放行，不强制锁存拦截)
+                  if (g_joint_derated[3 + i] && !IS_JOINT_FAULT_MASKED(3 + i)) {
                       if (s_derate_dir[3 + i] > 0) {
                           if (target_wave > s_derate_latched_pos[3 + i]) {
                               target_wave = s_derate_latched_pos[3 + i];

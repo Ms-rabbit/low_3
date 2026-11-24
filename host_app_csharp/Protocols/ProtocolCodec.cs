@@ -54,6 +54,18 @@ public static class ProtocolCodec
     /// <summary>
     /// 组装急停控制报文 (CMD_SYS_CTRL = 0x01, sysCtrl = 0x03, FR007)
     /// </summary>
+        /// <summary>
+    /// 封装故障码屏蔽与单指调试模式控制帧 (CMD_SYS_CTRL = 0x01, sysCtrl = 0x05)
+    /// </summary>
+    public static byte[] BuildFaultOverrideFrame(byte jointMask, bool enable)
+    {
+        Span<byte> payload = stackalloc byte[ProtocolConstants.LenSysCtrlWithMode];
+        payload[0] = ProtocolConstants.SysCtrlSetFaultOverride;
+        payload[1] = jointMask;
+        payload[2] = (byte)(enable ? 1 : 0);
+        return PackFrame(ProtocolConstants.CmdSysCtrl, payload);
+    }
+
     public static byte[] BuildEmergencyStopFrame(byte stopMode = ProtocolConstants.StopModeSmooth, byte jointMask = ProtocolConstants.JointMaskAll)
     {
         Span<byte> payload = stackalloc byte[ProtocolConstants.LenSysCtrlWithMode];

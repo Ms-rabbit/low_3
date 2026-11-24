@@ -3,14 +3,15 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" 
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008" 
+             xmlns:helix="http://helix-toolkit.org/wpf"
              mc:Ignorable="d" 
-             d:DesignHeight="540" d:DesignWidth="430">
+             d:DesignHeight="560" d:DesignWidth="430">
     <Grid Background="#FFFFFF">
         <Border BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="8" Padding="14">
             <Grid>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/> <!-- 标题与图例 -->
-                    <RowDefinition Height="240"/>  <!-- 2.5D 手部姿态几何投影画布 -->
+                    <RowDefinition Height="260"/>  <!-- 真实 CAD 3D 手部姿态视窗 -->
                     <RowDefinition Height="Auto"/> <!-- 3指触觉传感分布读数区 -->
                     <RowDefinition Height="Auto"/> <!-- 状态底栏 -->
                 </Grid.RowDefinitions>
@@ -46,113 +47,29 @@
                     </StackPanel>
                 </StackPanel>
 
-                <!-- 2. 手部矢量运动投影视图 (真实2.5D运动学：侧摆横向外展 + 弯曲前向抓握汇聚) -->
-                <Border Grid.Row="1" Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="8" ClipToBounds="True">
-                    <Viewbox Stretch="Uniform" Margin="10,6">
-                        <Canvas Width="420" Height="250" Background="Transparent">
-                            <!-- 顶部静态指别标识 (不随指节旋转，位置恒定) -->
-                            <TextBlock Canvas.Left="90" Canvas.Top="6" Text="拇指 (F1)" Foreground="#64748B" FontSize="11" FontWeight="SemiBold"/>
-                            <TextBlock Canvas.Left="192" Canvas.Top="6" Text="中指 (F3)" Foreground="#64748B" FontSize="11" FontWeight="SemiBold"/>
-                            <TextBlock Canvas.Left="295" Canvas.Top="6" Text="食指 (F2)" Foreground="#64748B" FontSize="11" FontWeight="SemiBold"/>
+                <!-- 2. 手部真实 CAD 3D 姿态视窗 (URDF 实体模型 + 触觉受力材质联动) -->
+                <Border Grid.Row="1" Background="#0F172A" BorderBrush="#334155" BorderThickness="1" CornerRadius="8" ClipToBounds="True">
+                    <Grid>
+                        <helix:HelixViewport3D x:Name="ViewportHand" 
+                                               ShowCoordinateSystem="False" 
+                                               ShowViewCube="False" 
+                                               CameraMode="Inspect"
+                                               CameraRotationMode="Turntable"
+                                               ZoomExtentsWhenLoaded="False"
+                                               Background="#0F172A">
+                            <helix:DefaultLights />
+                            <ModelVisual3D x:Name="RobotHandVisualRoot">
+                                <ModelVisual3D.Content>
+                                    <Model3DGroup x:Name="HandModelGroup"/>
+                                </ModelVisual3D.Content>
+                            </ModelVisual3D>
+                        </helix:HelixViewport3D>
 
-                            <!-- 掌部基座 (Palm Base) -->
-                            <Border Canvas.Left="120" Canvas.Top="165" Width="180" Height="75" 
-                                    Background="#E2E8F0" BorderBrush="#94A3B8" BorderThickness="1.5" CornerRadius="12">
-                                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
-                                    <TextBlock Text="掌部基座 (Palm Base)" Foreground="#1E293B" FontWeight="Bold" FontSize="11" HorizontalAlignment="Center"/>
-                                    <TextBlock Text="STM32G474 主控 · 40Hz HID" Foreground="#2563EB" FontSize="10" HorizontalAlignment="Center" Margin="0,2,0,0"/>
-                                </StackPanel>
-                            </Border>
-
-                            <!-- ==================== 手指 1: 拇指 (J4 侧摆 + J1 弯曲向心抓握) ==================== -->
-                            <Canvas Canvas.Left="140" Canvas.Top="165">
-                                <Canvas.RenderTransform>
-                                    <TransformGroup>
-                                        <RotateTransform x:Name="RotateF1Wave" Angle="0"/>
-                                    </TransformGroup>
-                                </Canvas.RenderTransform>
-
-                                <!-- 指根侧摆节 -->
-                                <Rectangle Canvas.Left="-10" Canvas.Top="-35" Width="20" Height="35" Fill="#64748B" RadiusX="4" RadiusY="4"/>
-                                <Ellipse Canvas.Left="-6" Canvas.Top="-6" Width="12" Height="12" Fill="#334155"/>
-
-                                <!-- 远端弯曲节 (向心弯曲扣合) -->
-                                <Canvas Canvas.Left="0" Canvas.Top="-35">
-                                    <Canvas.RenderTransform>
-                                        <TransformGroup>
-                                            <ScaleTransform x:Name="ScaleF1Bend" ScaleX="1.0" ScaleY="1.0"/>
-                                            <RotateTransform x:Name="RotateF1Bend" Angle="0"/>
-                                        </TransformGroup>
-                                    </Canvas.RenderTransform>
-
-                                    <!-- 指身 -->
-                                    <Rectangle Canvas.Left="-9" Canvas.Top="-70" Width="18" Height="70" Fill="#2563EB" RadiusX="6" RadiusY="6"/>
-                                    <Ellipse Canvas.Left="-5" Canvas.Top="-5" Width="10" Height="10" Fill="#1E40AF"/>
-
-                                    <!-- 指尖压力传感器发光垫 -->
-                                    <Ellipse x:Name="TipF1Glow" Canvas.Left="-16" Canvas.Top="-86" Width="32" Height="32" Fill="#3310B981"/>
-                                    <Ellipse x:Name="TipF1Core" Canvas.Left="-11" Canvas.Top="-81" Width="22" Height="22" Fill="#10B981"/>
-                                </Canvas>
-                            </Canvas>
-
-                            <!-- ==================== 手指 3: 中指 (直连基座 + J3 前向弯曲俯冲) ==================== -->
-                            <Canvas Canvas.Left="210" Canvas.Top="165">
-                                <!-- 根部关节轴与根节 -->
-                                <Ellipse Canvas.Left="-7" Canvas.Top="-7" Width="14" Height="14" Fill="#334155"/>
-                                <Rectangle Canvas.Left="-10" Canvas.Top="-40" Width="20" Height="40" Fill="#1E40AF" RadiusX="5" RadiusY="5"/>
-
-                                <!-- 远端弯曲节 (前向抓握俯冲与缩短) -->
-                                <Canvas Canvas.Left="0" Canvas.Top="-40">
-                                    <Canvas.RenderTransform>
-                                        <TransformGroup>
-                                            <ScaleTransform x:Name="ScaleF3Bend" ScaleX="1.0" ScaleY="1.0"/>
-                                            <TranslateTransform x:Name="TransF3Bend" X="0" Y="0"/>
-                                            <RotateTransform x:Name="RotateF3Bend" Angle="0"/>
-                                        </TransformGroup>
-                                    </Canvas.RenderTransform>
-
-                                    <!-- 中指远端指身 -->
-                                    <Rectangle Canvas.Left="-9" Canvas.Top="-65" Width="18" Height="65" Fill="#2563EB" RadiusX="6" RadiusY="6"/>
-                                    <Ellipse Canvas.Left="-5" Canvas.Top="-5" Width="10" Height="10" Fill="#1E3A8A"/>
-
-                                    <!-- 指尖压力传感器发光垫 -->
-                                    <Ellipse x:Name="TipF3Glow" Canvas.Left="-16" Canvas.Top="-81" Width="32" Height="32" Fill="#3310B981"/>
-                                    <Ellipse x:Name="TipF3Core" Canvas.Left="-11" Canvas.Top="-76" Width="22" Height="22" Fill="#10B981"/>
-                                </Canvas>
-                            </Canvas>
-
-                            <!-- ==================== 手指 2: 食指 (J5 侧摆 + J2 弯曲向心抓握) ==================== -->
-                            <Canvas Canvas.Left="280" Canvas.Top="165">
-                                <Canvas.RenderTransform>
-                                    <TransformGroup>
-                                        <RotateTransform x:Name="RotateF2Wave" Angle="0"/>
-                                    </TransformGroup>
-                                </Canvas.RenderTransform>
-
-                                <!-- 指根侧摆节 -->
-                                <Rectangle Canvas.Left="-10" Canvas.Top="-35" Width="20" Height="35" Fill="#64748B" RadiusX="4" RadiusY="4"/>
-                                <Ellipse Canvas.Left="-6" Canvas.Top="-6" Width="12" Height="12" Fill="#334155"/>
-
-                                <!-- 远端弯曲节 (向心弯曲扣合) -->
-                                <Canvas Canvas.Left="0" Canvas.Top="-35">
-                                    <Canvas.RenderTransform>
-                                        <TransformGroup>
-                                            <ScaleTransform x:Name="ScaleF2Bend" ScaleX="1.0" ScaleY="1.0"/>
-                                            <RotateTransform x:Name="RotateF2Bend" Angle="0"/>
-                                        </TransformGroup>
-                                    </Canvas.RenderTransform>
-
-                                    <!-- 指身 -->
-                                    <Rectangle Canvas.Left="-9" Canvas.Top="-70" Width="18" Height="70" Fill="#2563EB" RadiusX="6" RadiusY="6"/>
-                                    <Ellipse Canvas.Left="-5" Canvas.Top="-5" Width="10" Height="10" Fill="#1E40AF"/>
-
-                                    <!-- 指尖压力传感器发光垫 -->
-                                    <Ellipse x:Name="TipF2Glow" Canvas.Left="-16" Canvas.Top="-86" Width="32" Height="32" Fill="#3310B981"/>
-                                    <Ellipse x:Name="TipF2Core" Canvas.Left="-11" Canvas.Top="-81" Width="22" Height="22" Fill="#10B981"/>
-                                </Canvas>
-                            </Canvas>
-                        </Canvas>
-                    </Viewbox>
+                        <!-- 左上角操作指引 -->
+                        <Border Background="#900F172A" CornerRadius="4" Padding="6,3" Margin="8,8" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False">
+                            <TextBlock Text="🖐️ 3D CAD 实体模型 · 鼠标左键旋转 滚轮缩放" Foreground="#94A3B8" FontSize="10"/>
+                        </Border>
+                    </Grid>
                 </Border>
 
                 <!-- 3. 触觉传感与关节读数卡片 (分行布局，彻底杜绝文字重叠与乱码) -->

@@ -1,0 +1,239 @@
+<mujoco model="3f-URDF">
+  <compiler angle="radian"/>
+
+  <asset>
+    <mesh name="base_link" content_type="model/stl" file="base_link.STL"/>
+    <mesh name="left link1" content_type="model/stl" file="left link1.STL"/>
+    <mesh name="L. rod2" content_type="model/stl" file="L. rod2.STL"/>
+    <mesh name="L.mid rod3" content_type="model/stl" file="L.mid rod3.STL"/>
+    <mesh name="L.tip rod4" content_type="model/stl" file="L.tip rod4.STL"/>
+    <mesh name="LR link13" content_type="model/stl" file="LR link13.STL"/>
+    <mesh name="LR link5" content_type="model/stl" file="LR link5.STL"/>
+    <mesh name="LR link6" content_type="model/stl" file="LR link6.STL"/>
+    <mesh name="LR link7" content_type="model/stl" file="LR link7.STL"/>
+    <mesh name="LL link14" content_type="model/stl" file="LL link14.STL"/>
+    <mesh name="LL link9" content_type="model/stl" file="LL link9.STL"/>
+    <mesh name="LL link10" content_type="model/stl" file="LL link10.STL"/>
+    <mesh name="LL link11" content_type="model/stl" file="LL link11.STL"/>
+    <mesh name="LL link12" content_type="model/stl" file="LL link12.STL"/>
+    <mesh name="mid link" content_type="model/stl" file="mid link.STL"/>
+    <mesh name="m.mid rod2" content_type="model/stl" file="m.mid rod2.STL"/>
+    <mesh name="m.tip rod3" content_type="model/stl" file="m.tip rod3.STL"/>
+    <mesh name="Mr link12" content_type="model/stl" file="Mr link12.STL"/>
+    <mesh name="Mr link4" content_type="model/stl" file="Mr link4.STL"/>
+    <mesh name="Mr link5" content_type="model/stl" file="Mr link5.STL"/>
+    <mesh name="Mr link6" content_type="model/stl" file="Mr link6.STL"/>
+    <mesh name="Ml link13" content_type="model/stl" file="Ml link13.STL"/>
+    <mesh name="Ml link8" content_type="model/stl" file="Ml link8.STL"/>
+    <mesh name="Ml link9" content_type="model/stl" file="Ml link9.STL"/>
+    <mesh name="Ml link10" content_type="model/stl" file="Ml link10.STL"/>
+    <mesh name="Ml link11" content_type="model/stl" file="Ml link11.STL"/>
+    <mesh name="right link" content_type="model/stl" file="right link.STL"/>
+    <mesh name="R.rod2" content_type="model/stl" file="R.rod2.STL"/>
+    <mesh name="R. mid rod3" content_type="model/stl" file="R. mid rod3.STL"/>
+    <mesh name="R.tip rod4" content_type="model/stl" file="R.tip rod4.STL"/>
+    <mesh name="Rr link13" content_type="model/stl" file="Rr link13.STL"/>
+    <mesh name="Rr link5" content_type="model/stl" file="Rr link5.STL"/>
+    <mesh name="Rr link6" content_type="model/stl" file="Rr link6.STL"/>
+    <mesh name="Rr link7" content_type="model/stl" file="Rr link7.STL"/>
+    <mesh name="Rl link14" content_type="model/stl" file="Rl link14.STL"/>
+    <mesh name="Rl link9" content_type="model/stl" file="Rl link9.STL"/>
+    <mesh name="Rl link10" content_type="model/stl" file="Rl link10.STL"/>
+    <mesh name="Rl link11" content_type="model/stl" file="Rl link11.STL"/>
+    <mesh name="Rl link12" content_type="model/stl" file="Rl link12.STL"/>
+  </asset>
+
+  <worldbody>
+    <geom quat="1 0 0 0" type="mesh" rgba="0.752941 0.752941 0.752941 1" mesh="base_link"/>
+    <body name="left link1" pos="0.0337 0.014581 0.0125">
+      <inertial pos="-0.000460872 -0.00149876 0.0717113" quat="0.625762 -0.0316413 0.0434073 0.778163" mass="0.150794" diaginertia="6.93243e-05 6.82642e-05 2.5435e-05"/>
+      <joint name="left link1" range="-1.5708 0"/>
+      <geom type="mesh" rgba="0.752941 0.752941 0.752941 1" mesh="left link1"/>
+      <body name="L. rod2" pos="0.0003 0.0155 0.1075">
+        <inertial pos="-0.000605141 -0.0173764 0.020537" quat="0.652737 0.270881 -0.217495 0.673242" mass="0.0195753" diaginertia="5.03822e-06 3.81139e-06 1.4378e-06"/>
+        <joint name="L. joint" range="-1.2217 0" axis="1 0 0"/>
+        <geom quat="1 0 0 0" type="mesh" rgba="0.898039 0.917647 0.929412 1" mesh="L. rod2"/>
+        <body name="L.mid rod3" pos="-0.01 -0.034649 0.040888">
+          <inertial pos="0.00980624 -0.00940653 0.0103241" quat="0.295191 0.642197 0.291255 0.644683" mass="0.00455274" diaginertia="5.55362e-07 3.21953e-07 2.79494e-07"/>
+          <joint name="L.mid joint" range="0 1.5708" axis="1 0 0"/>
+          <geom quat="1 0 0 0" type="mesh" rgba="0.792157 0.819608 0.933333 1" mesh="L.mid rod3"/>
+          <body name="L.tip rod4" pos="0.0004 -0.018991 0.022449">
+            <inertial pos="0.0087845 -0.00793543 0.00946532" quat="0.555304 0.462482 -0.0489505 0.689458" mass="0.00514921" diaginertia="5.0458e-07 3.24065e-07 2.68981e-07"/>
+            <joint name="L.tip joint" range="0 1.5708" axis="1 0 0"/>
+            <geom quat="1 0 0 0" type="mesh" rgba="0.556863 0.556863 0.556863 1" mesh="L.tip rod4"/>
+          </body>
+        </body>
+      </body>
+      <body name="LR link13" pos="-0.0062 0.0155 0.1075">
+        <inertial pos="0.00186379 0.00584726 0.00374052" quat="0.467951 0.883681 0.00689537 0.00912649" mass="0.00190298" diaginertia="2.53678e-07 2.17135e-07 4.092e-08"/>
+        <joint name="LR joint13" range="0 0.53329" axis="1 0 0"/>
+        <geom quat="1 0 0 0" type="mesh" rgba="0.796078 0.823529 0.937255 1" mesh="LR link13"/>
+        <body name="LR link5" pos="-0.00275 0.021827 0.015893">
+          <inertial pos="0.00425 -0.0213486 0.0150872" quat="0.619776 0.340408 -0.340408 0.619776" mass="0.00384522" diaginertia="9.91461e-07 9.7023e-07 3.18343e-08"/>
+          <joint name="LR link5" range="-0.49602 0" axis="1 0 0"/>
+          <geom quat="1 0 0 0" type="mesh" rgba="0.898039 0.917647 0.929412 1" mesh="LR link5"/>
+          <body name="LR link6" pos="0 -0.044727 0.028434">
+            <inertial pos="0.00463795 -0.00387382 0.00188645" quat="0.396118 0.917429 0.0306617 0.0217653" mass="0.00256854" diaginertia="1.71595e-07 1.50208e-07 2.97385e-08"/>
+            <joint name="LR link6" range="0 1.227" axis="1 0 0"/>
+            <geom quat="1 0 0 0" type="mesh" rgba="0.898039 0.917647 0.929412 1" mesh="LR link6"/>
+            <body name="LR link7" pos="0.00275 0.0035925 0.011211">
+              <inertial pos="0.0015 -0.0117332 0.00796056" quat="0.6122 0.353852 -0.353852 0.6122" mass="0.000986909" diaginertia="9.61474e-08 9.06381e-08 8.88437e-09"/>
+              <joint name="LR link7" range="-0.41294 0" axis="1 0 0"/>
+              <geom quat="1 0 0 0" type="mesh" rgba="0.796078 0.823529 0.937255 1" mesh="LR link7"/>
+            </body>
+          </body>
+        </body>
+      </body>
+      <body name="LL link14" pos="0.0065 0.0155 0.1075">
+        <inertial pos="-0.00164068 0.00819537 0.000743063" quat="0.656964 0.753886 -0.00640506 -0.00358406" mass="0.00311924" diaginertia="3.00842e-07 2.66707e-07 3.9817e-08"/>
+        <joint name="LL link14" range="0 1.6348" axis="1 0 0"/>
+        <geom quat="1 0 0 0" type="mesh" rgba="0.898039 0.917647 0.929412 1" mesh="LL link14"/>
+        <body name="LL link9" pos="0.00275 0.020729 0.0033617">
+          <inertial pos="-0.00425 -0.0158037 0.0208237" quat="0.664463 0.241845 -0.241845 0.664463" mass="0.00384522" diaginertia="9.91461e-07 9.7023e-07 3.18343e-08"/>
+          <joint name="LL link9" range="-1.646 0" axis="1 0 0"/>
+          <geom quat="1 0 0 0" type="mesh" rgba="0.898039 0.917647 0.929412 1" mesh="LL link9"/>
+          <body name="LL link10" pos="-0.00275 -0.034068 0.0406">
+            <inertial pos="-0.00196299 -0.0118409 -0.000800125" quat="0.632379 0.773417 -0.00597532 -0.0434458" mass="0.00261513" diaginertia="1.76112e-07 1.55031e-07 3.05695e-08"/>
+            <joint name="LL link10" range="0 1.6458" axis="1 0 0"/>
+            <geom quat="1 0 0 0" type="mesh" rgba="0.898039 0.917647 0.929412 1" mesh="LL link10"/>
+            <body name="LL link11" pos="0.00275 -0.011217 0.0035749">
+              <inertial pos="-0.00425 -0.00872827 0.0111739" quat="0.659685 0.25459 -0.25459 0.659685" mass="0.000986909" diaginertia="9.61474e-08 9.06381e-08 8.88437e-09"/>
+              <joint name="LL link11" range="-0.047997 0" axis="1 0 0"/>
+              <geom quat="1 0 0 0" type="mesh" rgba="0.556863 0.556863 0.556863 1" mesh="LL link11"/>
+              <body name="LL link12" pos="-0.00275 -0.020154 0.022222">
+                <inertial pos="-0.00314443 -0.00633841 -0.00385297" quat="0.402172 0.867146 0.156476 -0.248659" mass="0.000783172" diaginertia="2.34233e-08 2.14439e-08 9.53465e-09"/>
+                <joint name="LL link12" range="-0.61087 0" axis="1 0 0"/>
+                <geom quat="1 0 0 0" type="mesh" rgba="0.792157 0.819608 0.933333 1" mesh="LL link12"/>
+              </body>
+            </body>
+          </body>
+        </body>
+      </body>
+    </body>
+    <body name="mid link" pos="-0.0003 -0.058919 0.11986">
+      <inertial pos="0.000605141 0.0172808 0.0206175" quat="0.653364 -0.269363 0.21593 0.673745" mass="0.0195753" diaginertia="5.03822e-06 3.81139e-06 1.4378e-06"/>
+      <joint name="m.link1" range="0 1.2217" axis="1 0 0"/>
+      <geom quat="1 0 0 0" type="mesh" rgba="0.898039 0.917647 0.929412 1" mesh="mid link"/>
+      <body name="m.mid rod2" pos="0.01 0.033879 0.040758">
+        <inertial pos="-0.00980624 0.00992325 0.0106721" quat="0.641296 0.297144 0.643794 0.293215" mass="0.00455274" diaginertia="5.55362e-07 3.21953e-07 2.79494e-07"/>
+        <joint name="m.mid joint2" range="-1.5708 0" axis="1 0 0"/>
+        <geom quat="1 0 0 0" type="mesh" rgba="0.792157 0.819608 0.933333 1" mesh="m.mid rod2"/>
+        <body name="m.tip rod3" pos="-0.0004 0.019433 0.022855">
+          <inertial pos="-0.0087845 0.00787768 0.00951343" quat="0.556708 -0.46079 0.0468525 0.689604" mass="0.00514921" diaginertia="5.0458e-07 3.24065e-07 2.68981e-07"/>
+          <joint name="m.tip joint3" range="-1.5708 0" axis="1 0 0"/>
+          <geom quat="1 0 0 0" type="mesh" rgba="0.796078 0.823529 0.937255 1" mesh="m.tip rod3"/>
+        </body>
+      </body>
+    </body>
+    <body name="Mr link12" pos="-0.0028 -0.058919 0.11986">
+      <inertial pos="0.00713621 -0.00586652 0.00371024" quat="0.882468 0.470233 0.00910863 0.00691894" mass="0.00190298" diaginertia="2.53678e-07 2.17135e-07 4.092e-08"/>
+      <joint name="Mr joint12" range="-0.53329 0" axis="1 0 0"/>
+      <geom quat="1 0 0 0" type="mesh" rgba="0.796078 0.823529 0.937255 1" mesh="Mr link12"/>
+      <body name="Mr link4" pos="0.01175 -0.021909 0.01578">
+        <inertial pos="-0.00425 0.0212798 0.015184" quat="0.339 0.620548 -0.620548 0.339" mass="0.00384522" diaginertia="9.91461e-07 9.7023e-07 3.18343e-08"/>
+        <joint name="Mr link4" range="0 0.49602" axis="1 0 0"/>
+        <geom quat="1 0 0 0" type="mesh" rgba="0.898039 0.917647 0.929412 1" mesh="Mr link4"/>
+        <body name="Mr link5" pos="0 0.044597 0.028637">
+          <inertial pos="-0.00463795 0.00386227 0.00190998" quat="0.91622 0.398908 0.0216719 0.0307278" mass="0.00256854" diaginertia="1.71595e-07 1.50208e-07 2.97385e-08"/>
+          <joint name="Mr link5" range="-1.227 0" axis="1 0 0"/>
+          <geom quat="1 0 0 0" type="mesh" rgba="0.898039 0.917647 0.929412 1" mesh="Mr link5"/>
+          <body name="Mr link6" pos="-0.00275 -0.0036607 0.011189">
+            <inertial pos="-0.0015 0.0124551 0.00841663" quat="0.351988 0.613274 -0.613274 0.351988" mass="0.00104346" diaginertia="9.65644e-08 9.07088e-08 9.30142e-09"/>
+            <joint name="Mr link6" range="0 0.41294" axis="1 0 0"/>
+            <geom quat="1 0 0 0" type="mesh" rgba="0.556863 0.556863 0.556863 1" mesh="Mr link6"/>
+          </body>
+        </body>
+      </body>
+    </body>
+    <body name="Ml link13" pos="-0.0029 -0.058919 0.11986">
+      <inertial pos="-0.00195932 -0.00819974 0.00069318" quat="0.751884 0.659255 -0.00356456 -0.00641594" mass="0.00311924" diaginertia="3.00842e-07 2.66707e-07 3.9817e-08"/>
+      <joint name="Ml joint" range="-1.6348 0" axis="1 0 0"/>
+      <geom quat="1 0 0 0" type="mesh" rgba="0.898039 0.917647 0.929412 1" mesh="Ml link13"/>
+      <body name="Ml link8" pos="-0.00635 -0.020749 0.0032355">
+        <inertial pos="0.00443742 0.0278578 0.028642" quat="0.928865 -0.366669 -0.0169554 -0.0497567" mass="0.00646035" diaginertia="1.14653e-06 1.05348e-06 1.55222e-07"/>
+        <joint name="Ml link8" range="0 1.646" axis="1 0 0"/>
+        <geom quat="1 0 0 0" type="mesh" rgba="0.898039 0.917647 0.929412 1" mesh="Ml link8"/>
+        <body name="Ml link9" pos="0 0.033879 0.040758">
+          <inertial pos="0.00471299 0.0118455 -0.000728057" quat="0.771489 0.634729 -0.0434274 -0.00610748" mass="0.00261513" diaginertia="1.76112e-07 1.55031e-07 3.05695e-08"/>
+          <joint name="Ml link9" range="-1.6458 0" axis="1 0 0"/>
+          <geom quat="1 0 0 0" type="mesh" rgba="0.556863 0.556863 0.556863 1" mesh="Ml link9"/>
+          <body name="Ml link10" pos="0.00275 0.011195 0.0036431">
+            <inertial pos="0.0015 0.00866011 0.0112268" quat="0.660456 -0.252582 0.252582 0.660456" mass="0.000986909" diaginertia="9.61474e-08 9.06381e-08 8.88437e-09"/>
+            <joint name="Ml link10" range="0 0.047997" axis="1 0 0"/>
+            <geom quat="1 0 0 0" type="mesh" rgba="0.796078 0.823529 0.937255 1" mesh="Ml link10"/>
+            <body name="Ml link11" pos="-0.00275 0.020018 0.022344">
+              <inertial pos="0.00589443 0.00636174 -0.00381433" quat="0.865918 0.404808 -0.249133 0.155719" mass="0.000783172" diaginertia="2.34233e-08 2.14439e-08 9.53465e-09"/>
+              <joint name="Ml link11" range="0 0.61087" axis="1 0 0"/>
+              <geom quat="1 0 0 0" type="mesh" rgba="0.792157 0.819608 0.933333 1" mesh="Ml link11"/>
+            </body>
+          </body>
+        </body>
+      </body>
+    </body>
+    <body name="right link" pos="-0.03462 0.014862 0.0125">
+      <inertial pos="0.000451118 -0.00177345 0.0715299" quat="0.625755 -0.0316365 0.0434014 0.778168" mass="0.151217" diaginertia="6.93341e-05 6.82741e-05 2.54387e-05"/>
+      <joint name="r.link1" range="0 1.5708"/>
+      <geom type="mesh" rgba="0.752941 0.752941 0.752941 1" mesh="right link"/>
+      <body name="R.rod2" pos="0.0012198 0.015218 0.10764">
+        <inertial pos="-0.000605141 -0.0173764 0.0204019" quat="0.652737 0.270881 -0.217495 0.673242" mass="0.0195753" diaginertia="5.03822e-06 3.81139e-06 1.4378e-06"/>
+        <joint name="R.rod joint2" range="-1.2217 0" axis="1 0 0"/>
+        <geom quat="1 0 0 0" type="mesh" rgba="0.898039 0.917647 0.929412 1" mesh="R.rod2"/>
+        <body name="R. mid rod3" pos="-0.01 -0.034068 0.040465">
+          <inertial pos="0.00980624 -0.00997273 0.0106258" quat="0.295653 0.641984 0.291718 0.644473" mass="0.00455274" diaginertia="5.55362e-07 3.21953e-07 2.79494e-07"/>
+          <joint name="R.mid rod joint3" range="0 1.5708" axis="1 0 0"/>
+          <geom quat="1 0 0 0" type="mesh" rgba="0.792157 0.819608 0.933333 1" mesh="R. mid rod3"/>
+          <body name="R.tip rod4" pos="0.0004 -0.019539 0.022764">
+            <inertial pos="0.0087845 -0.00792181 0.00947673" quat="0.555636 0.462082 -0.0484547 0.689493" mass="0.00514921" diaginertia="5.0458e-07 3.24065e-07 2.68981e-07"/>
+            <joint name="R.tip rod4" range="0 1.5708" axis="1 0 0"/>
+            <geom quat="1 0 0 0" type="mesh" rgba="0.796078 0.823529 0.937255 1" mesh="R.tip rod4"/>
+          </body>
+        </body>
+      </body>
+      <body name="Rr link13" pos="0.0037198 0.015218 0.1075">
+        <inertial pos="-0.00713621 0.00584921 0.00373747" quat="0.468182 0.883558 0.00689775 0.00912468" mass="0.00190298" diaginertia="2.53678e-07 2.17135e-07 4.092e-08"/>
+        <joint name="Rr link13" range="0 0.53329" axis="1 0 0"/>
+        <geom quat="1 0 0 0" type="mesh" rgba="0.796078 0.823529 0.937255 1" mesh="Rr link13"/>
+        <body name="Rr link5" pos="-0.01175 0.021835 0.015882">
+          <inertial pos="0.00425 -0.0213502 0.0150849" quat="0.619758 0.34044 -0.34044 0.619758" mass="0.00384522" diaginertia="9.91461e-07 9.7023e-07 3.18343e-08"/>
+          <joint name="Rr link5" range="-0.49602 0" axis="1 0 0"/>
+          <geom quat="1 0 0 0" type="mesh" rgba="0.898039 0.917647 0.929412 1" mesh="Rr link5"/>
+          <body name="Rr link6" pos="0 -0.04473 0.028429">
+            <inertial pos="0.00463795 -0.00387111 0.00189202" quat="0.396778 0.917144 0.0306773 0.0217433" mass="0.00256854" diaginertia="1.71595e-07 1.50208e-07 2.97385e-08"/>
+            <joint name="Rr link6" range="0 1.227" axis="1 0 0"/>
+            <geom quat="1 0 0 0" type="mesh" rgba="0.898039 0.917647 0.929412 1" mesh="Rr link6"/>
+            <body name="Rr link7" pos="0.00275 0.0036086 0.011206">
+              <inertial pos="0.0015 -0.0117217 0.00797743" quat="0.612454 0.353412 -0.353412 0.612454" mass="0.000986909" diaginertia="9.61474e-08 9.06381e-08 8.88437e-09"/>
+              <joint name="Rr link7" range="-0.41294 0" axis="1 0 0"/>
+              <geom quat="1 0 0 0" type="mesh" rgba="0.796078 0.823529 0.937255 1" mesh="Rr link7"/>
+            </body>
+          </body>
+        </body>
+      </body>
+      <body name="Rl link14" pos="0.0038198 0.015218 0.1075">
+        <inertial pos="0.00195932 0.00819643 0.000731275" quat="0.657506 0.753413 -0.00640764 -0.00357946" mass="0.00311924" diaginertia="3.00842e-07 2.66707e-07 3.9817e-08"/>
+        <joint name="Rl link14" range="0 1.6348" axis="1 0 0"/>
+        <geom quat="1 0 0 0" type="mesh" rgba="0.898039 0.917647 0.929412 1" mesh="Rl link14"/>
+        <body name="Rl link9" pos="0.00635 0.020734 0.0033319">
+          <inertial pos="-0.00425 -0.0158037 0.0208237" quat="0.664463 0.241845 -0.241845 0.664463" mass="0.00384522" diaginertia="9.91461e-07 9.7023e-07 3.18343e-08"/>
+          <joint name="Rl link9" range="-1.646 0" axis="1 0 0"/>
+          <geom quat="1 0 0 0" type="mesh" rgba="0.898039 0.917647 0.929412 1" mesh="Rl link9"/>
+          <body name="Rl link10" pos="0 -0.034068 0.0406">
+            <inertial pos="-0.00471299 -0.011842 -0.000783094" quat="0.632935 0.772962 -0.00600657 -0.0434415" mass="0.00261513" diaginertia="1.76112e-07 1.55031e-07 3.05695e-08"/>
+            <joint name="Rl link10" range="0 1.6458" axis="1 0 0"/>
+            <geom quat="1 0 0 0" type="mesh" rgba="0.898039 0.917647 0.929412 1" mesh="Rl link10"/>
+            <body name="Rl link11" pos="-0.00275 -0.011212 0.0035911">
+              <inertial pos="-0.0015 -0.00871219 0.0111864" quat="0.659868 0.254116 -0.254116 0.659868" mass="0.000986909" diaginertia="9.61474e-08 9.06381e-08 8.88437e-09"/>
+              <joint name="Rl link11" range="-0.047997 0" axis="1 0 0"/>
+              <geom quat="1 0 0 0" type="mesh" rgba="0.556863 0.556863 0.556863 1" mesh="Rl link11"/>
+              <body name="Rl link12" pos="0.00275 -0.020122 0.022251">
+                <inertial pos="-0.00589443 -0.00634395 -0.00384385" quat="0.402796 0.866856 0.156297 -0.248771" mass="0.000783172" diaginertia="2.34233e-08 2.14439e-08 9.53465e-09"/>
+                <joint name="Rl link12" range="-0.61087 0" axis="1 0 0"/>
+                <geom quat="1 0 0 0" type="mesh" rgba="0.792157 0.819608 0.933333 1" mesh="Rl link12"/>
+              </body>
+            </body>
+          </body>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+</mujoco>

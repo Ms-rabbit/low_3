@@ -155,7 +155,7 @@ int main(void)
 
   // 闭环位置控制测试 (注释掉此行，即可进入正常的 CAN 通信控制模式)
   // 你可以在 Keil 的 Watch 窗口中添加 wave_test_target_angle 测试，或通过上位机发送 CAN 报文
-//  Wave_Test_Direct_Position(wave_test_target_angle);
+  // Wave_Test_Direct_Position(wave_test_target_angle);
 
   // 进入主循环前先读取一次角度
   hall_angle = hall_read_angle();

@@ -1811,7 +1811,7 @@ public partial class MainWindow : Window
 
         // 2. 检查设备是否存在致命故障锁死 (仅在硬件明确处于保护锁死 0xFF 状态时拦截)
 
-        if (vm.SysStateRaw == 0xFF)
+        if (vm.SysStateRaw == 0xFF && !vm.IsFaultMaskEnabled)
 
         {
 
@@ -1832,7 +1832,7 @@ public partial class MainWindow : Window
         // 3. 检查当前关节是否使能 (若处于泄力或未使能状态则禁止控制滑块)
 
         // 3. 检查当前关节使能状态：若未使能且开启了自动使能，则自动激活该关节并在需要时使能整机；若关闭自动使能则拦截提示
-        if (joint != null && (!joint.IsJointEnabled || vm.SysStateRaw == 0x00))
+        if (joint != null && (!joint.IsJointEnabled || (vm.SysStateRaw == 0x00 && !vm.IsFaultMaskEnabled)))
         {
             if (vm.AutoEnableOnTargetChange)
             {
@@ -2051,6 +2051,14 @@ public partial class MainWindow : Window
 
         }
 
+    }
+
+    private void OnCalibSingleJoint140Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button btn && btn.Tag is int index && ViewModel != null)
+        {
+            ViewModel.ZeroCalibJoint140Command.Execute(index);
+        }
     }
 
 

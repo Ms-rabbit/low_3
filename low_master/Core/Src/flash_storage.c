@@ -9,8 +9,8 @@
 /* ============================================================
  * 全局运行时参数定义与缺省初值
  * ============================================================ */
-int16_t  g_joint_min_limit_0_01deg[5] = {-3300, -3300, -3300, -4000, -4000};
-int16_t  g_joint_max_limit_0_01deg[5] = { 7500,  7500,  7500,  9000,  9000};
+int16_t  g_joint_min_limit_0_01deg[5] = {0, 0, 0, 0, 0};
+int16_t  g_joint_max_limit_0_01deg[5] = {14000, 14000, 14000, 9000, 9000};
 uint32_t g_bend_max_velocity          = 1000000;
 uint16_t g_wave_pid_kp                = 120; /* 1.20 */
 
@@ -88,15 +88,15 @@ void FlashStorage_RestoreDefault(void)
     g_comm_timeout_policy = TIMEOUT_POLICY_HOLD_POSE;
     g_strain_fault_policy = STRAIN_FAULT_POLICY_STOP_FORCE;
 
-    g_joint_min_limit_0_01deg[0] = -3300;
-    g_joint_min_limit_0_01deg[1] = -3300;
-    g_joint_min_limit_0_01deg[2] = -3300;
-    g_joint_min_limit_0_01deg[3] = -4000;
-    g_joint_min_limit_0_01deg[4] = -4000;
+    g_joint_min_limit_0_01deg[0] = 0;
+    g_joint_min_limit_0_01deg[1] = 0;
+    g_joint_min_limit_0_01deg[2] = 0;
+    g_joint_min_limit_0_01deg[3] = 0;
+    g_joint_min_limit_0_01deg[4] = 0;
 
-    g_joint_max_limit_0_01deg[0] =  7500;
-    g_joint_max_limit_0_01deg[1] =  7500;
-    g_joint_max_limit_0_01deg[2] =  7500;
+    g_joint_max_limit_0_01deg[0] = 14000;
+    g_joint_max_limit_0_01deg[1] = 14000;
+    g_joint_max_limit_0_01deg[2] = 14000;
     g_joint_max_limit_0_01deg[3] =  9000;
     g_joint_max_limit_0_01deg[4] =  9000;
 

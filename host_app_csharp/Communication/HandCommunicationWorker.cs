@@ -335,6 +335,21 @@ public sealed class HandCommunicationWorker : IDisposable
     /// 投递清除非严重故障指令 (CMD_SYS_CTRL = 0x01, sysCtrl = 0x04)
     /// 不影响手转动，保留错误码记录
     /// </summary>
+        /// <summary>
+    /// 投递故障码屏蔽与单指调试放行配置
+    /// </summary>
+    public void PostFaultOverride(byte jointMask, bool enable)
+    {
+        byte val = (byte)(enable ? (0x80 | (jointMask & 0x1F)) : 0x00);
+        if (ActiveChannel != CommunicationChannel.WebSocket)
+        {
+            byte[] frame = ProtocolCodec.BuildFaultOverrideFrame(jointMask, enable);
+            _priorityCommandQueue.Enqueue(frame);
+            _priorityCommandQueue.Enqueue((byte[])frame.Clone());
+        }
+        PostParamWrite(ProtocolConstants.ParamIdFaultOverrideMask, val);
+    }
+
     public void PostClearNonFatalFault(byte jointMask = ProtocolConstants.JointMaskAll)
     {
         byte[] frame = ProtocolCodec.BuildSysCtrlClearNonFatalFrame(jointMask);
