@@ -57,12 +57,7 @@ typedef struct {
     uint16_t ekf_q;             /* 0.001, 默认 50 即 0.050 */
     uint16_t ekf_r;             /* 0.01, 默认 1012 即 10.12 */
 
-    /* 7. 导纳控制参数 */
-    uint16_t adm_damp_B[3];     /* 0.0001 N·s/° (500 -> 0.05) */
-    uint16_t adm_mass_M[3];     /* 1e-6 N·s²/° (2000 -> 0.002) */
-    uint16_t adm_max_offset;    /* 0.01° (1500 -> 15.00°) */
-    uint8_t  adm_enable;        /* 0: 禁用, 1: 启用 */
-    uint8_t  reserved[9];       /* 预留扩展 (24 - 15 = 9 字节) */
+    uint8_t  reserved[24];      /* 预留扩展 */
 
     uint32_t crc32;             /* 前序字节 CRC32 校验 */
 } Flash_Config_Block_t;

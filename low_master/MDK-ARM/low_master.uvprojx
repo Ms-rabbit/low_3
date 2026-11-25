@@ -52,7 +52,7 @@
           <OutputName>low_master</OutputName>
           <CreateExecutable>1</CreateExecutable>
           <CreateLib>0</CreateLib>
-          <CreateHexFile>1</CreateHexFile>
+          <CreateHexFile>0</CreateHexFile>
           <DebugInformation>1</DebugInformation>
           <BrowseInformation>1</BrowseInformation>
           <ListingPath></ListingPath>
@@ -398,11 +398,6 @@
               <FileName>protocol.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Core\Src\protocol.c</FilePath>
-            </File>
-            <File>
-              <FileName>admittance.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\Core\Src\admittance.c</FilePath>
             </File>
             <File>
               <FileName>sensor_conversion.c</FileName>

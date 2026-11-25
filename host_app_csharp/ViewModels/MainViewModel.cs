@@ -64,7 +64,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     [ObservableProperty]
 
-    private bool _isInterpolationEnabled = false; // 开启多关节协同时间同步S型插补，保证各轴同步并抑制机械冲击
+    private bool _isInterpolationEnabled = true; // 开启多关节协同时间同步S型插补，保证各轴同步并抑制机械冲击
 
 
 
@@ -183,15 +183,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty]
 
     private bool _hasFault;
-
-    [ObservableProperty]
-    private bool _isFaultMaskEnabled = false;
-
-    [ObservableProperty]
-    private byte _faultMaskJoints = ProtocolConstants.JointMaskAll;
-
-    [ObservableProperty]
-    private string _faultMaskStatusText = "故障保护生效中 (未屏蔽)";
 
 
 
@@ -400,11 +391,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
             SaveForceToFlash
 
         );
-
-        if (SaveForceToFlash)
-        {
-            _worker.PostParamWrite(ProtocolConstants.ParamIdSaveToFlash, 1);
-        }
 
         ForceControlStatusText = $"已生效: 最大力 {MaxGripForceMn / 1000.0:F2}N, 刚度 {ForceStiffnessKp / 100.0:F2}N/°, 微触阈值 {ForceSensitivityMn / 1000.0:F2}N";
 
@@ -635,12 +621,17 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 {
 
                     for (int i = 0; i < Joints.Count; i++)
+
                     {
-                        double clamped = Math.Clamp(angles[i], Joints[i].MinAngle, Joints[i].MaxAngle);
-                        Joints[i].TargetAngleDeg = clamped;
-                        Joints[i].CurrentAngleDeg = clamped;
-                        Joints[i].InterpolatedAngleDeg = clamped;
+
+                        Joints[i].TargetAngleDeg = angles[i];
+
+                        Joints[i].CurrentAngleDeg = angles[i];
+
+                        Joints[i].InterpolatedAngleDeg = angles[i];
+
                         Joints[i].IsJointEnabled = false; // 上位机默认保持泄力/失能态
+
                     }
 
                 }
@@ -799,17 +790,17 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
         {
 
-            joint.MaxVelocityDegS = 45.0;
+            joint.MaxVelocityDegS = joint.IsWaveJoint ? 60.0 : 45.0;
 
-            joint.MaxAccelerationDegS2 = 90.0;
+            joint.MaxAccelerationDegS2 = joint.IsWaveJoint ? 120.0 : 90.0;
 
-            joint.InPositionToleranceDeg = joint.IsWaveJoint ? 2.5 : 3.0;
+            joint.InPositionToleranceDeg = joint.IsWaveJoint ? 1.5 : 3.0;
 
         }
 
         SaveJointLimitsToFile();
 
-        AddLog("CMD", "运动限速", "已将所有 5 关节运动限速与到位门限重置为默认值 (弯曲±3.0°, 侧摆±2.5°)");
+        AddLog("CMD", "运动限速", "已将所有 5 关节运动限速与到位门限重置为默认值 (弯曲±3.0°, 侧摆±1.5°)");
 
     }
 
@@ -821,7 +812,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
         // 1. 初始化 5 关节模型 (0..2 弯曲, 3..4 侧摆)
 
-        // 弯曲关节机械结构死区与到位门限设为 ±3.0°，侧摆设为 ±2.5°
+        // 弯曲关节机械结构死区与到位门限设为 ±3.0°，侧摆设为 ±1.5°
 
         Joints.Add(new JointState { Index = 0, Name = "J1 弯曲手指 1", IsWaveJoint = false, TargetAngleDeg = 0, InPositionToleranceDeg = 3.0 });
 
@@ -829,9 +820,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
         Joints.Add(new JointState { Index = 2, Name = "J3 弯曲手指 3", IsWaveJoint = false, TargetAngleDeg = 0, InPositionToleranceDeg = 3.0 });
 
-        Joints.Add(new JointState { Index = 3, Name = "J4 侧摆手指 4", IsWaveJoint = true, TargetAngleDeg = 0, InPositionToleranceDeg = 2.5 });
+        Joints.Add(new JointState { Index = 3, Name = "J4 侧摆手指 4", IsWaveJoint = true, TargetAngleDeg = 0, InPositionToleranceDeg = 1.5, MaxVelocityDegS = 60.0, MaxAccelerationDegS2 = 120.0 });
 
-        Joints.Add(new JointState { Index = 4, Name = "J5 侧摆手指 5", IsWaveJoint = true, TargetAngleDeg = 0, InPositionToleranceDeg = 2.5 });
+        Joints.Add(new JointState { Index = 4, Name = "J5 侧摆手指 5", IsWaveJoint = true, TargetAngleDeg = 0, InPositionToleranceDeg = 1.5, MaxVelocityDegS = 60.0, MaxAccelerationDegS2 = 120.0 });
 
         // 上电载入历史保存姿态，界面默认保持之前状态，电机全部默认为未使能/泄力状态
         LoadLastPoseFromFile();
@@ -922,9 +913,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
                     {
 
-                        // 仅在连接正常、设备无故障且当前关节处于闭环使能状态时才向底层硬件同步目标
+                        // 仅在连接正常时向底层硬件同步目标 (若设备处于故障或未使能态，自动清障使能无缝放行)
 
-                        if (!IsConnected || (SysStateRaw == 0xFF && !IsFaultMaskEnabled))
+                        if (!IsConnected)
 
                         {
 
@@ -934,10 +925,22 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
 
 
-                        if (AutoEnableOnTargetChange && (!joint.IsJointEnabled || SysStateRaw == 0x00))
+                        if (AutoEnableOnTargetChange && (!joint.IsJointEnabled || SysStateRaw == 0x00 || SysStateRaw == 0xFF))
+
                         {
+
                             joint.IsJointEnabled = true;
-                            _worker.PostSysCtrl(ProtocolConstants.SysCtrlEnable, (byte)(1 << joint.Index));
+
+                            if (SysStateRaw == 0xFF)
+
+                            {
+
+                                _worker.PostSysCtrl(ProtocolConstants.SysCtrlClearFault);
+
+                            }
+
+                            _worker.PostSysCtrl(ProtocolConstants.SysCtrlEnable, ProtocolConstants.JointMaskAll);
+
                         }
 
 
@@ -1199,13 +1202,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
             _worker.PostSysCtrl(ProtocolConstants.SysCtrlDisable, ProtocolConstants.JointMaskAll);
 
-            // 连接建立后自动读取下位机全套参数与霍尔绝对零位偏置，同步界面显示
-            Task.Run(async () =>
-            {
-                await Task.Delay(300);
-                ReadAllParams();
-            });
-
         }
 
 
@@ -1350,17 +1346,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
                 {
 
-                    if (!IsFaultMaskEnabled)
+                    for (int i = 0; i < Joints.Count; i++)
 
                     {
 
-                        for (int i = 0; i < Joints.Count; i++)
-
-                        {
-
-                            if (Joints[i].IsJointEnabled) Joints[i].IsJointEnabled = false;
-
-                        }
+                        if (Joints[i].IsJointEnabled) Joints[i].IsJointEnabled = false;
 
                     }
 
@@ -1450,20 +1440,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
                             {
                                 double unwrapped = UnwrapJointMagCounts(i, fb.MagEncodersRaw[i]);
                                 double diff = _isMagZeroCalibrated[i] ? (unwrapped - _calibMagRawOffsets[i]) : unwrapped;
-                                Joints[i].MagEncoderAngleDeg = (-diff / 65536.0) * 360.0; /* Bend direction inverted */
+                                Joints[i].MagEncoderAngleDeg = (diff / 65536.0) * 360.0;
                             }
                             else
                             {
-                                if (_isMagZeroCalibrated[i])
-                                {
-                                    short rawWave = unchecked((short)fb.MagEncodersRaw[i]);
-                                    short zeroWave = (short)_calibMagRawOffsets[i];
-                                    Joints[i].MagEncoderAngleDeg = (rawWave - zeroWave) / 100.0;
-                                }
-                                else
-                                {
-                                    Joints[i].MagEncoderAngleDeg = fb.MagEncodersDeg[i];
-                                }
+                                Joints[i].MagEncoderAngleDeg = fb.MagEncodersDeg[i];
                             }
 
                             Joints[i].MagEncoderRaw = fb.MagEncodersRaw[i];
@@ -1521,15 +1502,23 @@ public partial class MainViewModel : ObservableObject, IDisposable
                             if (firstSync || !Joints[i].IsJointEnabled)
 
                             {
-                                double clampedFb = Math.Clamp(fb.AnglesDeg[i], Joints[i].MinAngle, Joints[i].MaxAngle);
-                                Joints[i].TargetAngleDeg = clampedFb;
-                                Joints[i].InterpolatedAngleDeg = clampedFb;
+
+                                Joints[i].TargetAngleDeg = fb.AnglesDeg[i];
+
+                                Joints[i].InterpolatedAngleDeg = fb.AnglesDeg[i];
+
                                 Joints[i].CurrentVelocityDegS = 0.0;
+
                                 Joints[i].IsReached = true;
+
                                 Joints[i].TrackingErrorDeg = 0.0;
+
                                 _jointInTolTimestamps[i] = Environment.TickCount64;
-                                _lastCoordinatedTargets[i] = clampedFb;
+
+                                _lastCoordinatedTargets[i] = fb.AnglesDeg[i];
+
                                 anyDisabledSynced = true;
+
                             }
 
                         }
@@ -1650,8 +1639,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
             var joint = Joints[i];
 
-            bool isSystemLocked = (SysStateRaw == 0xFF && !IsFaultMaskEnabled);
-            if (!joint.IsJointEnabled || SysStateRaw == 0x00 || isSystemLocked)
+            if (!joint.IsJointEnabled || SysStateRaw == 0x00 || SysStateRaw == 0xFF)
 
             {
 
@@ -1916,7 +1904,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 {
 
                     double angle = IsInterpolationEnabled ? Joints[i].InterpolatedAngleDeg : Joints[i].TargetAngleDeg;
-                    angle = Math.Clamp(angle, Joints[i].MinAngle, Joints[i].MaxAngle);
+
                     targets[i] = (short)Math.Round(angle * 100.0);
 
                 }
@@ -1982,7 +1970,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
 
 
-                await Task.Delay(25, token); // 40Hz 定频更新
+                await Task.Delay(25, token).ConfigureAwait(false); // 40Hz 定频更新
 
             }
 
@@ -1996,14 +1984,24 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     {
 
-        if (!IsConnected)
-    {
-        for (int i = 0; i < Joints.Count; i++)
+        // 设备未连接、故障保护锁死或处于急停态时不驱动插补
+
+        if (!IsConnected || SysStateRaw == 0xFF)
+
         {
-            Joints[i].CurrentVelocityDegS = 0.0;
+
+            for (int i = 0; i < Joints.Count; i++)
+
+            {
+
+                Joints[i].CurrentVelocityDegS = 0.0;
+
+            }
+
+            return;
+
         }
-        return; 
-    }
+
 
 
         short[] targets = new short[5];
@@ -2173,38 +2171,62 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
 
                 var (nextPositions, nextVelocities) = _coordinatedPlanner.Step(dt);
+                bool allEnabledInDeadband = true;
 
                 for (int i = 0; i < 5; i++)
+
                 {
+
                     if (i < Joints.Count)
+
                     {
+
                         var joint = Joints[i];
+
                         if (joint.IsJointEnabled)
+
                         {
-                            if (_coordinatedPlanner.IsCompleted)
+                            double errToFinal = Math.Abs(targetPos[i] - joint.CurrentAngleDeg);
+                            if (errToFinal <= joint.InPositionToleranceDeg)
                             {
-                                // 协同规划总时间到达：平滑对齐最终期望目标并归零速度
+                                _jointTrajectoryDone[i] = true;
+                            }
+
+                            // 单指到了死区单指先停：直接锁存最终目标角，停止该指插补推进
+                            if (_jointTrajectoryDone[i])
+                            {
                                 joint.InterpolatedAngleDeg = targetPos[i];
                                 joint.CurrentVelocityDegS = 0.0;
-                                double errToFinal = Math.Abs(targetPos[i] - joint.CurrentAngleDeg);
-                                _jointTrajectoryDone[i] = (errToFinal <= joint.InPositionToleranceDeg);
                             }
                             else
                             {
-                                // 协同插补进行中：严格按主导轴时间归一化五次多项式同步步进，所有活动关节严格同起同停
                                 joint.InterpolatedAngleDeg = nextPositions[i];
                                 joint.CurrentVelocityDegS = nextVelocities[i];
-                                _jointTrajectoryDone[i] = false;
+                                allEnabledInDeadband = false;
                             }
+
                         }
+
                         else
+
                         {
+
                             joint.InterpolatedAngleDeg = joint.CurrentAngleDeg;
+
                             joint.CurrentVelocityDegS = 0.0;
+
                         }
 
                         targets[i] = (short)Math.Round(joint.InterpolatedAngleDeg * 100.0);
+
                     }
+
+                }
+
+                // 全手到了死区上位机停止插补
+                if (allEnabledInDeadband && !_coordinatedPlanner.IsCompleted)
+                {
+                    _coordinatedPlanner.Reset(targetPos);
                 }
 
             }
@@ -2356,7 +2378,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     {
 
-        if (!IsConnected || (SysStateRaw == 0xFF && !IsFaultMaskEnabled))
+        if (!IsConnected || SysStateRaw == 0xFF)
 
         {
 
@@ -2454,7 +2476,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     {
 
-        if (!IsConnected || (SysStateRaw == 0xFF && !IsFaultMaskEnabled))
+        if (!IsConnected || SysStateRaw == 0xFF)
 
         {
 
@@ -2610,12 +2632,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     {
 
-        if (joint == null || !IsConnected) return;
-        if (SysStateRaw == 0xFF && !IsFaultMaskEnabled)
-        {
-            AddLog("WARN", "安全保护", $"系统处于保护锁死态 (0xFF)，如需调试单个手指，请先开启【故障码屏蔽调试模式】");
-            return;
-        }
+        if (joint == null || !IsConnected || SysStateRaw == 0xFF) return;
 
         byte mask = (byte)(1 << joint.Index);
 
@@ -2772,39 +2789,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
 
     [RelayCommand]
-    
-    partial void OnIsFaultMaskEnabledChanged(bool value)
-    {
-        ApplyFaultMaskOverride(value);
-
-        // 调试模式下侧摆关节 (J4, J5) 允许扩展至 -20.0° 限位以供极限调试
-        for (int i = 3; i < 5 && i < Joints.Count; i++)
-        {
-            Joints[i].CustomMinAngle = value ? -20.0 : 0.0;
-        }
-    }
-
-    [RelayCommand]
-    public void ToggleFaultMask()
-    {
-        IsFaultMaskEnabled = !IsFaultMaskEnabled;
-    }
-
-    [RelayCommand]
-    public void ApplyFaultMaskOverride(bool enable)
-    {
-        _worker.PostFaultOverride(FaultMaskJoints, enable);
-        FaultMaskStatusText = enable ? "⚠️ 故障屏蔽调试模式中 (允许带故障测试单指)" : "故障保护生效中 (未屏蔽)";
-        if (enable)
-        {
-            AddLog("WARN", "调试模式", $"【故障码屏蔽调试已开启】已向主控下发故障屏蔽放行指令 (mask=0x{FaultMaskJoints:X2})，整条链路 (上位机-Master-Finger) 允许在硬件故障下独立使能并运行测试单个手指！");
-        }
-        else
-        {
-            AddLog("INFO", "调试模式", "【故障码屏蔽调试已关闭】恢复整机严格安全故障切断保护。");
-        }
-    }
-
     private void ClearFault()
     {
         _worker.PostSysCtrl(ProtocolConstants.SysCtrlClearFault);
@@ -2903,13 +2887,15 @@ public partial class MainViewModel : ObservableObject, IDisposable
     {
         IsCoolingDerateActive = report.DerateActive;
         DerateStatusText = report.DerateActive ? "⚠️ 散热部件异常，电机最大输出力矩降额 50% 保护中" : "正常输出 (未限矩)";
-        CoolingStatusText = report.DerateActive ? "⚠️ 散热部件故障 (风扇/水冷回路异常)" : "散热系统正常 (风扇/水冷回路正常)";
+        CoolingStatusText = "散热系统正常 (未接水冷部件)";
 
-        var currentKeys = new HashSet<(ushort Code, byte JointId)>();
+        var currentCodes = new HashSet<ushort>();
         foreach (var f in report.Faults)
         {
             if (f.Code == 0) continue;
-            currentKeys.Add((f.Code, f.JointId));
+            // 物理机型无水冷部件，屏蔽水冷故障
+            if (f.Code == ProtocolConstants.ErrCoolingSysFault || f.Code == ProtocolConstants.ErrFanNoSpeed) continue;
+            currentCodes.Add(f.Code);
 
             var existing = ActiveFaults.FirstOrDefault(x => x.Code == f.Code && x.JointId == f.JointId);
             if (existing != null)
@@ -2944,45 +2930,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
             }
         }
 
-        // 移除下位机已恢复不再上报的故障 (若实时遥测字中仍锁存该故障，以锁存为准不予移除，防止刷新时误清空)
+        // 移除下位机已恢复不再上报的故障
         for (int i = ActiveFaults.Count - 1; i >= 0; i--)
         {
-            var f = ActiveFaults[i];
-            if (!currentKeys.Contains((f.Code, f.JointId)))
+            if (!currentCodes.Contains(ActiveFaults[i].Code))
             {
-                bool stillInTelemetry = false;
-                if (LatestFeedback != null && LatestFeedback.HasFault)
-                {
-                    if (f.Code == ProtocolConstants.FaultMotorStallOverload && f.JointId >= 1 && f.JointId <= 5)
-                    {
-                        stillInTelemetry = (LatestFeedback.ErrCode & (1 << (1 + f.JointId))) != 0;
-                    }
-                    else if (f.Code == ProtocolConstants.FaultStrainOpenShort)
-                    {
-                        stillInTelemetry = LatestFeedback.IsStrainSensorFault;
-                    }
-                    else if (f.Code == ProtocolConstants.ErrCoolingSysFault)
-                    {
-                        stillInTelemetry = LatestFeedback.IsOverTemperature;
-                    }
-                    else if (f.Code == ProtocolConstants.ErrHwEmergencyStop)
-                    {
-                        stillInTelemetry = LatestFeedback.IsEstopActive;
-                    }
-                    else if (f.Code == ProtocolConstants.FaultJointPosOverlimit)
-                    {
-                        stillInTelemetry = LatestFeedback.IsTargetOutOfRange;
-                    }
-                    else if (f.Code == ProtocolConstants.FaultBusVoltageAbnormal)
-                    {
-                        stillInTelemetry = LatestFeedback.IsBusOverVoltage || LatestFeedback.IsBusUnderVoltage;
-                    }
-                }
-
-                if (!stillInTelemetry)
-                {
-                    ActiveFaults.RemoveAt(i);
-                }
+                ActiveFaults.RemoveAt(i);
             }
         }
 
@@ -2991,33 +2944,19 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     private FaultItemModel CreateFaultItem(ushort code, byte level, byte jointId, uint timestamp)
     {
-        byte jNum = (byte)(jointId >= 0x10 ? (jointId >> 4) : jointId);
-        byte subCh = (byte)(jointId >= 0x10 ? (jointId & 0x0F) : 0);
-
-        string targetStr = "整机/主控";
-        if (jNum > 0)
-        {
-            if (subCh == 1)
-                targetStr = $"关节 J{jNum}-S1 (主受力)";
-            else if (subCh == 2)
-                targetStr = $"关节 J{jNum}-S2 (副偏载)";
-            else
-                targetStr = $"关节 J{jNum}";
-        }
-
         var item = new FaultItemModel
         {
             Code = code,
             CodeHex = $"0x{code:X4}",
             JointId = jointId,
-            TargetJoint = targetStr,
+            TargetJoint = jointId > 0 ? $"关节 J{jointId}" : "整机/主控",
             TriggerTime = DateTime.Now
         };
 
         switch (code)
         {
             case ProtocolConstants.FaultHallOpenCircuit:
-
+            case ProtocolConstants.ErrHallDisconnect:
                 item.RequirementId = "FRSAF004";
                 item.Name = $"J{jointId} 霍尔传感器断线/采样跳变异常";
                 item.Category = "传感器故障";
@@ -3028,19 +2967,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 item.IsClearable = true;
                 item.ActionTaken = $"已切断 J{jointId} 驱动输出，其余健康关节正常运转";
                 item.Description = "实时监测霍尔编码器信号，出现信号丢失、数据跳变异常立即保护";
-                break;
-
-            case ProtocolConstants.FaultJointPosOverlimit:
-                item.RequirementId = "FRSAF008";
-                item.Name = jointId > 0 ? $"J{jointId} 关节软限位超程报警" : "整机/关节目标位置超限";
-                item.Category = "运动限位保护";
-                item.Level = "严重致命 (P0)";
-                item.LevelBadgeBg = "#FEE2E2";
-                item.LevelBadgeFg = "#DC2626";
-                item.IsFatal = true;
-                item.IsClearable = true;
-                item.ActionTaken = jointId > 0 ? $"已限制 J{jointId} 驱动输出，退回安全限位内可恢复" : "拒绝超限控制指令，维持当前姿态";
-                item.Description = "目标控制角度超出设定的安全运动限位区间";
                 break;
 
             case ProtocolConstants.FaultHallZeroOffset:
@@ -3058,10 +2984,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
             case ProtocolConstants.FaultStrainOpenShort:
                 item.RequirementId = "FRSAF005";
-                string sideDesc = subCh == 1 ? $"J{jNum}-S1 主受力应变片 (指腹)" :
-                                  subCh == 2 ? $"J{jNum}-S2 副偏载应变片 (指侧)" :
-                                  (jNum > 0 ? $"J{jNum} 应变片" : "应变片");
-                item.Name = $"{sideDesc}断线/短路";
+                item.Name = $"J{jointId} 应变片力传感器断线/短路";
                 item.Category = "力传感故障";
                 item.Level = "非严重故障 (P1)";
                 item.LevelBadgeBg = "#FEF3C7";
@@ -3069,16 +2992,13 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 item.IsFatal = false;
                 item.IsClearable = true;
                 item.ActionTaken = SelectedStrainFaultPolicy == 1 ? "保持当前顺应力控继续运行" : "已退出顺应力控模式，退回位置控制";
-                item.Description = $"监测到 {sideDesc} 采集通道异常，电桥断路或轨饱和";
+                item.Description = "监测应变片采集通道状态，出现断线或短路异常，可配置退出力控";
                 break;
 
             case ProtocolConstants.FaultStrainZeroDrift:
             case ProtocolConstants.ErrStrainSaturate:
                 item.RequirementId = "FRSAF005";
-                string sideDescSat = subCh == 1 ? $"J{jNum}-S1 (指腹)" :
-                                     subCh == 2 ? $"J{jNum}-S2 (指侧)" :
-                                     $"J{jNum}";
-                item.Name = $"{sideDescSat} 应变片采集饱和/零点漂移";
+                item.Name = $"J{jointId} 应变片采集饱和/零点漂移";
                 item.Category = "力传感警告";
                 item.Level = "非严重告警 (P2)";
                 item.LevelBadgeBg = "#FEF3C7";
@@ -3086,7 +3006,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 item.IsFatal = false;
                 item.IsClearable = true;
                 item.ActionTaken = "力控数据饱和滤波限制，可清除非严重限制恢复转动";
-                item.Description = $"监测到 {sideDescSat} 采样溢出或零位漂移，识别力传感异常";
+                item.Description = "监测采样溢出或零位漂移，识别力传感异常";
                 break;
 
             case ProtocolConstants.ErrFanNoSpeed:
@@ -3177,61 +3097,50 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     private void SyncTelemetryFaults(HandStatusFeedback fb)
     {
-        // 遥测状态持久同步与自愈机制：
-        // 当底层遥测字指示故障时，确保纳入 ActiveFaults 并持久显示；
-        // 当底层监控到恢复并上报正常 (Bit=0)，或收到清错指令后，上位机再安全解除
-        void EnsureFault(ushort code, byte level, byte jointId, string reqId, bool condition)
+        // 1. 遥测状态自愈联动：当底层遥测字已无应变片或超温故障，且对应项为遥测兜底项时，及时从活跃列表中解除
+        if (!fb.IsStrainSensorFault)
         {
-            var existing = ActiveFaults.FirstOrDefault(x => x.Code == code && x.JointId == jointId);
-            if (condition)
+            var fallbackStrain = ActiveFaults.FirstOrDefault(x => x.RequirementId == "FRSAF005" && x.Code == ProtocolConstants.FaultStrainOpenShort);
+            if (fallbackStrain != null)
             {
-                if (existing == null)
-                {
-                    var item = CreateFaultItem(code, level, jointId, (uint)Environment.TickCount);
-                    if (_clearedNonFatalFaultCodes.Contains(code) && !item.IsFatal)
-                    {
-                        item.IsCleared = true;
-                        item.StatusText = "🟡 已清除非严重限制 (手转动已放行，保留错误码)";
-                        item.StatusColor = "#D97706";
-                    }
-                    ActiveFaults.Add(item);
-                    UpdateFaultCounters();
-                }
-            }
-            else
-            {
-                if (existing != null)
-                {
-                    ActiveFaults.Remove(existing);
-                    UpdateFaultCounters();
-                }
+                ActiveFaults.Remove(fallbackStrain);
+                UpdateFaultCounters();
             }
         }
 
-        // 1. 关节堵转过流 (J1~J5)
-        EnsureFault(ProtocolConstants.FaultMotorStallOverload, 0, 1, "FRSAF008", fb.IsJoint0OverCurrent);
-        EnsureFault(ProtocolConstants.FaultMotorStallOverload, 0, 2, "FRSAF008", fb.IsJoint1OverCurrent);
-        EnsureFault(ProtocolConstants.FaultMotorStallOverload, 0, 3, "FRSAF008", fb.IsJoint2OverCurrent);
-        EnsureFault(ProtocolConstants.FaultMotorStallOverload, 0, 4, "FRSAF008", fb.IsJoint3OverCurrent);
-        EnsureFault(ProtocolConstants.FaultMotorStallOverload, 0, 5, "FRSAF008", fb.IsJoint4OverCurrent);
+        if (!fb.IsOverTemperature)
+        {
+            var fallbackTemp = ActiveFaults.FirstOrDefault(x => x.RequirementId == "FRSAF006" && x.Code == ProtocolConstants.ErrCoolingSysFault);
+            if (fallbackTemp != null)
+            {
+                ActiveFaults.Remove(fallbackTemp);
+                UpdateFaultCounters();
+            }
+        }
 
-        // 2. 应变片传感器故障
-        EnsureFault(ProtocolConstants.FaultStrainOpenShort, 1, 0, "FRSAF005", fb.IsStrainSensorFault);
+        // 2. 若 ActiveFaults 已由 CMD_FAULT_LIST_REPORT (0x13) 精确维护，以底层主控权威列表为准，杜绝二次盲目合成与同码冲突
+        if (ActiveFaults.Count > 0)
+        {
+            return;
+        }
 
-        // 3. 散热/超温故障
-        EnsureFault(ProtocolConstants.ErrCoolingSysFault, 1, 0, "FRSAF006", fb.IsOverTemperature);
+        // 3. 仅在底层尚未回传 0x13 多故障列表且遥测字明确报出特定故障时，做单包基础兜底
+        if (fb.IsStrainSensorFault && !ActiveFaults.Any(x => x.RequirementId == "FRSAF005"))
+        {
+            // 使用标准的 0x0103 (FaultStrainOpenShort) 映射应变片故障，杜绝 0x0402 同码冲突
+            var item = CreateFaultItem(ProtocolConstants.FaultStrainOpenShort, 1, 1, (uint)Environment.TickCount);
+            if (_clearedNonFatalFaultCodes.Contains(item.Code))
+            {
+                item.IsCleared = true;
+                item.StatusText = "🟡 已清除非严重限制 (手转动已放行，保留错误码)";
+                item.StatusColor = "#D97706";
+            }
+            ActiveFaults.Add(item);
+            UpdateFaultCounters();
+        }
 
-        // 4. 急停锁止保护
-        EnsureFault(ProtocolConstants.ErrHwEmergencyStop, 0, 0, "FRSAF007", fb.IsEstopActive);
-
-        // 5. 目标超出限位
-        EnsureFault(ProtocolConstants.FaultJointPosOverlimit, 0, 0, "FRSAF008", fb.IsTargetOutOfRange);
-
-        // 6. 母线电压异常
-        EnsureFault(ProtocolConstants.FaultBusVoltageAbnormal, 1, 0, "FRSAF008", fb.IsBusOverVoltage || fb.IsBusUnderVoltage);
-
-        // 7. USB 离线超时
-        EnsureFault(ProtocolConstants.ErrUsbTimeout, 1, 0, "FRSAF007", fb.IsUsbTimeout);
+        // 物理机型未连接水冷系统，屏蔽水冷假报警 (FRSAF006)
+        // if (fb.IsOverTemperature && !ActiveFaults.Any(x => x.RequirementId == "FRSAF006"))
     }
 
     private void UpdateFaultCounters()
@@ -3242,14 +3151,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
         if (ActiveFaultCount == 0)
         {
-            if (LatestFeedback != null && LatestFeedback.HasFault)
-            {
-                FaultOverviewSummary = $"检测到底层遥测报警 [{LatestFeedback.ErrCodeHex}]，系统处于故障保护中！";
-            }
-            else
-            {
-                FaultOverviewSummary = "系统运行正常，无活跃故障";
-            }
+            FaultOverviewSummary = "系统运行正常，无活跃故障";
         }
         else if (FatalFaultCount > 0)
         {
@@ -3337,40 +3239,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
 
 
-    private void CalibrateJointMagZero(int i)
-    {
-        if (i < 0 || i >= Joints.Count) return;
-
-        if (i < 3)
-        {
-            ushort rawVal = (LatestFeedback != null && i < LatestFeedback.MagEncodersRaw.Length)
-                ? LatestFeedback.MagEncodersRaw[i]
-                : (LatestRawDebug != null && i < LatestRawDebug.RawHall.Length ? LatestRawDebug.RawHall[i] : (ushort)0);
-            double unwrapped = (rawVal > 32768) ? (rawVal - 65536.0) : rawVal;
-            _unwrappedMagCounts[i] = unwrapped;
-            _prevMagRawSample[i] = rawVal;
-            _magUnwrapInited[i] = true;
-            _calibMagRawOffsets[i] = unwrapped;
-
-            // ʵ�ʱ��� (0��)���Ե�ǰƽչλ����Ϊ0�Ȳ��̻���С��Flash
-            ushort flashOffset = rawVal;
-            byte paramId = (byte)(ProtocolConstants.ParamIdHallZeroJ1 + i);
-            _worker.PostParamWrite(paramId, flashOffset);
-            _worker.PostParamWrite(ProtocolConstants.ParamIdSaveToFlash, 1);
-        }
-        else
-        {
-            _calibMagRawOffsets[i] = (LatestFeedback != null && i < LatestFeedback.MagEncodersRaw.Length)
-                ? LatestFeedback.MagEncodersRaw[i]
-                : (LatestRawDebug != null && i < LatestRawDebug.RawHall.Length ? unchecked((short)LatestRawDebug.RawHall[i]) : 0);
-        }
-        _isMagZeroCalibrated[i] = true;
-        Joints[i].TargetAngleDeg = 0;
-        Joints[i].InterpolatedAngleDeg = 0;
-        Joints[i].CurrentAngleDeg = 0;
-        Joints[i].MagEncoderAngleDeg = 0;
-    }
-
     [RelayCommand]
 
     private void ZeroCalibAll()
@@ -3379,23 +3247,19 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
         for (int i = 0; i < 5 && i < Joints.Count; i++)
         {
-            CalibrateJointMagZero(i);
+            _magUnwrapInited[i] = false;
+            _unwrappedMagCounts[i] = 0;
+            _calibMagRawOffsets[i] = 0;
+            _isMagZeroCalibrated[i] = true;
+            Joints[i].TargetAngleDeg = 0;
+            Joints[i].InterpolatedAngleDeg = 0;
+            Joints[i].CurrentAngleDeg = 0;
+            Joints[i].MagEncoderAngleDeg = 0;
         }
 
         _worker.PostZeroCalib(0);
 
         AddLog("CMD", "标定指令", "下发【全手广播绝对零位标定 (0x00)】命令");
-
-        // 延迟 500ms 重新查询下位机 Flash 零偏参数，同步更新界面数值
-        Task.Run(async () =>
-        {
-            await Task.Delay(500);
-            _worker.PostParamRead(ProtocolConstants.ParamIdHallZeroJ1);
-            _worker.PostParamRead(ProtocolConstants.ParamIdHallZeroJ2);
-            _worker.PostParamRead(ProtocolConstants.ParamIdHallZeroJ3);
-            _worker.PostParamRead(ProtocolConstants.ParamIdHallZeroJ4);
-            _worker.PostParamRead(ProtocolConstants.ParamIdHallZeroJ5);
-        });
 
     }
 
@@ -3411,80 +3275,20 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
         if (index >= 0 && index < Joints.Count)
         {
-            CalibrateJointMagZero(index);
+            _magUnwrapInited[index] = false;
+            _unwrappedMagCounts[index] = 0;
+            _calibMagRawOffsets[index] = 0;
+            _isMagZeroCalibrated[index] = true;
+            Joints[index].TargetAngleDeg = 0;
+            Joints[index].InterpolatedAngleDeg = 0;
+            Joints[index].CurrentAngleDeg = 0;
+            Joints[index].MagEncoderAngleDeg = 0;
         }
 
         _worker.PostZeroCalib(nodeId);
 
         AddLog("CMD", "标定指令", $"下发【关节 J{nodeId} 独立绝对零位标定】命令");
 
-        Task.Run(async () =>
-        {
-            await Task.Delay(500);
-            if (nodeId >= 1 && nodeId <= 5)
-            {
-                byte paramId = (byte)(ProtocolConstants.ParamIdHallZeroJ1 + (nodeId - 1));
-                _worker.PostParamRead(paramId);
-            }
-        });
-
-    }
-
-    private void CalibrateJointMagLimit140(int i)
-    {
-        if (i < 0 || i >= Joints.Count) return;
-
-        if (i < 3)
-        {
-            ushort rawVal = (LatestFeedback != null && i < LatestFeedback.MagEncodersRaw.Length)
-                ? LatestFeedback.MagEncodersRaw[i]
-                : (LatestRawDebug != null && i < LatestRawDebug.RawHall.Length ? LatestRawDebug.RawHall[i] : (ushort)0);
-            double unwrapped = (rawVal > 32768) ? (rawVal - 65536.0) : rawVal;
-            _unwrappedMagCounts[i] = unwrapped;
-            _prevMagRawSample[i] = rawVal;
-            _magUnwrapInited[i] = true;
-
-            const double counts140 = (140.0 / 360.0) * 65536.0;
-            double zeroOffset = unwrapped + counts140; /* 140 deg limit with inverted direction */
-            _calibMagRawOffsets[i] = zeroOffset;
-
-            ushort flashOffset = (ushort)(((int)Math.Round(rawVal + counts140)) & 0xFFFF);
-            byte paramId = (byte)(ProtocolConstants.ParamIdHallZeroJ1 + i);
-            _worker.PostParamWrite(paramId, flashOffset);
-            _worker.PostParamWrite(ProtocolConstants.ParamIdSaveToFlash, 1);
-        }
-        else
-        {
-            _calibMagRawOffsets[i] = (LatestFeedback != null && i < LatestFeedback.MagEncodersRaw.Length)
-                ? LatestFeedback.MagEncodersRaw[i]
-                : (LatestRawDebug != null && i < LatestRawDebug.RawHall.Length ? unchecked((short)LatestRawDebug.RawHall[i]) : 0);
-        }
-        _isMagZeroCalibrated[i] = true;
-        Joints[i].TargetAngleDeg = 140.0;
-        Joints[i].InterpolatedAngleDeg = 140.0;
-        Joints[i].CurrentAngleDeg = 140.0;
-        Joints[i].MagEncoderAngleDeg = 140.0;
-    }
-
-    [RelayCommand]
-    private void ZeroCalibJoint140(int index)
-    {
-        byte nodeId = (byte)(index + 1);
-        if (index >= 0 && index < Joints.Count)
-        {
-            CalibrateJointMagLimit140(index);
-        }
-        AddLog("CMD", "标定指令", $"下发【关节 J{nodeId} 140° 机械外限位标定并固化 Flash】命令");
-
-        Task.Run(async () =>
-        {
-            await Task.Delay(500);
-            if (nodeId >= 1 && nodeId <= 5)
-            {
-                byte paramId = (byte)(ProtocolConstants.ParamIdHallZeroJ1 + (nodeId - 1));
-                _worker.PostParamRead(paramId);
-            }
-        });
     }
 
 
@@ -3507,7 +3311,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
 
 
-        if (SysStateRaw == 0xFF && !IsFaultMaskEnabled)
+        if (SysStateRaw == 0xFF)
 
         {
 
@@ -3545,7 +3349,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
 
 
-        if ((hasDisabledJoint || SysStateRaw == 0x00) && !IsFaultMaskEnabled)
+        if (hasDisabledJoint || SysStateRaw == 0x00)
 
         {
 
@@ -3693,47 +3497,35 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
 
 
-                    if (Application.Current?.Dispatcher != null)
+                    _ = Application.Current?.Dispatcher?.InvokeAsync(() =>
 
                     {
 
-                        await Application.Current.Dispatcher.InvokeAsync(() =>
+                        for (int i = 0; i < 3; i++) // J1~J3 弯曲
 
                         {
 
-                            for (int i = 0; i < 3; i++) // J1~J3 弯曲
+                            if (AutoBendFingerTarget == 0 || AutoBendFingerTarget == (i + 1))
 
                             {
 
-                                if (AutoBendFingerTarget == 0 || AutoBendFingerTarget == (i + 1))
-
-                                {
-
-                                    Joints[i].TargetAngleDeg = roundedAngle;
-
-                                }
+                                Joints[i].TargetAngleDeg = roundedAngle;
 
                             }
 
-                        });
+                        }
 
-                    }
+                    });
 
 
 
-                    if (!IsInterpolationEnabled)
-
-                    {
-
-                        SyncTargetsToWorker();
-
-                    }
+                    SyncTargetsToWorker();
 
                 }
 
 
 
-                await Task.Delay(25, token); // 40Hz 控制更新节拍
+                await Task.Delay(25, token).ConfigureAwait(false); // 40Hz 控制更新节拍
 
             }
 
@@ -3819,49 +3611,29 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
 
 
-                    if (Application.Current?.Dispatcher != null)
+                    _ = Application.Current?.Dispatcher?.InvokeAsync(() =>
 
                     {
 
-                        await Application.Current.Dispatcher.InvokeAsync(() =>
+                        CurrentSequenceStepIndex = step.StepIndex;
 
-                        {
+                        _currentStepSpeedFactor = Math.Clamp(step.Speed / 100.0, 0.1, 2.0);
 
-                            CurrentSequenceStepIndex = step.StepIndex;
+                        Joints[0].TargetAngleDeg = step.AngleJ1;
 
-                            _currentStepSpeedFactor = Math.Clamp(step.Speed / 100.0, 0.1, 2.0);
+                        Joints[1].TargetAngleDeg = step.AngleJ2;
 
-                            Joints[0].TargetAngleDeg = step.AngleJ1;
+                        Joints[2].TargetAngleDeg = step.AngleJ3;
 
-                            Joints[1].TargetAngleDeg = step.AngleJ2;
+                        Joints[3].TargetAngleDeg = step.AngleJ4;
 
-                            Joints[2].TargetAngleDeg = step.AngleJ3;
+                        Joints[4].TargetAngleDeg = step.AngleJ5;
 
-                            Joints[3].TargetAngleDeg = step.AngleJ4;
+                        Joints[0].MidTargetAngleDeg = step.MidJ1;
+                        Joints[1].MidTargetAngleDeg = step.MidJ2;
+                        Joints[2].MidTargetAngleDeg = step.MidJ3;
 
-                            Joints[4].TargetAngleDeg = step.AngleJ5;
-
-                            Joints[0].MidTargetAngleDeg = step.MidJ1;
-                            Joints[1].MidTargetAngleDeg = step.MidJ2;
-                            Joints[2].MidTargetAngleDeg = step.MidJ3;
-
-                            for (int i = 0; i < Joints.Count; i++)
-
-                            {
-
-                                if (Joints[i].IsJointEnabled && Math.Abs(Joints[i].TargetAngleDeg - Joints[i].CurrentAngleDeg) > Joints[i].InPositionToleranceDeg)
-
-                                {
-
-                                    Joints[i].IsReached = false;
-
-                                }
-
-                            }
-
-                        });
-
-                    }
+                    });
 
 
 
@@ -3873,73 +3645,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
                     }
 
-                    else
+                    if (IsInterpolationEnabled)
 
                     {
 
-                        // 显式触发协同规划，确保 Planner 的 IsCompleted 立即重置为 false，并以统一同步时间基准规划所有关节五次多项式轨迹
-
-                        lock (_plannerLock)
-
-                        {
-
-                            double[] curPos = new double[5];
-
-                            double[] tgtPos = new double[5];
-
-                            double[] maxV = new double[5];
-
-                            double[] maxA = new double[5];
-
-                            for (int i = 0; i < 5 && i < Joints.Count; i++)
-
-                            {
-
-                                var joint = Joints[i];
-
-                                if (joint.IsJointEnabled)
-
-                                {
-
-                                    curPos[i] = joint.InterpolatedAngleDeg;
-
-                                    tgtPos[i] = Math.Clamp(joint.TargetAngleDeg, joint.MinAngle, joint.MaxAngle);
-
-                                    maxV[i] = Math.Max(5.0, joint.MaxVelocityDegS);
-
-                                    maxA[i] = Math.Max(10.0, joint.MaxAccelerationDegS2);
-
-                                }
-
-                                else
-
-                                {
-
-                                    curPos[i] = joint.CurrentAngleDeg;
-
-                                    tgtPos[i] = joint.CurrentAngleDeg;
-
-                                    maxV[i] = 45.0;
-
-                                    maxA[i] = 90.0;
-
-                                }
-
-                                _lastCoordinatedTargets[i] = tgtPos[i];
-
-                            }
-
-                            _coordinatedPlanner.Plan(curPos, tgtPos, maxV, maxA, _currentStepSpeedFactor);
-
-                            _isCoordinatedPlannerInit = true;
-
-                        }
-
-
-
-                        // 协同插补模式：等待多关节严格同步运行到达目标姿态 (根据规划时间 + 2.0s 安全余量)
-
-                        double expectedDuration = _coordinatedPlanner.TotalDuration;
+                        // 协同插补模式：等待多关节严格同步运行到达目标姿态 (超时 10 秒防护)
 
                         var waitWatch = Stopwatch.StartNew();
 
@@ -3947,9 +3657,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
                         {
 
-                            await Task.Delay(20, token);
+                            await Task.Delay(20, token).ConfigureAwait(false);
 
-                            if (waitWatch.Elapsed.TotalSeconds > Math.Max(10.0, expectedDuration + 2.0)) break;
+                            if (waitWatch.Elapsed.TotalSeconds > 10.0) break;
 
                         }
 
@@ -3995,16 +3705,13 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
                         {
 
-                            var unreachedList = Joints.Where(j => j.IsJointEnabled && !j.IsReached)
-                                                      .Select(j => $"{j.Name}(误差:{j.TrackingErrorDeg:F1}°,门限:±{j.InPositionToleranceDeg:F1}°)");
-                            string unreachedDetail = string.Join("; ", unreachedList);
-                            AddLog("WARN", "动作序列", $"第 {step.StepIndex} 步动作超时 (部分关节未达容差: {unreachedDetail})，自动继续后续步骤");
+                            AddLog("WARN", "动作序列", $"第 {step.StepIndex} 步动作超时 (部分关节未能达到目标容差内)，自动继续后续步骤");
 
                             break;
 
                         }
 
-                        await Task.Delay(25, token);
+                        await Task.Delay(25, token).ConfigureAwait(false);
 
                     }
 
@@ -4016,7 +3723,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
                     {
 
-                        await Task.Delay(step.DelayMs, token);
+                        await Task.Delay(step.DelayMs, token).ConfigureAwait(false);
 
                     }
 
@@ -4514,9 +4221,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public ObservableCollection<NodeVersionItemModel> DeviceNodesVersionList { get; } = new();
 
     // 1. 运动参数 (Motion Parameters)
-    [ObservableProperty] private int _bendLimitMin = 0;       // 弯曲关节最小限位 (-33.00°)
-    [ObservableProperty] private int _bendLimitMax = 14000;        // 弯曲关节最大限位 (75.00°)
-    [ObservableProperty] private int _waveLimitMin = 0;       // 侧摆关节最小限位 (-40.00°)
+    [ObservableProperty] private int _bendLimitMin = -4000;       // 弯曲关节最小限位 (-40.00°)
+    [ObservableProperty] private int _bendLimitMax = 9000;        // 弯曲关节最大限位 (90.00°)
+    [ObservableProperty] private int _waveLimitMin = -4000;       // 侧摆关节最小限位 (-40.00°)
     [ObservableProperty] private int _waveLimitMax = 9000;        // 侧摆关节最大限位 (90.00°)
     [ObservableProperty] private int _bendMaxVelocity = 1000000;  // 弯曲关节最大速度 (pulse/s)
     [ObservableProperty] private int _wavePidKp = 120;            // 侧摆电机位置 PID Kp (0.01)
@@ -4537,35 +4244,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    partial void OnWaveLimitMinChanged(int value)
-    {
-        for (int i = 3; i < 5 && i < Joints.Count; i++)
-        {
-            Joints[i].CustomMinAngle = value / 100.0;
-        }
-    }
-
-    partial void OnWaveLimitMaxChanged(int value)
-    {
-        for (int i = 3; i < 5 && i < Joints.Count; i++)
-        {
-            Joints[i].CustomMaxAngle = value / 100.0;
-        }
-    }
-
     // 2. 力控参数 (Force Parameters)
     [ObservableProperty] private int _forceLimitAll = 5000;   // 全局夹持力上限 (mN)
     [ObservableProperty] private int _forceKpAll = 100;       // 全局力控刚度 (0.01 N/°)
     [ObservableProperty] private int _forceSensAll = 50;      // 微力接触灵敏度 (mN)
-
-    // 2.1 导纳控制参数 (Admittance Parameters)
-    [ObservableProperty] private int _forceDampAll = 500;     // 虚拟阻尼 B (0.0001 N·s/deg, 500 = 0.05 N·s/deg)
-    [ObservableProperty] private int _forceMassAll = 2000;    // 虚拟质量 M (1e-6 N·s²/deg, 2000 = 0.002 N·s²/deg)
-    [ObservableProperty] private bool _admEnable = true;      // 导纳柔顺使能
-    [ObservableProperty] private int _admMaxOffsetDeg = 15;   // 最大柔顺退让角 (deg)
-    [ObservableProperty] private double _j1AdmOffsetDeg;      // J1 导纳退让角 (deg)
-    [ObservableProperty] private double _j2AdmOffsetDeg;      // J2 导纳退让角 (deg)
-    [ObservableProperty] private double _j3AdmOffsetDeg;      // J3 导纳退让角 (deg)
 
     // 3. 应变片标定参数 (Strain Gauge Calibration: 上电 DAC 拉低补偿 + 100 次采样基准值只读显示 & 力标定系数 Scale)
     [ObservableProperty] private int _strainZeroOffset = 2048;   // 兼容旧字段: 应变片零点基线 (count)
@@ -4637,7 +4319,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     [ObservableProperty] private string _derateStatusText = "正常输出 (未限矩)";
 
-    [ObservableProperty] private string _coolingStatusText = "散热系统正常 (风扇/水冷回路正常)";
+    [ObservableProperty] private string _coolingStatusText = "散热系统正常 (未接水冷部件)";
 
     [ObservableProperty] private int _selectedStrainFaultPolicy = 0; // 0: 退出顺应力控, 1: 保持当前力控 (FRSAF005)
 
@@ -4861,25 +4543,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     {
 
-        if (SelectedCalibType == 1) // 霍尔 140° 机械外限位标定
-        {
-            if (SelectedCalibNode == 0)
-            {
-                for (int i = 0; i < 3 && i < Joints.Count; i++)
-                {
-                    CalibrateJointMagLimit140(i);
-                }
-            }
-            else if (SelectedCalibNode >= 1 && SelectedCalibNode <= 3)
-            {
-                CalibrateJointMagLimit140(SelectedCalibNode - 1);
-            }
-            CalibStatusText = $"已执行 140° 机械外限位标定并写入 Flash, 目标节点: {SelectedCalibNode}";
-            AddLog("INFO", "标定指令", CalibStatusText);
-            return;
-        }
-
-        byte cType = (byte)(SelectedCalibType == 2 ? ProtocolConstants.CalibTypeStrainTare : ProtocolConstants.CalibTypeHallZero);
+        byte cType = (byte)(SelectedCalibType == 1 ? ProtocolConstants.CalibTypeStrainTare : ProtocolConstants.CalibTypeHallZero);
 
         if (cType == ProtocolConstants.CalibTypeHallZero)
         {
@@ -4887,7 +4551,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
             {
                 for (int i = 0; i < 5 && i < Joints.Count; i++)
                 {
-                    CalibrateJointMagZero(i);
+                    _magUnwrapInited[i] = false;
+                    _unwrappedMagCounts[i] = 0;
+                    _calibMagRawOffsets[i] = 0;
+                    _isMagZeroCalibrated[i] = true;
+                    Joints[i].MagEncoderAngleDeg = 0;
                 }
             }
             else if (SelectedCalibNode >= 1 && SelectedCalibNode <= 5)
@@ -4895,7 +4563,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 int idx = SelectedCalibNode - 1;
                 if (idx < Joints.Count)
                 {
-                    CalibrateJointMagZero(idx);
+                    _magUnwrapInited[idx] = false;
+                    _unwrappedMagCounts[idx] = 0;
+                    _calibMagRawOffsets[idx] = 0;
+                    _isMagZeroCalibrated[idx] = true;
+                    Joints[idx].MagEncoderAngleDeg = 0;
                 }
             }
         }
@@ -4934,27 +4606,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
         CalibStatusText = $"已下发标定指令: {(cType == 1 ? "应变片去皮Tare" : "霍尔机械标零")}, 目标节点: {SelectedCalibNode}";
 
         AddLog("INFO", "标定指令", CalibStatusText);
-
-        if (cType == ProtocolConstants.CalibTypeHallZero)
-        {
-            Task.Run(async () =>
-            {
-                await Task.Delay(500);
-                if (SelectedCalibNode == 0)
-                {
-                    _worker.PostParamRead(ProtocolConstants.ParamIdHallZeroJ1);
-                    _worker.PostParamRead(ProtocolConstants.ParamIdHallZeroJ2);
-                    _worker.PostParamRead(ProtocolConstants.ParamIdHallZeroJ3);
-                    _worker.PostParamRead(ProtocolConstants.ParamIdHallZeroJ4);
-                    _worker.PostParamRead(ProtocolConstants.ParamIdHallZeroJ5);
-                }
-                else if (SelectedCalibNode >= 1 && SelectedCalibNode <= 5)
-                {
-                    byte paramId = (byte)(ProtocolConstants.ParamIdHallZeroJ1 + (SelectedCalibNode - 1));
-                    _worker.PostParamRead(paramId);
-                }
-            });
-        }
 
     }
 
@@ -5030,10 +4681,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _worker.PostParamRead(ProtocolConstants.ParamIdForceLimitAll);
         _worker.PostParamRead(ProtocolConstants.ParamIdForceKpAll);
         _worker.PostParamRead(ProtocolConstants.ParamIdForceSensAll);
-        _worker.PostParamRead(ProtocolConstants.ParamIdForceDampAll);
-        _worker.PostParamRead(ProtocolConstants.ParamIdForceMassAll);
-        _worker.PostParamRead(ProtocolConstants.ParamIdAdmEnable);
-        _worker.PostParamRead(ProtocolConstants.ParamIdAdmMaxOffset);
 
         _worker.PostParamRead(ProtocolConstants.ParamIdStrainScale);
         ReadStrainCalibBaselines();
@@ -5191,12 +4838,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _worker.PostParamWrite(ProtocolConstants.ParamIdForceLimitAll, ForceLimitAll);
         _worker.PostParamWrite(ProtocolConstants.ParamIdForceKpAll, ForceKpAll);
         _worker.PostParamWrite(ProtocolConstants.ParamIdForceSensAll, ForceSensAll);
-        _worker.PostParamWrite(ProtocolConstants.ParamIdForceDampAll, ForceDampAll);
-        _worker.PostParamWrite(ProtocolConstants.ParamIdForceMassAll, ForceMassAll);
-        _worker.PostParamWrite(ProtocolConstants.ParamIdAdmEnable, AdmEnable ? 1 : 0);
-        _worker.PostParamWrite(ProtocolConstants.ParamIdAdmMaxOffset, (int)(AdmMaxOffsetDeg * 100));
 
-        ParamStatusText = $"已下发力控与导纳参数: 限力 {ForceLimitAll}mN, 刚度 {ForceKpAll * 0.01:F2}N/°, 灵敏度 {ForceSensAll}mN, 阻尼 {ForceDampAll * 0.0001:F4}, 质量 {ForceMassAll * 1e-6:F6}, 导纳使能 {AdmEnable}, 最大退让 {AdmMaxOffsetDeg}°";
+        ParamStatusText = $"已下发力控参数: 限力 {ForceLimitAll}mN, 刚度 {ForceKpAll * 0.01:F2}N/°, 灵敏度 {ForceSensAll}mN";
         AddLog("INFO", "力控参数", ParamStatusText);
     }
 
@@ -5405,18 +5048,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
             }
 
-            if (fb.AdmOffsetDeg != null && fb.AdmOffsetDeg.Length >= 3)
-            {
-                J1AdmOffsetDeg = fb.AdmOffsetDeg[0];
-                J2AdmOffsetDeg = fb.AdmOffsetDeg[1];
-                J3AdmOffsetDeg = fb.AdmOffsetDeg[2];
-
-                for (int i = 0; i < 3 && i < Joints.Count; i++)
-                {
-                    Joints[i].AdmOffsetDeg = fb.AdmOffsetDeg[i];
-                }
-            }
-
 
 
             RawDebugSummaryText = $"[原始采样] 霍尔: J1={RawHallJ1}, J2={RawHallJ2}, J3={RawHallJ3}, J4={RawHallJ4}, J5={RawHallJ5} | 应变S1={RawS1J1}/{RawS1J2}/{RawS1J3}";
@@ -5622,22 +5253,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
             else if (ack.ParamId == ProtocolConstants.ParamIdForceSensAll)
             {
                 ForceSensAll = ack.ParamVal;
-            }
-            else if (ack.ParamId == ProtocolConstants.ParamIdForceDampAll)
-            {
-                ForceDampAll = ack.ParamVal;
-            }
-            else if (ack.ParamId == ProtocolConstants.ParamIdForceMassAll)
-            {
-                ForceMassAll = ack.ParamVal;
-            }
-            else if (ack.ParamId == ProtocolConstants.ParamIdAdmEnable)
-            {
-                AdmEnable = (ack.ParamVal != 0);
-            }
-            else if (ack.ParamId == ProtocolConstants.ParamIdAdmMaxOffset)
-            {
-                AdmMaxOffsetDeg = (ack.ParamVal >= 100) ? (ack.ParamVal / 100) : ack.ParamVal;
             }
             else if (ack.ParamId == ProtocolConstants.ParamIdStrainZeroOffset)
             {

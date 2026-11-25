@@ -19,11 +19,6 @@ volatile uint32_t debug_foc_pid_position_coeff = 0;
 volatile int32_t  debug_foc_pid_position_actual = 0;
 volatile float debug_tmc_current_rpm = 0.0f;
 volatile float debug_tmc_current_ma = 0.0f;  // 实时显示当前力矩电流 (mA RMS)
-volatile uint16_t debug_phi_e_offset_set      = 0; // 手动测试时写入的 PHI_E_OFFSET 设定值
-volatile uint16_t debug_phi_e_offset_measured = 0; // 自动校准(D轴吸合锁零)测算出的最佳 PHI_E_OFFSET 值
-volatile uint16_t debug_phi_converted_a       = 0; // 编码器转换后的原始电角度 PHI_CONVERTED_A (0~65535)
-volatile uint16_t debug_phi_e_foc             = 0; // 当前参与 FOC 运算的实际电角度 PHI_E_FOC (0~65535)
-volatile uint32_t debug_phi_ext_a             = 0; // 电机 SPI 编码器原始反馈值 PHI_EXT_A
 // +++ 结束 +++
 // ============================================================================
 // 1. 总线类型选择
@@ -50,18 +45,16 @@ enum TMC6460BusType tmc6460_getBusType(uint16_t icID) {
 
 // PID_TORQUE_LIMIT 是电机的相电流限幅 (mA RMS)。
 // 之前是 500.1f (约 0.5A)。你可以根据你的电机额定电流把它改大，比如 1000~2000。
-#define PID_FLUX_LIMIT     1187.45f // mA RMS (从 1187.45f 降低)
-#define PID_TORQUE_LIMIT   1187.45f // mA RMS (从 1187.45f 降低)
+#define PID_FLUX_LIMIT     1187.45f // mA RMS (先放到 1A 试试)
+#define PID_TORQUE_LIMIT   1187.45f // mA RMS (先放到 1A 试试)
 
 // Current PI settings
 #define CURRENT_NORM_P 1  // CUR_P_SHIFT_BY_8
 #define CURRENT_NORM_I 1  // CUR_I_SHIFT_BY_8
-//B0-0
 //#define FLUX_P         727 
 //#define FLUX_I         59 
 //#define TORQUE_P       727 
 //#define TORQUE_I       59 
-//B0-1
 #define FLUX_P         689 
 #define FLUX_I         64 
 #define TORQUE_P       689 
@@ -69,9 +62,7 @@ enum TMC6460BusType tmc6460_getBusType(uint16_t icID) {
 // Primary feedback: SPI
 #define SPIENC_INVERT_DIRECTION 1
 #define SPIENC_CPR              63353
-//B0-0
 //#define PHI_E_OFFSET            31500
-//B0-1
 #define PHI_E_OFFSET            22500
 #define SPIENC_DATA_MASK        0x001FFFFF
 #define SPIENC_SEND_DATA        0x30030000
@@ -130,7 +121,7 @@ static int32_t velocity_RPM_to_internal(double rpm) {
 
 static int32_t position_float_to_internal(double pos) {
     // 根据 TMC6460 设定，电机转 1 圈 (360度 = 1858149 内部位置计数值) 对应手指转 9 度 (传动比 40:1)
-    return (int32_t)(-pos * 40.0 * 1858149.0 / 360.0); /* Invert motor position direction */
+    return (int32_t)(pos * 40.0 * 1858149.0 / 360.0);
 }
 
 // ============================================================================
@@ -229,8 +220,6 @@ void TMC_Control_Init(void) {
     tmc6460_writeField(icID, TMC6460_MCC_CONFIG_PWM_PERIOD_AUTO_KIRCHOFF_LIM_FIELD, 53084);
     // 依据 tmc6460.pdf 第54页：更改 USE_INTERNAL_R_REF 与 LS_RES_ON 后复位 IO Controller 触发 ADC 重新自动校准
     tmc6460_writeField(icID, TMC6460_IO_CONTROLLER_CONTROL_RESET_FIELD, 1);
-    HAL_Delay(10);
-    tmc6460_writeField(icID, TMC6460_IO_CONTROLLER_CONTROL_RESET_FIELD, 0);
     HAL_Delay(10);
 
     // Limits
@@ -441,9 +430,9 @@ void TMC_OuterLoop_Init(void) {
     g_outer_ctrl.Kp               = 2.20f;    // 比例增益 (位置误差度 -> 关节角速度 °/s)
     g_outer_ctrl.Ki               = 0.20f;    // 积分增益 (平稳消除稳态静差，温和无冲)
     g_outer_ctrl.Kd               = 0.15f;    // 微分阻尼增益 (抑制端点反冲与超调抖动)
-    g_outer_ctrl.deadband_enter   = 0.8f;     // 进入死区门限：机械结构误差在 ±3.0° 内判定到位，主动抱死
-    g_outer_ctrl.deadband_exit    = 1.5f;     // 退出死区门限 (策略B)：平时在死区内彻底静止不找角度，仅当被外力掰偏超过 ±5.0° 时重新激活拉回
-    g_outer_ctrl.deadband_deg     = 0.8f;     // 兼容保留字段
+    g_outer_ctrl.deadband_enter   = 3.0f;     // 进入死区门限：机械结构误差在 ±3.0° 内判定到位，主动抱死
+    g_outer_ctrl.deadband_exit    = 5.0f;     // 退出死区门限 (策略B)：平时在死区内彻底静止不找角度，仅当被外力掰偏超过 ±5.0° 时重新激活拉回
+    g_outer_ctrl.deadband_deg     = 3.0f;     // 兼容保留字段
     g_outer_ctrl.max_vel_deg_s    = 120.0f;   // 最大允许关节角速度 120°/s (对齐上位机快速/敏捷模式，对应电机约 800 RPM)
     g_outer_ctrl.max_acc_deg_s2   = 350.0f;   // 最大允许加速度 350°/s² (对齐上位机快速/敏捷模式 300°/s²)
     g_outer_ctrl.integral_clamp   = 8.0f;     // 积分限幅 (±8.0°/s，防止积分过饱和)
@@ -582,14 +571,13 @@ void TMC_OuterLoop_Process(float actual_joint_deg, uint32_t current_tick) {
         // =============================================================
         // 1. 动态斜率检测与阶段切换逻辑 (第一阶段 -> 第二阶段)
         // =============================================================
-        if (0) { /* Disabled stage 2 transition */
-            // 防区门限: 上位机明确下发指中需求 (g_mid_target_deg > 0.5f)，或实际角度已达硬机械限位 (>42°) 且电机持续受阻死卡 (>=200ms)
-            if ((g_mid_target_deg > 0.5f) || 
-                ((fabsf(actual_joint_deg) >= 42.0f) && 
-                 (fabsf(s_filtered_joint_vel) < 3.0f) && 
-                 (fabsf(g_outer_ctrl.current_cmd_vel) > 30.0f)))
+        if (g_finger_stage == FINGER_STAGE_BASE) {
+            // 防区门限: 实际角度绝对值 > 18°，且角速度接近0，且控制器正试图驱动或上位机有指中需求
+            if ((fabsf(actual_joint_deg) > 18.0f) && 
+                (fabsf(s_filtered_joint_vel) < 3.0f) && 
+                ((fabsf(g_outer_ctrl.current_cmd_vel) > 30.0f) || (g_mid_target_deg > 0.5f)))
             {
-                if (++s_slope_stall_cnt >= 100) { // 连续 100 拍 (约 200ms) 确认限位死卡或明确蜷缩意图，防止正常旋转时误判进入蜷缩态导致基节冻结
+                if (++s_slope_stall_cnt >= 8) { // 连续 8 拍 (约 16ms) 确认撞死限位
                     g_finger_stage = FINGER_STAGE_MID;
                     g_motor_stage2_zero = current_motor_pos; // 锁存第二阶段电机脉冲零点基准！
                     g_base_lock_deg = actual_joint_deg;      // 锁死当前基节物理角度
@@ -605,7 +593,7 @@ void TMC_OuterLoop_Process(float actual_joint_deg, uint32_t current_tick) {
         // =============================================================
         // 2. 第二阶段：指中蜷缩执行 (电机脉冲增量闭环)
         // =============================================================
-        if (0) { /* Disabled stage 2 mid curl execution */
+        if (g_finger_stage == FINGER_STAGE_MID) {
             // A. 解算当前指中实际蜷缩角度
             int32_t pulse_offset = (current_motor_pos - g_motor_stage2_zero) * (int32_t)s_curl_direction;
             if (pulse_offset < 0) {
@@ -643,7 +631,7 @@ void TMC_OuterLoop_Process(float actual_joint_deg, uint32_t current_tick) {
             }
 
             // 第二阶段电机内部速度 P 控制 (稳健平滑推进，限速 400 RPM)
-            float motor_rpm_cmd = -(float)pulse_err * 0.002f; /* Invert stage 2 motor direction */
+            float motor_rpm_cmd = (float)pulse_err * 0.002f;
             if (motor_rpm_cmd > 400.0f)  motor_rpm_cmd = 400.0f;
             if (motor_rpm_cmd < -400.0f) motor_rpm_cmd = -400.0f;
 
@@ -784,7 +772,7 @@ void TMC_OuterLoop_Process(float actual_joint_deg, uint32_t current_tick) {
         if (v_cmd_joint < -g_outer_ctrl.max_vel_deg_s) v_cmd_joint = -g_outer_ctrl.max_vel_deg_s;
 
         // 传动比换算：关节端速度 (°/s) -> 电机转速 (RPM)
-        float motor_rpm = -v_cmd_joint * (GEAR_RATIO_MOTOR_TO_JOINT / 6.0f); /* Invert motor drive direction */
+        float motor_rpm = v_cmd_joint * (GEAR_RATIO_MOTOR_TO_JOINT / 6.0f);
         if (motor_rpm > 1200.0f)  motor_rpm = 1200.0f;
         if (motor_rpm < -1200.0f) motor_rpm = -1200.0f;
         g_outer_ctrl.current_cmd_vel = motor_rpm;
@@ -853,12 +841,6 @@ void TMC_Set_DualStage_Target(float base_deg, float mid_deg) {
 }
 
 void TMC_Motor_Execute_1ms(void) {
-    // 支持在 Keil Watch 窗口在线动态修改 debug_phi_e_offset_set 并实时写入 TMC6460
-    static uint16_t s_last_phi_e_offset = PHI_E_OFFSET;
-    if (debug_phi_e_offset_set != 0U && debug_phi_e_offset_set != s_last_phi_e_offset) {
-        tmc6460_writeField(MOTOR_IC_ID, TMC6460_FEEDBACK_PHI_E_OFFSET_FIELD, debug_phi_e_offset_set);
-        s_last_phi_e_offset = debug_phi_e_offset_set;
-    }
     // 如果头尾相等，说明没有新指令
     if (cmd_head == cmd_tail) {
         return; 
@@ -934,7 +916,7 @@ void TMC_Motor_Execute_1ms(void) {
         
         case MOTOR_MODE_POSITION: {
             // 固件内置软件限位：弯曲关节限位 [-45.0°, +45.0°]，超限拒绝执行运动指令
-            if (target_copy < -5.0f || target_copy > 145.0f) {
+            if (target_copy < -40.0f || target_copy > 90.0f) {
                 break;
             }
 
@@ -988,9 +970,9 @@ void TMC_Motor_Execute_1ms(void) {
                 float abs_diff_to_actual = (diff_to_actual >= 0.0f) ? diff_to_actual : -diff_to_actual;
 
                 if (abs_target_change > 0.02f) {
-                    QuinticScurve_t *sc = &g_outer_ctrl.scurve;
-                    /* 若已在死区且新目标也在死区内，仅更新目标值不打断静止 */
+                    // 若已处于死区锁存态且新目标仍在当前实际角度的死区 (3.0°) 内：仅静默更新目标值，绝不唤醒电机找角度
                     if (s_in_deadband && abs_diff_to_actual <= g_outer_ctrl.deadband_enter) {
+                        QuinticScurve_t *sc = &g_outer_ctrl.scurve;
                         sc->current_ref_pos = target_copy;
                         sc->target_pos      = target_copy;
                         sc->current_ref_vel = 0.0f;
@@ -999,9 +981,35 @@ void TMC_Motor_Execute_1ms(void) {
                         s_target_update_tick = now;
                         break;
                     }
-                    /* CAD 模型直通下发：底层五次多项式 S 曲线直接闭环规划跟踪 */
-                    float plan_start = sc->is_planning ? sc->current_ref_pos : g_hall_angle_deg;
-                    TMC_OuterLoop_Plan(plan_start, target_copy);
+
+                    // 判断是否为上位机高频密集流式插补 (间隔 <= 70ms 且单步位移 < 5.0°，覆盖 120°/s @ 40Hz 约 3.0° 步长并容忍 Windows 调度抖动)
+                    if (dt_cmd <= 70U && abs_target_change < 5.00f) {
+                        QuinticScurve_t *sc = &g_outer_ctrl.scurve;
+                        // 若上位机因单指进入死区而将插补目标直接跳变对齐至最终目标 (误差已在死区内)，立即归零速度并锁存死区
+                        if (abs_diff_to_actual <= g_outer_ctrl.deadband_enter && abs_target_change > 1.20f) {
+                            sc->current_ref_vel = 0.0f;
+                            sc->current_ref_pos = target_copy;
+                            sc->target_pos      = target_copy;
+                            sc->is_planning     = false;
+                            s_in_deadband       = true;
+                        } else {
+                            // 【流式跟踪模式】：绝不打断/重置时间与积分，直接计算速度前馈跟随！
+                            // 下限设为 25ms (对齐上位机 40Hz 插补周期)，防止因总线抖动两帧间隔变短导致前馈速度虚高冲过头
+                            float dt_s = (float)dt_cmd * 0.001f;
+                            if (dt_s < 0.025f) dt_s = 0.025f;
+                            float v_stream = (target_change / dt_s) * 0.60f;
+                            if (v_stream > g_outer_ctrl.max_vel_deg_s)  v_stream = g_outer_ctrl.max_vel_deg_s;
+                            if (v_stream < -g_outer_ctrl.max_vel_deg_s) v_stream = -g_outer_ctrl.max_vel_deg_s;
+
+                            sc->current_ref_vel = (0.40f * sc->current_ref_vel) + (0.60f * v_stream);
+                            sc->current_ref_pos = target_copy;
+                            sc->target_pos      = target_copy;
+                            sc->is_planning     = false;
+                        }
+                    } else {
+                        // 【离散阶跃模式】：上位机未做插补或目标突变，在 MCU 内启动完整的五次多项式 S 型规划
+                        TMC_OuterLoop_Plan(g_hall_angle_deg, target_copy);
+                    }
                     s_user_target_deg = target_copy;
                     s_target_update_tick = now;
                 } else if (!g_outer_ctrl.scurve.is_planning) {
@@ -1118,28 +1126,28 @@ void TMC_Get_Motor_State(int32_t *pos, int32_t *vel, int32_t *tqe) {
     }
 }
 
-/* ==================================================================== */
-/* TMC6460 单项测试函数 (直接控制电机转动)                              */
-/* ==================================================================== */
+///* ==================================================================== */
+///* TMC6460 单项测试函数 (直接控制电机转动)                              */
+///* ==================================================================== */
 
-void TMC_Test_Direct_Run(float speed_rpm) {
-    int32_t velocity_internal = velocity_RPM_to_internal(speed_rpm);
-    // 使能驱动
-    tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_GDRV_DRV_EN_BIT_FIELD, 1);
-    // 设置PWM中心对齐模式
-    tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_PWM_CHOP_FIELD, 7); 
-    // 设置模式为速度模式
-    tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_MOTION_MODE_FIELD, 3); 
-    // 写入速度指令
-    tmc6460_writeField(MOTOR_IC_ID, TMC6460_FOC_PID_VELOCITY_TARGET_FIELD, velocity_internal);
-}
+//void TMC_Test_Direct_Run(float speed_rpm) {
+//    int32_t velocity_internal = velocity_RPM_to_internal(speed_rpm);
+//    // 使能驱动
+//    tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_GDRV_DRV_EN_BIT_FIELD, 1);
+//    // 设置PWM中心对齐模式
+//    tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_PWM_CHOP_FIELD, 7); 
+//    // 设置模式为速度模式
+//    tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_MOTION_MODE_FIELD, 3); 
+//    // 写入速度指令
+//    tmc6460_writeField(MOTOR_IC_ID, TMC6460_FOC_PID_VELOCITY_TARGET_FIELD, velocity_internal);
+//}
 
-void TMC_Test_Direct_Stop(void) {
-    // 设置目标速度为0
-    tmc6460_writeField(MOTOR_IC_ID, TMC6460_FOC_PID_VELOCITY_TARGET_FIELD, 0);
-    // 切换为待机(PWM ON)模式
-    tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_MOTION_MODE_FIELD, 1);
-}
+//void TMC_Test_Direct_Stop(void) {
+//    // 设置目标速度为0
+//    tmc6460_writeField(MOTOR_IC_ID, TMC6460_FOC_PID_VELOCITY_TARGET_FIELD, 0);
+//    // 切换为待机(PWM ON)模式
+//    tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_MOTION_MODE_FIELD, 1);
+//}
 ///* ==================================================================== */
 ///* TMC6460 单项测试函数 (直接控制电机位置)                              */
 ///* ==================================================================== */
@@ -1168,148 +1176,3 @@ void TMC_Test_Direct_Stop(void) {
 //    // 7. 写入目标位置到 RAMPER.POSITION 寄存器
 //    tmc6460_writeRegister(MOTOR_IC_ID, 0x152 /* TMC6460_FOC_PID_POSITION_TARGET */, position_internal);
 //}
-
-
-/* ==================================================================== */
-/* TMC6460 PHI_E_OFFSET 专用测试与校准函数                               */
-/*   - 当 phi_e_offset == 0 时：进入【D轴吸合锁零自动测量校准模式】       */
-/*     通过强制电角度为 0° 并注入 D 轴对齐电流 (默认 300mA)，等待转子稳定 */
-/*     后读取编码器电角度 PHI_CONVERTED_A，自动计算最佳 PHI_E_OFFSET 写入 */
-/*     芯片并存入 debug_phi_e_offset_measured 供 Keil Watch 窗口读取。    */
-/*   - 当 phi_e_offset > 0 时：进入【手动在线测试模式】                  */
-/*     将指定的 phi_e_offset 写入 TMC6460，若 test_current_ma != 0 则以   */
-/*     闭环力矩模式驱动电机，同时支持在 Watch 窗口动态修改                */
-/*     debug_phi_e_offset_set 实时对比正反转转速对称性与电流表现。        */
-/* ==================================================================== */
-uint16_t TMC_Test_Phi_E_Offset(uint16_t phi_e_offset, float test_current_ma) {
-    uint32_t phi_conv_raw = 0;
-    uint32_t phi_e_raw    = 0;
-
-    // 关闭外环干扰，防止 2ms 外环任务覆盖测试状态
-    g_outer_ctrl.enable = false;
-
-    if (phi_e_offset == 0U) {
-        /* ------------------------------------------------------------ */
-        /* 模式 1: D 轴电流强拖对齐电角度零点，自动测算最佳 PHI_E_OFFSET */
-        /* ------------------------------------------------------------ */
-        s_current_mode = MOTOR_MODE_STOP;
-        float align_ma = (test_current_ma > 0.0f) ? test_current_ma : 300.0f;
-
-        // 1. 唤醒硬件功率级并使能驱动器，开启 Ramper (速度模式、目标速度0) 以使 RAMP_USE_PHI_E 生效
-        HAL_GPIO_WritePin(DRV_EN_GPIO_Port, DRV_EN_Pin, GPIO_PIN_SET);
-        tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_GDRV_DRV_EN_BIT_FIELD, 1);
-        tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_PWM_CHOP_FIELD, 7); // CENTERED
-        tmc6460_writeRegister(MOTOR_IC_ID, TMC6460_FOC_PID_VELOCITY_TARGET, 0);
-        tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_RAMP_MODE_FIELD, 1); // RAMP_VELOCITY
-        tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_RAMP_EN_FIELD, 1);
-
-        // 2. 将 PHI_E_OFFSET 清零，切换电角度源为内部 RAMPER.PHI_E (通过可写字段 PHI_E_OFFSET 控制电角度)
-        tmc6460_writeField(MOTOR_IC_ID, TMC6460_FEEDBACK_PHI_E_OFFSET_FIELD, 0);
-        tmc6460_writeField(MOTOR_IC_ID, TMC6460_RAMPER_PHI_E_PHI_E_OFFSET_FIELD, 0);
-        tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_RAMP_USE_PHI_E_FIELD, 1);
-
-        // 3. 切入电流/力矩模式 (MOTION_MODE = 2)，向 D 轴 (FLUX) 注入对齐电流锁定转子
-        tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_MOTION_MODE_FIELD, 2);
-        tmc6460_writeField(MOTOR_IC_ID, TMC6460_FOC_PID_TORQUE_FLUX_TARGET_TORQUE_FIELD, 0);
-        tmc6460_writeField(MOTOR_IC_ID, TMC6460_FOC_PID_TORQUE_FLUX_TARGET_FLUX_FIELD, current_RMS_mA_to_internal(align_ma));
-
-        // 4. 正反双向平滑牵引至电角度零点 (消除 180° 死点及 40:1 减速箱双向静摩擦误差)
-        for (int32_t phi = -16384; phi <= 0; phi += 512) {
-            tmc6460_writeField(MOTOR_IC_ID, TMC6460_RAMPER_PHI_E_PHI_E_OFFSET_FIELD, (uint16_t)phi);
-            HAL_Delay(1000);
-        }
-        HAL_Delay(300);
-        tmc6460_readField(MOTOR_IC_ID, TMC6460_FEEDBACK_PHI_CONVERTED_PHI_CONVERTED_A_FIELD, &phi_conv_raw);
-        uint16_t phi_conv_fwd = (uint16_t)(phi_conv_raw & 0xFFFFU);
-
-        for (int32_t phi = 16384; phi >= 0; phi -= 512) {
-            tmc6460_writeField(MOTOR_IC_ID, TMC6460_RAMPER_PHI_E_PHI_E_OFFSET_FIELD, (uint16_t)phi);
-            HAL_Delay(1000);
-        }
-        HAL_Delay(300);
-        tmc6460_readField(MOTOR_IC_ID, TMC6460_FEEDBACK_PHI_EXT_A_FIELD, (uint32_t*)&debug_phi_ext_a);
-        tmc6460_readField(MOTOR_IC_ID, TMC6460_FEEDBACK_PHI_CONVERTED_PHI_CONVERTED_A_FIELD, &phi_conv_raw);
-        uint16_t phi_conv_bwd = (uint16_t)(phi_conv_raw & 0xFFFFU);
-
-        // 5. 取正反双向零点均值作为 PHI_CONVERTED_A，并计算最佳 PHI_E_OFFSET
-        //    公式: (PHI_CONVERTED_A + PHI_E_OFFSET) mod 65536 == 0
-        int16_t  phi_diff           = (int16_t)(phi_conv_bwd - phi_conv_fwd);
-        debug_phi_converted_a       = (uint16_t)(phi_conv_fwd + (phi_diff / 2));
-        debug_phi_e_offset_measured = (uint16_t)((65536U - (uint32_t)debug_phi_converted_a) & 0xFFFFU);
-        debug_phi_e_offset_set      = debug_phi_e_offset_measured;
-
-        // 6. 将测算出的 PHI_E_OFFSET 写入寄存器，并恢复使用编码器反馈电角度
-        tmc6460_writeField(MOTOR_IC_ID, TMC6460_FEEDBACK_PHI_E_OFFSET_FIELD, debug_phi_e_offset_measured);
-        tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_RAMP_USE_PHI_E_FIELD, 0);
-        HAL_Delay(5);
-
-        // 7. 读取校准后的 FOC 实际电角度 (正常应接近 0 或 65535)
-        tmc6460_readField(MOTOR_IC_ID, TMC6460_FEEDBACK_PHI_E_PHI_E_FOC_FIELD, &phi_e_raw);
-        debug_phi_e_foc = (uint16_t)(phi_e_raw & 0xFFFFU);
-
-        // 8. 校准完成，清零电流并切回待机模式
-        tmc6460_writeRegister(MOTOR_IC_ID, TMC6460_FOC_PID_TORQUE_FLUX_TARGET, 0);
-        tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_MOTION_MODE_FIELD, 1);
-
-        return debug_phi_e_offset_measured;
-    } else {
-        /* ------------------------------------------------------------ */
-        /* 模式 2: 手动写入指定 PHI_E_OFFSET 并以闭环力矩模式在线测试   */
-        /* ------------------------------------------------------------ */
-        s_current_mode = MOTOR_MODE_TORQUE;
-        debug_phi_e_offset_set = phi_e_offset;
-
-        // 1. 确保使用编码器电角度反馈，并写入目标 PHI_E_OFFSET
-        tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_RAMP_USE_PHI_E_FIELD, 0);
-        tmc6460_writeField(MOTOR_IC_ID, TMC6460_FEEDBACK_PHI_E_OFFSET_FIELD, phi_e_offset);
-
-        // 2. 若指定了测试电流 (mA RMS)，启动闭环力矩驱动 (正值正转，负值反转)
-        if (test_current_ma != 0.0f) {
-            HAL_GPIO_WritePin(DRV_EN_GPIO_Port, DRV_EN_Pin, GPIO_PIN_SET);
-            tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_GDRV_DRV_EN_BIT_FIELD, 1);
-            tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_PWM_CHOP_FIELD, 7); // CENTERED
-            tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_MOTION_MODE_FIELD, 2); // TORQUE
-            tmc6460_writeField(MOTOR_IC_ID, TMC6460_FOC_PID_TORQUE_FLUX_TARGET_FLUX_FIELD, 0);
-            tmc6460_writeField(MOTOR_IC_ID, TMC6460_FOC_PID_TORQUE_FLUX_TARGET_TORQUE_FIELD, current_RMS_mA_to_internal(test_current_ma));
-        }
-
-        // 3. 更新电角度观测变量供 Watch 窗口查看
-        tmc6460_readField(MOTOR_IC_ID, TMC6460_FEEDBACK_PHI_CONVERTED_PHI_CONVERTED_A_FIELD, &phi_conv_raw);
-        tmc6460_readField(MOTOR_IC_ID, TMC6460_FEEDBACK_PHI_E_PHI_E_FOC_FIELD, &phi_e_raw);
-        debug_phi_converted_a = (uint16_t)(phi_conv_raw & 0xFFFFU);
-        debug_phi_e_foc       = (uint16_t)(phi_e_raw & 0xFFFFU);
-
-        return phi_e_offset;
-    }
-}
-
-/* ==================================================================== */
-/* TMC6460 纯电流/力矩模式测试函数 (Q轴闭环输出)                        */
-/* ==================================================================== */
-void TMC_Test_Normal_Torque_Mode(float target_current_ma) {
-    // +++ 新增：彻底隔离所有后台干扰 +++
-    g_outer_ctrl.enable = false;          // 1. 关闭外环 S曲线与PID计算
-    s_current_mode = MOTOR_MODE_TORQUE;   // 2. 告诉内部状态机现在是力矩模式
-    cmd_head = cmd_tail = 0;              // 3. 清空指令队列，防止残留的 STOP 指令生效
-    // +++ 新增结束 +++
-
-    // 1. 将目标电流转换为芯片内部单位
-    int32_t torque_internal = current_RMS_mA_to_internal(target_current_ma);
-
-    // 2. 硬件唤醒与功率级使能
-    HAL_GPIO_WritePin(DRV_EN_GPIO_Port, DRV_EN_Pin, GPIO_PIN_SET);
-    tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_GDRV_DRV_EN_BIT_FIELD, 1);
-    tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_PWM_CHOP_FIELD, 7); // CENTERED PWM
-    
-    // 3. 确保使用真实的编码器反馈电角度
-    tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_RAMP_USE_PHI_E_FIELD, 0);
-
-    // 4. 清空之前的 D 轴 (FLUX) 和 Q 轴 (TORQUE) 目标电流
-    tmc6460_writeRegister(MOTOR_IC_ID, TMC6460_FOC_PID_TORQUE_FLUX_TARGET, 0);
-
-    // 5. 切换到力矩/电流控制模式 (MOTION_MODE = 2)
-    tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_MOTION_MODE_FIELD, 2);
-
-    // 6. 向 Q 轴注入目标电流
-    tmc6460_writeField(MOTOR_IC_ID, TMC6460_FOC_PID_TORQUE_FLUX_TARGET_TORQUE_FIELD, torque_internal);
-}

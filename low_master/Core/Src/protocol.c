@@ -1,5 +1,4 @@
 #include "protocol.h"
-#include "admittance.h"
 #include "string.h"
 #include "main.h"
 #include "flash_storage.h"
@@ -42,14 +41,13 @@ volatile uint32_t g_sys_ctrl_seq = 0;
 volatile uint8_t g_target_out_of_range_err = 0;
 volatile uint8_t g_estop_active = 0;
 volatile uint8_t g_estop_mode = STOP_MODE_SMOOTH;
-volatile uint8_t g_fault_override_mask = 0; /* 故障码屏蔽与单指调试模式掩码 */
 extern volatile uint8_t g_joint_enable[5];
 
 /* 全局力控参数与微力感知配置 (FR-FC-006 / FR-FC-007) */
 Joint_ForceConfig_t g_joint_force_cfg[3] = {
-    {5.0f, 0.50f, 0.50f, 0, 0.0f, 0.05f, 0.002f, 0},
-    {5.0f, 0.50f, 0.50f, 0, 0.0f, 0.05f, 0.002f, 0},
-    {5.0f, 0.50f, 0.50f, 0, 0.0f, 0.05f, 0.002f, 0}
+    {5.0f, 0.50f, 0.50f, 0, 0.0f}, /* J1 默认: 最大力 5.0N, 刚度 0.50 N/°, 微触灵敏度 0.50N (500mN) */
+    {5.0f, 0.50f, 0.50f, 0, 0.0f}, /* J2 默认: 最大力 5.0N, 刚度 0.50 N/°, 微触灵敏度 0.50N (500mN) */
+    {5.0f, 0.50f, 0.50f, 0, 0.0f}  /* J3 默认: 最大力 5.0N, 刚度 0.50 N/°, 微触灵敏度 0.50N (500mN) */
 };
 volatile uint8_t g_force_saturated_flag = 0;
 volatile uint8_t g_telemetry_mode = TELEMETRY_MODE_ALTERNATE;
@@ -147,7 +145,6 @@ void Protocol_Init(void)
     g_target_out_of_range_err = 0;
     g_estop_active       = 0;
     g_estop_mode         = STOP_MODE_SMOOTH;
-    g_fault_override_mask = 0;
 
     FaultError_Init();
 }
@@ -319,7 +316,6 @@ void Protocol_SendRawDebugFeedback(void)
         payload->raw_strain2[i] = (int16_t)(b2 + fb->strain2[i]);
         payload->motor_pos[i]   = fb->motor_pos[i];
         payload->motor_tqe[i]   = fb->motor_tqe[i];
-        payload->adm_offset[i]  = fb->adm_offset[i];
     }
     for (int i = 0; i < 5; i++) {
         payload->raw_temp[i] = fb->raw_temp[i];
@@ -434,14 +430,6 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
                     /* FRSAF008 / 用户需求：清除非严重故障码，不影响手转动，保留错误码记录 */
                     FaultError_ClearNonFatalFaults();
                     g_target_out_of_range_err = 0;
-                } else if (sys_ctrl == SYS_CTRL_SET_FAULT_OVERRIDE) {
-                    /* 设置故障码屏蔽/单指测试放行模式 (joint_mask: 关节屏蔽掩码, stop_mode: 1使能/0禁用) */
-                    if (stop_mode != 0) {
-                        g_fault_override_mask = (uint8_t)(0x80U | (joint_mask & 0x1FU));
-                    } else {
-                        g_fault_override_mask = 0U;
-                    }
-                    CAN_BroadcastParamSync(PARAM_ID_FAULT_OVERRIDE_MASK, (int32_t)g_fault_override_mask);
                 } else if (sys_ctrl == SYS_CTRL_DISABLE) {
                     /* 若下发失能指令，允许退出急停并转为失能卸力 */
                     g_estop_active = 0;
@@ -468,10 +456,7 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
                     for (int i = 0; i < 5; i++) {
                         if (joint_mask & (1 << i)) {
                             if (sys_ctrl != SYS_CTRL_ENABLE || g_joint_enable[i] == 0) {
-                                int16_t cur_val = g_fb_buf[g_fb_read_idx].cur_p[i];
-                                if (cur_val < g_joint_min_limit_0_01deg[i]) cur_val = g_joint_min_limit_0_01deg[i];
-                                if (cur_val > g_joint_max_limit_0_01deg[i]) cur_val = g_joint_max_limit_0_01deg[i];
-                                g_cmd_buf[write_idx].target_val[i] = cur_val;
+                                g_cmd_buf[write_idx].target_val[i] = g_fb_buf[g_fb_read_idx].cur_p[i];
                             }
                         }
                     }
@@ -511,9 +496,11 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
 
                 uint8_t out_of_limit = 0;
                 uint8_t limit_joint_id = 0;
-                /* J1~J3 弯曲关节限位检查 */
+                /* J1~J3 弯曲关节限位检查 (支持动态配置与最宽 [-40.00°, +90.00°]) */
                 for (int i = 0; i < 3; i++) {
-                    if (targets[i] < JOINT_BEND_MIN_LIMIT_0_01DEG || targets[i] > JOINT_BEND_MAX_LIMIT_0_01DEG) {
+                    int16_t min_lim = (g_joint_min_limit_0_01deg[i] < JOINT_BEND_MIN_LIMIT_0_01DEG) ? g_joint_min_limit_0_01deg[i] : JOINT_BEND_MIN_LIMIT_0_01DEG;
+                    int16_t max_lim = (g_joint_max_limit_0_01deg[i] > JOINT_BEND_MAX_LIMIT_0_01DEG) ? g_joint_max_limit_0_01deg[i] : JOINT_BEND_MAX_LIMIT_0_01DEG;
+                    if (targets[i] < min_lim || targets[i] > max_lim) {
                         out_of_limit = 1;
                         limit_joint_id = (uint8_t)(i + 1);
                         break;
@@ -522,7 +509,9 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
                 /* J4~J5 侧摆关节限位检查 */
                 if (!out_of_limit) {
                     for (int i = 3; i < 5; i++) {
-                        if (targets[i] < JOINT_WAVE_MIN_LIMIT_0_01DEG || targets[i] > JOINT_WAVE_MAX_LIMIT_0_01DEG) {
+                        int16_t min_lim = (g_joint_min_limit_0_01deg[i] < JOINT_WAVE_MIN_LIMIT_0_01DEG) ? g_joint_min_limit_0_01deg[i] : JOINT_WAVE_MIN_LIMIT_0_01DEG;
+                        int16_t max_lim = (g_joint_max_limit_0_01deg[i] > JOINT_WAVE_MAX_LIMIT_0_01DEG) ? g_joint_max_limit_0_01deg[i] : JOINT_WAVE_MAX_LIMIT_0_01DEG;
+                        if (targets[i] < min_lim || targets[i] > max_lim) {
                             out_of_limit = 1;
                             limit_joint_id = (uint8_t)(i + 1);
                             break;
@@ -564,10 +553,7 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
                     if (g_joint_enable[i]) {
                         g_cmd_buf[write_idx].target_val[i] = targets[i];
                     } else {
-                        int16_t cur_val = g_fb_buf[g_fb_read_idx].cur_p[i];
-                        if (cur_val < g_joint_min_limit_0_01deg[i]) cur_val = g_joint_min_limit_0_01deg[i];
-                        if (cur_val > g_joint_max_limit_0_01deg[i]) cur_val = g_joint_max_limit_0_01deg[i];
-                        g_cmd_buf[write_idx].target_val[i] = cur_val;
+                        g_cmd_buf[write_idx].target_val[i] = g_fb_buf[g_fb_read_idx].cur_p[i];
                     }
                 }
                 for (int i = 0; i < 3; i++) {
@@ -710,10 +696,6 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
                     case PARAM_ID_STRAIN_FAULT_POLICY:
                         g_strain_fault_policy = (p->param_val != 0) ? STRAIN_FAULT_POLICY_KEEP_FORCE : STRAIN_FAULT_POLICY_STOP_FORCE;
                         break;
-                    case PARAM_ID_FAULT_OVERRIDE_MASK:
-                        g_fault_override_mask = (uint8_t)(p->param_val & 0xFF);
-                        CAN_BroadcastParamSync(PARAM_ID_FAULT_OVERRIDE_MASK, (int32_t)g_fault_override_mask);
-                        break;
                     case PARAM_ID_BEND_LIMIT_MIN:
                         g_joint_min_limit_0_01deg[0] = g_joint_min_limit_0_01deg[1] = g_joint_min_limit_0_01deg[2] = (int16_t)p->param_val;
                         break;
@@ -746,26 +728,6 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
                     case PARAM_ID_FORCE_SENS_ALL: {
                         int32_t sens = (p->param_val < 50) ? 50 : ((p->param_val > 3000) ? 3000 : p->param_val);
                         for (int fi = 0; fi < 3; fi++) g_joint_force_cfg[fi].sensitivity_N = (float)sens / 1000.0f;
-                        break;
-                    }
-                    case PARAM_ID_FORCE_DAMP_ALL: {
-                        int32_t b_val = (p->param_val < 50) ? 50 : ((p->param_val > 10000) ? 10000 : p->param_val);
-                        for (int fi = 0; fi < 3; fi++) g_joint_force_cfg[fi].adm_damp_B = (float)b_val / 10000.0f;
-                        break;
-                    }
-                    case PARAM_ID_FORCE_MASS_ALL: {
-                        int32_t m_val = (p->param_val < 100) ? 100 : ((p->param_val > 20000) ? 20000 : p->param_val);
-                        for (int fi = 0; fi < 3; fi++) g_joint_force_cfg[fi].adm_mass_M = (float)m_val / 1000000.0f;
-                        break;
-                    }
-                    case PARAM_ID_ADM_ENABLE: {
-                        uint8_t en = (p->param_val != 0) ? 1 : 0;
-                        for (int fi = 0; fi < 3; fi++) g_joint_force_cfg[fi].adm_enable = en;
-                        break;
-                    }
-                    case PARAM_ID_ADM_MAX_OFFSET: {
-                        int32_t max_off = (p->param_val < 100) ? 100 : ((p->param_val > 3000) ? 3000 : p->param_val);
-                        g_adm_max_offset_deg = (float)max_off / 100.0f;
                         break;
                     }
                     case PARAM_ID_STRAIN_ZERO_OFFSET:
@@ -846,9 +808,6 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
                     case PARAM_ID_STRAIN_FAULT_POLICY:
                         ack.param_val = g_strain_fault_policy;
                         break;
-                    case PARAM_ID_FAULT_OVERRIDE_MASK:
-                        ack.param_val = g_fault_override_mask;
-                        break;
                     case PARAM_ID_BEND_LIMIT_MIN:
                         ack.param_val = g_joint_min_limit_0_01deg[0];
                         break;
@@ -875,18 +834,6 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
                         break;
                     case PARAM_ID_FORCE_SENS_ALL:
                         ack.param_val = (int32_t)(g_joint_force_cfg[0].sensitivity_N * 1000.0f + 0.5f);
-                        break;
-                    case PARAM_ID_FORCE_DAMP_ALL:
-                        ack.param_val = (int32_t)(g_joint_force_cfg[0].adm_damp_B * 10000.0f + 0.5f);
-                        break;
-                    case PARAM_ID_FORCE_MASS_ALL:
-                        ack.param_val = (int32_t)(g_joint_force_cfg[0].adm_mass_M * 1000000.0f + 0.5f);
-                        break;
-                    case PARAM_ID_ADM_ENABLE:
-                        ack.param_val = g_joint_force_cfg[0].adm_enable;
-                        break;
-                    case PARAM_ID_ADM_MAX_OFFSET:
-                        ack.param_val = (int32_t)(g_adm_max_offset_deg * 100.0f + 0.5f);
                         break;
                     case PARAM_ID_STRAIN_ZERO_OFFSET:
                         ack.param_val = (g_BendNodes[0].Strain1ZeroOffset > 0) ? g_BendNodes[0].Strain1ZeroOffset : 2048;

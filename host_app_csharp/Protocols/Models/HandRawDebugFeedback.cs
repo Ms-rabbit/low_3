@@ -59,5 +59,4 @@ public sealed class HandRawDebugFeedback
     /// 2 侧摆指温度传感器原始 ADC 码值 (向下兼容)
     /// </summary>
     public ushort[] WaveRawTemp { get; init; } = new ushort[2];
-    public double[] AdmOffsetDeg { get; init; } = new double[3];
 }

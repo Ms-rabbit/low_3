@@ -198,8 +198,6 @@ int main(void)
 
 //TMC_Test_Direct_Run(200.0f);
  //TMC_Test_Direct_Position(180.0f);
- //TMC_Test_Phi_E_Offset(0, 300.0f);       // 自动校准模式：D轴300mA吸合锁零，测算结果存入 debug_phi_e_offset_measured
- //TMC_Test_Phi_E_Offset(10000, 200.0f);   // 手动测试模式：写入指定 PHI_E_OFFSET 并以 200mA 闭环力矩驱动测试
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -212,22 +210,19 @@ int main(void)
 			  tick_1ms = current_tick;
 		      Strains_Process(); // 集中处理应变片更新
 			  
-			  /* BR-GL-065 / 3.12: 检测到应变片断路/饱和/异常时，瞬时主动上报对应故障码与错误码 (综合监测 S1 与 S2) */
-			  uint8_t s1_fault = g_strain_fault_status & 0x0FU;
-			  uint8_t s2_fault = (g_strain_fault_status >> 4) & 0x0FU;
-			  uint8_t strain_combined = s1_fault | s2_fault;
-			  if ((strain_combined & (STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL | STRAIN_FAULT_SATURATE)) != 0U)
+			  /* BR-GL-065 / 3.12: 检测到应变片断路/饱和/异常时，瞬时主动上报对应故障码与错误码 (以主应变片 S1 为准) */
+			  if ((g_strain_fault_status & (STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL | STRAIN_FAULT_SATURATE)) != 0U)
 			  {
 			      if (g_strain_fault_just_triggered)
 			      {
 			          g_strain_fault_just_triggered = 0U;
-			          if (strain_combined & (STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL))
+			          if (g_strain_fault_status & (STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL))
 			          {
 			              s_prev_strain_fault_reported = 1U;
 			              CAN_Send_Fault_Code(0x0103U, 3U, g_strain_fault_status); /* 0x0103 应变片力传感断路/短路 [FATAL/P0] */
 			              CAN_Send_Error_Code(0x0402U, 2U, g_strain_fault_status); /* 0x0402 ERR_STRAIN_DISCONNECT [FAULT] */
 			          }
-			          else if (strain_combined & STRAIN_FAULT_SATURATE)
+			          else if (g_strain_fault_status & STRAIN_FAULT_SATURATE)
 			          {
 			              s_prev_strain_fault_reported = 1U;
 			              CAN_Send_Error_Code(0x0403U, 1U, g_strain_fault_status); /* 0x0403 ERR_STRAIN_SATURATE [WARN] */
@@ -300,9 +295,8 @@ int main(void)
 			  {
 			      CAN_Send_Fault_Code(0x0101U, 3U, g_hall_fault_status);
 			  }
-			  /* BR-GL-065: 应变片 S1/S2 断路严重故障持续期间周期推送故障码报文 (0x0103) */
-			  uint8_t strain_50ms = (g_strain_fault_status & 0x0FU) | ((g_strain_fault_status >> 4) & 0x0FU);
-			  if (strain_50ms & (STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL))
+			  /* BR-GL-065: 主应变片 S1 断路严重故障持续期间周期推送故障码报文 (0x0103) */
+			  if (g_strain_fault_status & (STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL))
 			  {
 			      s_prev_strain_fault_reported = 1U;
 			      CAN_Send_Fault_Code(0x0103U, 3U, g_strain_fault_status);

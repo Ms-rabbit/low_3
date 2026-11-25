@@ -34,7 +34,6 @@ extern "C" {
 #define PARAM_ID_COMM_TIMEOUT_LIMIT 0x03 /* 通信超时判定阈值 (单位: ms, FRSAF007) */
 #define PARAM_ID_TIMEOUT_POLICY     0x04 /* 超时安全策略 (0:失能释放, 1:保持姿态, FRSAF007) */
 #define PARAM_ID_STRAIN_FAULT_POLICY 0x05 /* 应变片故障策略 (0:停止力控退回位置模式, 1:保持力控, FRSAF005) */
-#define PARAM_ID_FAULT_OVERRIDE_MASK 0x06 /* 故障码屏蔽与单指调试模式掩码 (Bit0~4: J1~J5屏蔽位, Bit7: 全局屏蔽使能) */
 
 /* 通信超时策略定义 (FRSAF007) */
 #define TIMEOUT_POLICY_DISABLE          0x00 /* 电机失能释放 */
@@ -46,10 +45,6 @@ extern "C" {
 #define PARAM_ID_FORCE_LIMIT_ALL    0x10 /* 最大夹持力上限 (mN) */
 #define PARAM_ID_FORCE_KP_ALL       0x11 /* 力控刚度 (0.01 N/°) */
 #define PARAM_ID_FORCE_SENS_ALL     0x12 /* 微力灵敏度 (mN) */
-#define PARAM_ID_FORCE_DAMP_ALL     0x13 /* 导纳虚拟阻尼 (0.0001 N·s/°) */
-#define PARAM_ID_FORCE_MASS_ALL     0x14 /* 导纳虚拟质量 (1e-6 N·s²/°) */
-#define PARAM_ID_ADM_ENABLE         0x15 /* 导纳控制使能 (0:禁用, 1:启用) */
-#define PARAM_ID_ADM_MAX_OFFSET     0x16 /* 导纳最大退让角度 (0.01°) */
 #define PARAM_ID_BEND_LIMIT_MIN     0x20 /* 弯曲关节最小限位 (0.01°) */
 #define PARAM_ID_BEND_LIMIT_MAX     0x21 /* 弯曲关节最大限位 (0.01°) */
 #define PARAM_ID_WAVE_LIMIT_MIN     0x22 /* 侧摆关节最小限位 (0.01°) */
@@ -99,7 +94,6 @@ extern "C" {
 #define SYS_CTRL_CLEAR_FAULT        0x02
 #define SYS_CTRL_ESTOP              0x03 /* 急停停止控制 (FR007) */
 #define SYS_CTRL_CLEAR_NON_FATAL    0x04 /* 清除非严重故障码 (不影响手转动，保留错误码记录) */
-#define SYS_CTRL_SET_FAULT_OVERRIDE 0x05 /* 设置故障码屏蔽/单指测试放行模式 (joint_mask: 关节屏蔽掩码, stop_mode: 1使能/0禁用) */
 
 /* 停止模式配置 (FR007 Stop Mode) */
 #define STOP_MODE_SMOOTH        0x00 /* 减速平稳停机 (按受控减速度斜坡平滑降速至0并闭环保持) */
@@ -130,18 +124,16 @@ extern "C" {
 #define USB_ERR_USB_TIMEOUT          (1U << 15) /* Bit 15: USB 离线超时保护 (>1000ms) */
 
 /* 关节角度软件限位 (单位: 0.01度) */
-#define JOINT_BEND_MIN_LIMIT_0_01DEG   (-200)  /* J1~J3 弯曲关节最小角度: -45.00° */
-#define JOINT_BEND_MAX_LIMIT_0_01DEG   (14500) /* J1~J3 弯曲关节最大角度: +45.00° */
-#define JOINT_WAVE_MIN_LIMIT_0_01DEG   (    0)  /* J4~J5: 0.00 deg (aligned with URDF) */
-#define JOINT_WAVE_MAX_LIMIT_0_01DEG   ( 9000)  /* J4~J5: +90.00 deg */
-#define JOINT_WAVE_DEBUG_MIN_LIMIT_0_01DEG (-2000) /* J4~J5 debug min: -20.00 deg */
+#define JOINT_BEND_MIN_LIMIT_0_01DEG   (-4000) /* J1~J3 弯曲关节最小角度: -40.00° */
+#define JOINT_BEND_MAX_LIMIT_0_01DEG   ( 9000) /* J1~J3 弯曲关节最大角度: +90.00° */
+#define JOINT_WAVE_MIN_LIMIT_0_01DEG   (-4000) /* J4~J5 侧摆关节最小角度: -40.00° */
+#define JOINT_WAVE_MAX_LIMIT_0_01DEG   ( 9000) /* J4~J5 侧摆关节最大角度: +90.00° */
 
 /* 关节角度软件限位 (单位: 度, float) */
-#define JOINT_BEND_MIN_LIMIT_DEG       (-2.0f)
-#define JOINT_BEND_MAX_LIMIT_DEG       (145.0f)
-#define JOINT_WAVE_MIN_LIMIT_DEG       ( 0.0f)
-#define JOINT_WAVE_MAX_LIMIT_DEG       (90.0f)
-#define JOINT_WAVE_DEBUG_MIN_LIMIT_DEG (-20.0f)
+#define JOINT_BEND_MIN_LIMIT_DEG       (-40.0f)
+#define JOINT_BEND_MAX_LIMIT_DEG       ( 90.0f)
+#define JOINT_WAVE_MIN_LIMIT_DEG       (-40.0f)
+#define JOINT_WAVE_MAX_LIMIT_DEG       ( 90.0f)
 
 #pragma pack(push, 1)
 
@@ -214,7 +206,6 @@ typedef struct {
     int32_t  motor_pos[3];      /* 3 弯曲指 TMC6460 32位电机内部位置 */
     int16_t  motor_tqe[3];      /* 3 弯曲指 TMC6460 原始力矩 Iq */
     uint16_t raw_temp[5];       /* 5 关节温度传感器 12位裸 ADC 读数 (0..2: Bend, 3..4: Wave) */
-    int16_t  adm_offset[3];     /* 3 弯曲指导纳顺应退让角 (单位: 0.01°) */
 } Ack_RawDebug_Payload_t;
 
 /* CMD_PARAM_WRITE = 0x07: 参数写入载荷 (5 字节) */
@@ -321,7 +312,6 @@ typedef struct {
     uint16_t raw_temp[5];     /* 5 关节温度传感器 12位裸 ADC 读数 (0..2: Bend, 3..4: Wave) */
     uint8_t  stage[3];        /* 3 弯曲指当前所处阶段 (0: 基节, 1: 指中) */
     int16_t  cur_mid_p[3];    /* 3 弯曲指指中当前实际蜷缩角度 (0.01°) */
-    int16_t  adm_offset[3];   /* 3 弯曲指导纳顺应退让角 (0.01°) */
 } Fb_Snapshot_t;
 
 /* ============================================================
@@ -386,10 +376,6 @@ extern volatile uint8_t  g_comm_timeout_policy;   /* FRSAF007: 超时策略 (0:�
 extern volatile uint8_t  g_strain_fault_policy;   /* FRSAF005: 应变片故障策略 (0:停止力控, 1:保持) */
 extern volatile uint8_t  g_cooling_derate_active; /* FRSAF006: 散热异常降额限矩生效标志 */
 
-/** 故障码屏蔽与单指调试模式掩码 (Bit0~4: 对应J1~J5, Bit7: 全局开启) */
-extern volatile uint8_t  g_fault_override_mask;
-#define IS_JOINT_FAULT_MASKED(idx) (((g_fault_override_mask) & 0x80U) && ((g_fault_override_mask) & (1U << (idx))))
-
 /**
  * @brief 力控参数与实时微力感知结构体 (FR-FC-006 / FR-FC-007)
  */
@@ -399,9 +385,6 @@ typedef struct {
     float   sensitivity_N;      /* 响应灵敏度 / 微力接触判定阈值 (单位: N, 例如 0.05N = 50mN) */
     uint8_t contact_state;      /* 实时微力接触状态 (0: 离空, 1: 轻微接触) */
     float   current_force_N;    /* 实时解算滤波后的指尖实际作用力 (单位: N) */
-    float   adm_damp_B;         /* 导纳虚拟阻尼 (单位: N·s/°, 默认 0.05) */
-    float   adm_mass_M;         /* 导纳虚拟质量 (单位: N·s²/°, 默认 0.002) */
-    uint8_t adm_enable;         /* 导纳控制使能 (0: 禁用, 1: 启用) */
 } Joint_ForceConfig_t;
 
 extern Joint_ForceConfig_t g_joint_force_cfg[3];

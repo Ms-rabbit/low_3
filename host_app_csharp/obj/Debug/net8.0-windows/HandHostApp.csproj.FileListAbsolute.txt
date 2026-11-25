@@ -1,42 +1,3 @@
-D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\bin\Debug\net8.0-windows\Assets\Meshes\base_link.STL
-D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\bin\Debug\net8.0-windows\Assets\Meshes\L. rod2.STL
-D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\bin\Debug\net8.0-windows\Assets\Meshes\L.mid rod3.STL
-D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\bin\Debug\net8.0-windows\Assets\Meshes\L.tip rod4.STL
-D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\bin\Debug\net8.0-windows\Assets\Meshes\left link1.STL
-D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\bin\Debug\net8.0-windows\Assets\Meshes\LL link10.STL
-D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\bin\Debug\net8.0-windows\Assets\Meshes\LL link11.STL
-D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\bin\Debug\net8.0-windows\Assets\Meshes\LL link12.STL
-D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\bin\Debug\net8.0-windows\Assets\Meshes\LL link14.STL
-D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\bin\Debug\net8.0-windows\Assets\Meshes\LL link9.STL
-D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\bin\Debug\net8.0-windows\Assets\Meshes\LR link13.STL
-D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\bin\Debug\net8.0-windows\Assets\Meshes\LR link5.STL
-D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\bin\Debug\net8.0-windows\Assets\Meshes\LR link6.STL
-D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\bin\Debug\net8.0-windows\Assets\Meshes\LR link7.STL
-D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\bin\Debug\net8.0-windows\Assets\Meshes\m.mid rod2.STL
-D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\bin\Debug\net8.0-windows\Assets\Meshes\m.tip rod3.STL
-D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\bin\Debug\net8.0-windows\Assets\Meshes\mid link.STL
-D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\bin\Debug\net8.0-windows\Assets\Meshes\Ml link10.STL
-D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\bin\Debug\net8.0-windows\Assets\Meshes\Ml link11.STL
-D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\bin\Debug\net8.0-windows\Assets\Meshes\Ml link13.STL
-D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\bin\Debug\net8.0-windows\Assets\Meshes\Ml link8.STL
-D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\bin\Debug\net8.0-windows\Assets\Meshes\Ml link9.STL
-D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\bin\Debug\net8.0-windows\Assets\Meshes\Mr link12.STL
-D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\bin\Debug\net8.0-windows\Assets\Meshes\Mr link4.STL
-D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\bin\Debug\net8.0-windows\Assets\Meshes\Mr link5.STL
-D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\bin\Debug\net8.0-windows\Assets\Meshes\Mr link6.STL
-D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\bin\Debug\net8.0-windows\Assets\Meshes\R. mid rod3.STL
-D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\bin\Debug\net8.0-windows\Assets\Meshes\R.rod2.STL
-D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\bin\Debug\net8.0-windows\Assets\Meshes\R.tip rod4.STL
-D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\bin\Debug\net8.0-windows\Assets\Meshes\right link.STL
-D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\bin\Debug\net8.0-windows\Assets\Meshes\Rl link10.STL
-D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\bin\Debug\net8.0-windows\Assets\Meshes\Rl link11.STL
-D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\bin\Debug\net8.0-windows\Assets\Meshes\Rl link12.STL
-D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\bin\Debug\net8.0-windows\Assets\Meshes\Rl link14.STL
-D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\bin\Debug\net8.0-windows\Assets\Meshes\Rl link9.STL
-D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\bin\Debug\net8.0-windows\Assets\Meshes\Rr link13.STL
-D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\bin\Debug\net8.0-windows\Assets\Meshes\Rr link5.STL
-D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\bin\Debug\net8.0-windows\Assets\Meshes\Rr link6.STL
-D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\bin\Debug\net8.0-windows\Assets\Meshes\Rr link7.STL
 D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\bin\Debug\net8.0-windows\HandHostApp.exe
 D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\bin\Debug\net8.0-windows\HandHostApp.deps.json
 D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\bin\Debug\net8.0-windows\HandHostApp.runtimeconfig.json
@@ -44,7 +5,6 @@ D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵�
 D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\bin\Debug\net8.0-windows\HandHostApp.pdb
 D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\bin\Debug\net8.0-windows\CommunityToolkit.Mvvm.dll
 D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\bin\Debug\net8.0-windows\HarfBuzzSharp.dll
-D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\bin\Debug\net8.0-windows\HelixToolkit.Wpf.dll
 D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\bin\Debug\net8.0-windows\HidSharp.dll
 D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\bin\Debug\net8.0-windows\OpenTK.Audio.OpenAL.dll
 D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\bin\Debug\net8.0-windows\OpenTK.Compute.dll
@@ -104,7 +64,6 @@ D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵�
 D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\obj\Debug\net8.0-windows\MainWindow.g.cs
 D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\obj\Debug\net8.0-windows\MiniWaveformWindow.g.cs
 D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\obj\Debug\net8.0-windows\App.g.cs
-D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\obj\Debug\net8.0-windows\HandHostApp_Content.g.cs
 D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\obj\Debug\net8.0-windows\GeneratedInternalTypeHelper.g.cs
 D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\obj\Debug\net8.0-windows\HandHostApp_MarkupCompile.cache
 D:\吴湘芮\灵巧手\低自由度灵巧手三指五自由度\低自由度灵巧手各模块\low_3\host_app_csharp\obj\Debug\net8.0-windows\HandHostApp_MarkupCompile.lref

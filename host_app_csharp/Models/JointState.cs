@@ -1,4 +1,4 @@
-﻿using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.ComponentModel;
 using HandHostApp.Utils;
 
 namespace HandHostApp.Models;
@@ -20,8 +20,8 @@ public partial class JointState : ObservableObject
     [NotifyPropertyChangedFor(nameof(MaxAngle))]
     private double _customMaxAngle = double.NaN;
 
-    public double MinAngle => !double.IsNaN(CustomMinAngle) ? CustomMinAngle : (IsWaveJoint ? 0.0 : 0.0);
-    public double MaxAngle => !double.IsNaN(CustomMaxAngle) ? CustomMaxAngle : (IsWaveJoint ? 90.0 : 140.0);
+    public double MinAngle => !double.IsNaN(CustomMinAngle) ? CustomMinAngle : -40.0;
+    public double MaxAngle => !double.IsNaN(CustomMaxAngle) ? CustomMaxAngle : 90.0;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(DisplayAngleText))]
@@ -196,7 +196,7 @@ public partial class JointState : ObservableObject
     public bool IsRotating => MotionDirection != JointMotionDirection.Static;
 
     /// <summary>
-    /// 到位判定容差门限 (°)，弯曲默认 3.0°，侧摆默认 2.5° (可通过上位机界面独立调整)
+    /// 到位判定容差门限 (°)，弯曲默认 0.5°，侧摆默认 1.5° (可通过上位机界面独立调整)
     /// </summary>
     [ObservableProperty]
     private double _inPositionToleranceDeg = 3.0;
@@ -219,12 +219,6 @@ public partial class JointState : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(DisplayForceText))]
     private double _forceN = 0.0;
-
-    /// <summary>
-    /// 导纳柔顺退让偏置角 (°)
-    /// </summary>
-    [ObservableProperty]
-    private double _admOffsetDeg = 0.0;
 
     /// <summary>
     /// 根据当前数据流模式（实际数据 vs 原始数据）格式化展示角度或原始霍尔计数

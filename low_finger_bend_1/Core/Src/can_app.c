@@ -1,6 +1,4 @@
 #include "can_app.h"
-
-volatile uint8_t g_fault_override_active = 0; /* 故障屏蔽单指调试标志 */
 #include <string.h>
 #include "strains.h"
 #include "kth7823.h"
@@ -128,7 +126,7 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
                             }
 
                             // 固件内置弯曲关节软件限位 [-45.0°, +45.0°]，超限拒绝执行运动指令
-                            if (target_value >= -5.0f && target_value <= 145.0f) {
+                            if (target_value >= -40.0f && target_value <= 90.0f) {
                                 TMC_Set_DualStage_Target(target_value, mid_target);
                             }
                         }
@@ -154,8 +152,6 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
                 {
                     if (g_hall_fault_status != HALL_FAULT_NONE) {
                         CAN_Send_Fault_Code(0x0101U, 3U, g_hall_fault_status);
-                    } else if (g_strain_fault_status & ((STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL) | ((STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL) << 4))) {
-                        CAN_Send_Fault_Code(0x0103U, 3U, g_strain_fault_status);
                     } else {
                         CAN_Send_Fault_Code(0x0000U, 0U, 0U);
                     }
@@ -164,10 +160,6 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
                 {
                     if (g_hall_fault_status != HALL_FAULT_NONE) {
                         CAN_Send_Error_Code(0x0401U, 2U, g_hall_fault_status);
-                    } else if (g_strain_fault_status & ((STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL) | ((STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL) << 4))) {
-                        CAN_Send_Error_Code(0x0402U, 2U, g_strain_fault_status);
-                    } else if (g_strain_fault_status & (STRAIN_FAULT_SATURATE | (STRAIN_FAULT_SATURATE << 4))) {
-                        CAN_Send_Error_Code(0x0403U, 1U, g_strain_fault_status);
                     } else {
                         CAN_Send_Error_Code(0x0000U, 0U, 0U);
                     }
@@ -182,17 +174,8 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
                     }
                     else if (subcmd == 0x02) // 参数同步
                     {
-
                         uint8_t param_id = RxData[1];
                         int32_t val = (int32_t)(RxData[2] | (RxData[3] << 8) | (RxData[4] << 16) | (RxData[5] << 24));
-                        if (param_id == 0x06) {
-                            uint8_t mask = (uint8_t)(val & 0xFF);
-                            if ((mask & 0x80U) && (mask & (1U << (CAN_DEVICE_ID - 1)))) {
-                                g_fault_override_active = 1U;
-                            } else {
-                                g_fault_override_active = 0U;
-                            }
-                        }
                         if (param_id == (0x40 + (CAN_DEVICE_ID - 1))) {
                             g_kth7823_offset = (uint16_t)val;
                         }
@@ -282,7 +265,6 @@ void CAN_Send_Sensor_FB(void)
     int32_t angle_diff = (int32_t)g_hall_angle - (int32_t)g_kth7823_offset;
     while (angle_diff > 32767) angle_diff -= 65536;
     while (angle_diff < -32768) angle_diff += 65536;
-    angle_diff = -angle_diff; /* Invert angle report */
     int16_t angle = (int16_t)angle_diff;
     int16_t temp = (int16_t)Temperature_GetFiltered();
 

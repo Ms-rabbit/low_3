@@ -335,21 +335,6 @@ public sealed class HandCommunicationWorker : IDisposable
     /// 投递清除非严重故障指令 (CMD_SYS_CTRL = 0x01, sysCtrl = 0x04)
     /// 不影响手转动，保留错误码记录
     /// </summary>
-        /// <summary>
-    /// 投递故障码屏蔽与单指调试放行配置
-    /// </summary>
-    public void PostFaultOverride(byte jointMask, bool enable)
-    {
-        byte val = (byte)(enable ? (0x80 | (jointMask & 0x1F)) : 0x00);
-        if (ActiveChannel != CommunicationChannel.WebSocket)
-        {
-            byte[] frame = ProtocolCodec.BuildFaultOverrideFrame(jointMask, enable);
-            _priorityCommandQueue.Enqueue(frame);
-            _priorityCommandQueue.Enqueue((byte[])frame.Clone());
-        }
-        PostParamWrite(ProtocolConstants.ParamIdFaultOverrideMask, val);
-    }
-
     public void PostClearNonFatalFault(byte jointMask = ProtocolConstants.JointMaskAll)
     {
         byte[] frame = ProtocolCodec.BuildSysCtrlClearNonFatalFrame(jointMask);
@@ -429,10 +414,9 @@ public sealed class HandCommunicationWorker : IDisposable
                 _hidService.WriteReport(frameToSend);
             }
 
-            // 4. 读取下位机定长 64 字节回包并排空驱动内核积压队列 (彻底消除秒级显示滞后)
+            // 4. 读取下位机定长 64 字节回包并根据功能码精准分流分发 (适当放宽超时至35ms，容忍Windows调度抖动，收到时会立即返回)
             byte[]? readBuffer = _hidService.ReadReport(35);
-            int drainLimit = 50;
-            while (readBuffer != null && readBuffer.Length > 0)
+            if (readBuffer != null && readBuffer.Length > 0)
             {
                 ReadOnlySpan<byte> span = readBuffer;
                 if (span.Length > 2 && span[0] == 0x00 && span[1] == 0xAA && span[2] == 0x55)
@@ -492,10 +476,6 @@ public sealed class HandCommunicationWorker : IDisposable
                             break;
                     }
                 }
-
-                // 排空读取后续在操作系统 HID 驱动中积压的数据包 (超时 1ms，若无积压立刻返回 null 退出循环)
-                if (--drainLimit <= 0 || _cts.IsCancellationRequested) break;
-                readBuffer = _hidService.ReadReport(1);
             }
 
             // 5. 检查物理硬件断开

@@ -1,254 +1,71 @@
 using System;
-using System.Collections.Generic;
-using System.IO;
-using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Media3D;
-using HelixToolkit.Wpf;
-using HandHostApp.Utils;
 
 namespace HandHostApp.Controls;
 
 public partial class HandVisualControl : UserControl
 {
-    // 受力状态色阶
-    private static readonly Color ColorGreen  = Color.FromRgb(0x10, 0xB9, 0x81); // 空载/常态
-    private static readonly Color ColorBlue   = Color.FromRgb(0x3B, 0x82, 0xF6); // 微力触碰
-    private static readonly Color ColorYellow = Color.FromRgb(0xF5, 0x9E, 0x0B); // 中度负载
-    private static readonly Color ColorRed    = Color.FromRgb(0xEF, 0x44, 0x44); // 极限受力
-
-    private static readonly SolidColorBrush GreenBrush  = new(ColorGreen);
-    private static readonly SolidColorBrush BlueBrush   = new(ColorBlue);
-    private static readonly SolidColorBrush YellowBrush = new(ColorYellow);
-    private static readonly SolidColorBrush RedBrush    = new(ColorRed);
+    private static readonly SolidColorBrush GreenBrush  = new(Color.FromRgb(0x10, 0xB9, 0x81));
+    private static readonly SolidColorBrush BlueBrush   = new(Color.FromRgb(0x3B, 0x82, 0xF6)); // 微力轻微接触高亮
+    private static readonly SolidColorBrush YellowBrush = new(Color.FromRgb(0xF5, 0x9E, 0x0B));
+    private static readonly SolidColorBrush RedBrush    = new(Color.FromRgb(0xEF, 0x44, 0x44));
 
     public bool IsRawMode { get; set; } = false;
-
-    // 存储所有 link 的 3D 节点及每个 joint 的旋转变换对象
-    private readonly Dictionary<string, Model3DGroup> _linkGroups = new();
-    private readonly Dictionary<string, AxisAngleRotation3D> _jointRotations = new();
-
-    // 指尖 3D 受力动态变色材质
-    private readonly DiffuseMaterial _tipF1Material = new(new SolidColorBrush(ColorGreen)); // 右指 (F1)
-    private readonly DiffuseMaterial _tipF2Material = new(new SolidColorBrush(ColorGreen)); // 左指 (F2)
-    private readonly DiffuseMaterial _tipF3Material = new(new SolidColorBrush(ColorGreen)); // 中指 (F3)
-
-    private bool _is3DInitialized = false;
-
-    // 严格从 3f-URDF_fixed.urdf 导出的 11 组核心活动指骨装配拓扑结构 (子节点, 父节点, STL零件, 偏移xyz, 旋转轴axis)
-    // 过滤掉内部 27 根微型从动闭环推拉杆，保证主骨架在无多体物理约束求解器下 100% 紧密刚性连结、不产生浮动和破面
-    private static readonly (string child, string parent, string mesh, double x, double y, double z, double ax, double ay, double az)[] UrdfJointDefs =
-    {
-        // 1. 左指链 (Left Finger, J5 侧摆 + J2 弯曲)
-        ("left link1",  "base_link",  "left link1.STL",   0.0337,     0.014581,  0.0125,    0.0, 0.0, 1.0),
-        ("L. rod2",     "left link1", "L. rod2.STL",      0.0003,     0.0155,    0.1075,    1.0, 0.0, 0.0),
-        ("L.mid rod3",  "L. rod2",    "L.mid rod3.STL",  -0.01,      -0.034649,  0.040888,  1.0, 0.0, 0.0),
-        ("L.tip rod4",  "L.mid rod3", "L.tip rod4.STL",   0.0004,    -0.018991,  0.022449,  1.0, 0.0, 0.0),
-
-        // 2. 中指链 (Middle Finger, J3 弯曲，对置指)
-        ("mid link",    "base_link",  "mid link.STL",    -0.0003,    -0.058919,  0.11986,   1.0, 0.0, 0.0),
-        ("m.mid rod2",  "mid link",   "m.mid rod2.STL",   0.01,       0.033879,  0.040758,  1.0, 0.0, 0.0),
-        ("m.tip rod3",  "m.mid rod2", "m.tip rod3.STL",  -0.0004,     0.019433,  0.022855,  1.0, 0.0, 0.0),
-
-        // 3. 右指链 (Right Finger, J4 侧摆 + J1 弯曲)
-        ("right link",  "base_link",  "right link.STL",  -0.03462,    0.014862,  0.0125,    0.0, 0.0, 1.0),
-        ("R.rod2",      "right link", "R.rod2.STL",       0.0012198,  0.015218,  0.10764,   1.0, 0.0, 0.0),
-        ("R. mid rod3", "R.rod2",     "R. mid rod3.STL", -0.01,      -0.034068,  0.040465,  1.0, 0.0, 0.0),
-        ("R.tip rod4",  "R. mid rod3","R.tip rod4.STL",   0.0004,    -0.019539,  0.022764,  1.0, 0.0, 0.0),
-    };
 
     public HandVisualControl()
     {
         InitializeComponent();
-        Loaded += OnLoaded;
-    }
-
-    private void OnLoaded(object sender, RoutedEventArgs e)
-    {
-        if (_is3DInitialized) return;
-        _is3DInitialized = true;
-        Init3DUrdfScene();
     }
 
     /// <summary>
-    /// 自动根据 URDF 真实拓扑结构加载组装 CAD 实体模型
+    /// 更新手部姿态与触觉应力分布
     /// </summary>
-    private void Init3DUrdfScene()
-    {
-        try
-        {
-            // 启用鼠标左键拖动 360° 旋转、右键旋转、中键平移、滚轮缩放
-            ViewportHand.RotateGesture = new MouseGesture(MouseAction.LeftClick);
-            ViewportHand.RotateGesture2 = new MouseGesture(MouseAction.RightClick);
-            ViewportHand.PanGesture = new MouseGesture(MouseAction.MiddleClick);
-            ViewportHand.PanGesture2 = new MouseGesture(MouseAction.RightClick, ModifierKeys.Shift);
-            ViewportHand.IsRotationEnabled = true;
-            ViewportHand.IsPanEnabled = true;
-            ViewportHand.IsZoomEnabled = true;
-            ViewportHand.CameraMode = CameraMode.Inspect;
-            ViewportHand.CameraRotationMode = CameraRotationMode.Turntable;
-
-            // 精确设置相机视角: 3/4 俯视黄金观察视角，居中俯视抓握开距与三指对置分布
-            ViewportHand.Camera = new PerspectiveCamera
-            {
-                Position = new Point3D(0.20, -0.32, 0.22),
-                LookDirection = new Vector3D(-0.20, 0.31, -0.11),
-                UpDirection = new Vector3D(0, 0, 1),
-                FieldOfView = 38
-            };
-
-            string meshDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Assets", "Meshes");
-            if (!Directory.Exists(meshDir))
-            {
-                string devDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", "..", "..", "Assets", "Meshes");
-                if (Directory.Exists(devDir)) meshDir = Path.GetFullPath(devDir);
-            }
-            if (!Directory.Exists(meshDir)) return;
-
-            // 区分各零件的高质感工程材质
-            var matBase  = new DiffuseMaterial(new SolidColorBrush(Color.FromRgb(0x33, 0x41, 0x55))); // 手掌基座: 工业深灰
-            var matSteer = new DiffuseMaterial(new SolidColorBrush(Color.FromRgb(0x47, 0x55, 0x69))); // 偏航电机支架: 哑光深钢
-            var matBone  = new DiffuseMaterial(new SolidColorBrush(Color.FromRgb(0x25, 0x63, 0xEB))); // 指骨主干: 科技蓝
-
-            // 1. 初始化手掌基座根节点
-            var baseGroup = new Model3DGroup();
-            var baseModel = LoadStl(Path.Combine(meshDir, "base_link.STL"), matBase);
-            if (baseModel != null) baseGroup.Children.Add(baseModel);
-            _linkGroups["base_link"] = baseGroup;
-
-            // 2. 依次按 URDF 拓扑构建所有 11 个核心活动关节节点
-            foreach (var jnt in UrdfJointDefs)
-            {
-                var childGroup = new Model3DGroup();
-
-                // 旋转轴控制器
-                var rot = new AxisAngleRotation3D(new Vector3D(jnt.ax, jnt.ay, jnt.az), 0);
-                _jointRotations[jnt.child] = rot;
-
-                // 关节变换组: 先绕局部轴自转 -> 再平移到父零件销轴孔位
-                var tg = new Transform3DGroup();
-                tg.Children.Add(new RotateTransform3D(rot));
-                tg.Children.Add(new TranslateTransform3D(jnt.x, jnt.y, jnt.z));
-                childGroup.Transform = tg;
-
-                // 选择零件材质 (指尖绑定受力材质，主干绑定科技蓝，电机架绑定深钢灰)
-                Material curMat;
-                if (jnt.child == "R.tip rod4")      curMat = _tipF1Material;
-                else if (jnt.child == "L.tip rod4") curMat = _tipF2Material;
-                else if (jnt.child == "m.tip rod3") curMat = _tipF3Material;
-                else if (jnt.child == "left link1" || jnt.child == "right link") curMat = matSteer;
-                else curMat = matBone;
-
-                var meshModel = LoadStl(Path.Combine(meshDir, jnt.mesh), curMat);
-                if (meshModel != null) childGroup.Children.Add(meshModel);
-
-                _linkGroups[jnt.child] = childGroup;
-
-                // 挂载到父节点
-                if (_linkGroups.TryGetValue(jnt.parent, out var parentGroup))
-                {
-                    parentGroup.Children.Add(childGroup);
-                }
-            }
-
-            // 3. 将组装完整的机器人手放入视窗容器
-            HandModelGroup.Children.Clear();
-            HandModelGroup.Children.Add(_linkGroups["base_link"]);
-
-            // 刷新初始姿态为 0° 平直自然位
-            UpdatePosture(new double[] { 0, 0, 0, 0, 0 }, null, null);
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"[3D Viewport] URDF 场景初始化异常: {ex.Message}");
-        }
-    }
-
-    private static Model3DGroup? LoadStl(string filePath, Material material)
-    {
-        if (!File.Exists(filePath)) return null;
-        try
-        {
-            // 每次必须全新实例化 StLReader，严禁跨文件复用（复用会导致内部缓存叠加，产生模型多重堆叠）
-            var reader = new StLReader();
-            var model = reader.Read(filePath);
-            ApplyMaterial(model, material);
-            return model;
-        }
-        catch
-        {
-            return null;
-        }
-    }
-
-    private static void ApplyMaterial(Model3D model, Material material)
-    {
-        if (model is GeometryModel3D geom)
-        {
-            geom.Material = material;
-            geom.BackMaterial = material;
-        }
-        else if (model is Model3DGroup grp)
-        {
-            foreach (var child in grp.Children)
-            {
-                ApplyMaterial(child, material);
-            }
-        }
-    }
-
-    /// <summary>
-    /// 实时姿态与触觉更新 (40Hz 严密驱动真实 CAD 3D 骨架)
-    /// </summary>
+    /// <param name="angles">5 轴角度: 0..2 弯曲 (J1~J3), 3..4 侧摆 (J4~J5)</param>
+    /// <param name="strain1">3 弯曲指尖主拉压应变 (Node 1~3)</param>
+    /// <param name="strain2">3 弯曲指尖侧偏分向应变 (Node 1~3)</param>
+    /// <param name="isContacted">3 弯曲指尖微力接触状态 (FR-FC-007)</param>
+    /// <param name="forcesN">3 弯曲指尖物理作用力 (单位: N)</param>
     public void UpdatePosture(double[]? angles, short[]? strain1, short[]? strain2, bool[]? isContacted = null, double[]? forcesN = null, int[]? baselines = null)
     {
         if (angles == null || angles.Length < 5) return;
 
-        double j1 = angles[0]; // 右指弯曲
-        double j2 = angles[1]; // 左指弯曲
-        double j3 = angles[2]; // 中指弯曲
-        double j4 = angles[3]; // 右指侧摆
-        double j5 = angles[4]; // 左指侧摆
+        // 1. 关节角度旋转 (符合真实三指五自由度抓握与外展运动学)
+        // 侧摆 Wave: J4 (拇指外展/内收), J5 (食指外展/内收)
+        RotateF1Wave.Angle = -angles[3]; // J4 负向向外展
+        RotateF2Wave.Angle = angles[4];  // J5 正向向外展
 
-        // 1. 闭环连杆自然阶段映射解算 (0°~20° 贴近平直基座，20°~90° 卡死平台中节自适应卷曲抓取)
-        var solR = FingerKinematics.SolveBendKinematics(j1);
-        var solL = FingerKinematics.SolveBendKinematics(j2);
-        var solM = FingerKinematics.SolveBendKinematics(j3);
+        // 弯曲 Bend: J1 (拇指弯曲向心抓握), J2 (食指弯曲向心抓握), J3 (中指弯曲下扣抓握)
+        // 拇指弯曲向掌心内扣 (向右旋转 + 2.5D透视缩放)
+        double bendF1 = Math.Clamp(angles[0], -45.0, 90.0);
+        RotateF1Bend.Angle = bendF1 * 0.75;
+        double cosF1 = Math.Cos(bendF1 * Math.PI / 180.0);
+        ScaleF1Bend.ScaleY = Math.Max(0.4, cosF1);
 
-        // 2. 驱动 3D 关节骨架旋转 (与 URDF 坐标系及旋转轴 100% 对齐)
-        // 右指 F1 (J4 侧摆向右外展, J1 弯曲向掌心收拢)
-        if (_jointRotations.TryGetValue("right link", out var rotRWave)) rotRWave.Angle = j4;
-        double rProxAngle = 20.0 - solR.ProxDeg; // 0° 时为 0，20° 时为 +20°
-        if (_jointRotations.TryGetValue("R.rod2", out var rotRProx))      rotRProx.Angle = rProxAngle;
-        if (_jointRotations.TryGetValue("R. mid rod3", out var rotRMid)) rotRMid.Angle = solR.MidDeg;
-        if (_jointRotations.TryGetValue("R.tip rod4", out var rotRTip))  rotRTip.Angle = solR.TipDeg;
+        // 食指弯曲向掌心内扣 (向左旋转 + 2.5D透视缩放)
+        double bendF2 = Math.Clamp(angles[1], -45.0, 90.0);
+        RotateF2Bend.Angle = -bendF2 * 0.75;
+        double cosF2 = Math.Cos(bendF2 * Math.PI / 180.0);
+        ScaleF2Bend.ScaleY = Math.Max(0.4, cosF2);
 
-        // 左指 F2 (J5 侧摆向左外展, J2 弯曲向掌心收拢)
-        if (_jointRotations.TryGetValue("left link1", out var rotLWave)) rotLWave.Angle = -j5;
-        double lProxAngle = 20.0 - solL.ProxDeg; // 0° 时为 0，20° 时为 +20°
-        if (_jointRotations.TryGetValue("L. rod2", out var rotLProx))     rotLProx.Angle = lProxAngle;
-        if (_jointRotations.TryGetValue("L.mid rod3", out var rotLMid))   rotLMid.Angle = solL.MidDeg;
-        if (_jointRotations.TryGetValue("L.tip rod4", out var rotLTip))   rotLTip.Angle = solL.TipDeg;
+        // 中指弯曲下扣 (纯前向俯冲，2.5D透视缩短与下移，绝不横向偏转)
+        double bendF3 = Math.Clamp(angles[2], -45.0, 90.0);
+        double cosF3 = Math.Max(0.35, Math.Cos(bendF3 * Math.PI / 180.0));
+        ScaleF3Bend.ScaleY = cosF3;
+        TransF3Bend.Y = 28.0 * (1.0 - cosF3);
+        RotateF3Bend.Angle = 0;
 
-        // 中指 F3 (J3 弯曲向掌心收拢，对置指位于 Y<0 侧，旋转方向与左/右指相反)
-        double mProxAngle = -(20.0 - solM.ProxDeg); // 0° 时为 0，20° 时为 -20°
-        if (_jointRotations.TryGetValue("mid link", out var rotMProx))   rotMProx.Angle = mProxAngle;
-        if (_jointRotations.TryGetValue("m.mid rod2", out var rotMMid)) rotMMid.Angle = -solM.MidDeg;
-        if (_jointRotations.TryGetValue("m.tip rod3", out var rotMTip)) rotMTip.Angle = -solM.TipDeg;
+        // 2. 更新角度文字标签
+        TxtF1Angle.Text = $"J1: {angles[0]:F1}° | J4: {angles[3]:F1}°";
+        TxtF3Angle.Text = $"J3: {angles[2]:F1}° (直连基座)";
+        TxtF2Angle.Text = $"J2: {angles[1]:F1}° | J5: {angles[4]:F1}°";
 
-        // 3. 更新界面文字标签
-        TxtF1Angle.Text = $"J1: {j1:F1}° | J4: {j4:F1}°";
-        TxtF3Angle.Text = $"J3: {j3:F1}° (直连基座)";
-        TxtF2Angle.Text = $"J2: {j2:F1}° | J5: {j5:F1}°";
-
-        // 4. 指尖触觉受力变色 (动态改变 3D 指尖 STL 材质)
+        // 3. 指尖去皮滤波应变片受力状态与微力接触映射 (FR-FC-007)
         if (strain1 != null && strain1.Length >= 3 && strain2 != null && strain2.Length >= 3)
         {
-            bool c1 = isContacted != null && isContacted.Length >= 3 && isContacted[0];
-            bool c2 = isContacted != null && isContacted.Length >= 3 && isContacted[1];
-            bool c3 = isContacted != null && isContacted.Length >= 3 && isContacted[2];
+            bool c1 = isContacted != null && isContacted.Length >= 3 ? isContacted[0] : false;
+            bool c2 = isContacted != null && isContacted.Length >= 3 ? isContacted[1] : false;
+            bool c3 = isContacted != null && isContacted.Length >= 3 ? isContacted[2] : false;
 
             double f1 = forcesN != null && forcesN.Length >= 3 ? forcesN[0] : Math.Max(Math.Abs(strain1[0]), Math.Abs(strain2[0])) * 0.0085;
             double f2 = forcesN != null && forcesN.Length >= 3 ? forcesN[1] : Math.Max(Math.Abs(strain1[1]), Math.Abs(strain2[1])) * 0.0085;
@@ -261,66 +78,59 @@ public partial class HandVisualControl : UserControl
             int b3s1 = (baselines != null && baselines.Length > 4) ? baselines[4] : 2048;
             int b3s2 = (baselines != null && baselines.Length > 5) ? baselines[5] : 2048;
 
-            ApplyForceVisual(f1, c1, strain1[0], strain2[0], b1s1, b1s2, _tipF1Material, TxtF1Force, TxtF1StrainDetail, BadgeF1);
-            ApplyForceVisual(f3, c3, strain1[2], strain2[2], b3s1, b3s2, _tipF3Material, TxtF3Force, TxtF3StrainDetail, BadgeF3);
-            ApplyForceVisual(f2, c2, strain1[1], strain2[1], b2s1, b2s2, _tipF2Material, TxtF2Force, TxtF2StrainDetail, BadgeF2);
+            // F1: 索引 0, F3: 索引 2, F2: 索引 1
+            ApplyStrainStyle(strain1[0], strain2[0], c1, f1, TipF1Core, TipF1Glow, TxtF1Force, TxtF1StrainDetail, BadgeF1, b1s1, b1s2);
+            ApplyStrainStyle(strain1[2], strain2[2], c3, f3, TipF3Core, TipF3Glow, TxtF3Force, TxtF3StrainDetail, BadgeF3, b3s1, b3s2);
+            ApplyStrainStyle(strain1[1], strain2[1], c2, f2, TipF2Core, TipF2Glow, TxtF2Force, TxtF2StrainDetail, BadgeF2, b2s1, b2s2);
         }
 
-        TxtSummary.Text = $"J1:{j1:F1}° | J2:{j2:F1}° | J3:{j3:F1}° | J4:{j4:F1}° | J5:{j5:F1}°";
+        TxtSummary.Text = $"J1:{angles[0]:F1}° | J2:{angles[1]:F1}° | J3:{angles[2]:F1}° | J4:{angles[3]:F1}° | J5:{angles[4]:F1}°";
     }
 
-    private void ApplyForceVisual(double forceN, bool isContact, short s1, short s2, int base1, int base2,
-        DiffuseMaterial tipMaterial, TextBlock txtForce, TextBlock txtDetail, TextBlock badge)
+    private void ApplyStrainStyle(short s1, short s2, bool isContact, double forceN,
+        System.Windows.Shapes.Ellipse core, System.Windows.Shapes.Ellipse glow,
+        TextBlock txtForce, TextBlock txtDetail, TextBlock badge, int base1 = 2048, int base2 = 2048)
     {
         txtForce.Text = $"接触力: {forceN:F2} N";
         if (IsRawMode)
         {
-            txtDetail.Text = $"S1: {base1 + s1} ADC | S2: {base2 + s2} ADC";
+            // 科研原始模式下显示以去皮标定基线居中的原始 ADC 读数
+            int adc1 = base1 + s1;
+            int adc2 = base2 + s2;
+            txtDetail.Text = $"S1: {adc1} ADC | S2: {adc2} ADC";
         }
         else
         {
             txtDetail.Text = $"S1: {s1} cts | S2: {s2} cts";
         }
 
-        Color targetColor;
-        SolidColorBrush targetBrush;
-        string badgeText;
-
         if (forceN >= 3.0)
         {
-            targetColor = ColorRed;
-            targetBrush = RedBrush;
-            badgeText = "强力";
+            core.Fill = RedBrush;
+            glow.Fill = new SolidColorBrush(Color.FromArgb(0x77, 0xEF, 0x44, 0x44));
+            badge.Text = "强力";
+            badge.Foreground = RedBrush;
         }
         else if (forceN >= 0.5)
         {
-            targetColor = ColorYellow;
-            targetBrush = YellowBrush;
-            badgeText = "适度";
+            core.Fill = YellowBrush;
+            glow.Fill = new SolidColorBrush(Color.FromArgb(0x55, 0xF5, 0x9E, 0x0B));
+            badge.Text = "适度";
+            badge.Foreground = YellowBrush;
         }
         else if (isContact || forceN >= 0.05)
         {
-            targetColor = ColorBlue;
-            targetBrush = BlueBrush;
-            badgeText = "微触";
+            core.Fill = BlueBrush;
+            glow.Fill = new SolidColorBrush(Color.FromArgb(0x66, 0x3B, 0x82, 0xF6));
+            badge.Text = "微触";
+            badge.Foreground = BlueBrush;
         }
         else
         {
-            targetColor = ColorGreen;
-            targetBrush = GreenBrush;
-            badgeText = "空载";
-        }
-
-        badge.Text = badgeText;
-        badge.Foreground = targetBrush;
-
-        if (tipMaterial.Brush is SolidColorBrush scb)
-        {
-            scb.Color = targetColor;
-        }
-        else
-        {
-            tipMaterial.Brush = new SolidColorBrush(targetColor);
+            core.Fill = GreenBrush;
+            glow.Fill = new SolidColorBrush(Color.FromArgb(0x33, 0x10, 0xB9, 0x81));
+            badge.Text = "空载";
+            badge.Foreground = GreenBrush;
         }
     }
 }

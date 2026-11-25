@@ -54,18 +54,6 @@ public static class ProtocolCodec
     /// <summary>
     /// 组装急停控制报文 (CMD_SYS_CTRL = 0x01, sysCtrl = 0x03, FR007)
     /// </summary>
-        /// <summary>
-    /// 封装故障码屏蔽与单指调试模式控制帧 (CMD_SYS_CTRL = 0x01, sysCtrl = 0x05)
-    /// </summary>
-    public static byte[] BuildFaultOverrideFrame(byte jointMask, bool enable)
-    {
-        Span<byte> payload = stackalloc byte[ProtocolConstants.LenSysCtrlWithMode];
-        payload[0] = ProtocolConstants.SysCtrlSetFaultOverride;
-        payload[1] = jointMask;
-        payload[2] = (byte)(enable ? 1 : 0);
-        return PackFrame(ProtocolConstants.CmdSysCtrl, payload);
-    }
-
     public static byte[] BuildEmergencyStopFrame(byte stopMode = ProtocolConstants.StopModeSmooth, byte jointMask = ProtocolConstants.JointMaskAll)
     {
         Span<byte> payload = stackalloc byte[ProtocolConstants.LenSysCtrlWithMode];
@@ -492,16 +480,6 @@ public static class ProtocolCodec
             waveRawTemp[0] = rawTemps[3];
             waveRawTemp[1] = rawTemps[4];
         }
-
-        double[] admOffsetDeg = new double[3];
-        if (length >= ProtocolConstants.LenRawDebugFeedbackEx)
-        {
-            for (int i = 0; i < 3; i++)
-            {
-                short offRaw = BinaryPrimitives.ReadInt16LittleEndian(payload.Slice(52 + i * 2, 2));
-                admOffsetDeg[i] = offRaw / 100.0;
-            }
-        }
         else
         {
             waveRawTemp[0] = BinaryPrimitives.ReadUInt16LittleEndian(payload.Slice(42, 2));
@@ -521,8 +499,7 @@ public static class ProtocolCodec
             MotorPosRaw = motorPosRaw,
             MotorTqeRaw = motorTqeRaw,
             RawTemps = rawTemps,
-            WaveRawTemp = waveRawTemp,
-            AdmOffsetDeg = admOffsetDeg
+            WaveRawTemp = waveRawTemp
         };
 
         return true;

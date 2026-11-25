@@ -212,7 +212,6 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
                                 g_BendNodes[idx].LatestErrorCode = rx_code;
                             }
                             g_BendNodes[idx].FaultLevel = rx_level;
-                            g_BendNodes[idx].StrainSubReason = RxData[6];
                             g_BendNodes[idx].LastUpdateTick = HAL_GetTick();
                         }
                     }

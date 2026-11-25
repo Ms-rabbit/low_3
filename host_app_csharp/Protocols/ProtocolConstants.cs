@@ -41,7 +41,6 @@ public static class ProtocolConstants
     public const byte SysCtrlClearFault = 0x02;   // 清除保护故障 (复位全部故障)
     public const byte SysCtrlEStop = 0x03;        // 急停停止控制 (FR007)
     public const byte SysCtrlClearNonFatal = 0x04;// 清除非严重故障 (不影响手转动，保留错误码记录)
-    public const byte SysCtrlSetFaultOverride = 0x05;// 设置故障码屏蔽/单指测试放行模式 (jointMask: 关节屏蔽掩码, stopMode: 1使能/0禁用)
 
     // 停止模式 (FR007 Stop Mode)
     public const byte StopModeSmooth = 0x00;      // 减速平稳停机 (按受控减速度斜坡平滑降速至0并闭环保持)
@@ -76,14 +75,9 @@ public static class ProtocolConstants
     public const byte ParamIdCommTimeoutLimit = 0x03; // 通信超时判定阈值 (单位: ms)
     public const byte ParamIdTimeoutPolicy     = 0x04; // 超时安全策略 (0:失能释放, 1:保持抓取姿态就地锁止, FRSAF007)
     public const byte ParamIdStrainFaultPolicy = 0x05; // 应变片故障策略 (0:停止力控退回位置模式, 1:保持力控, FRSAF005)
-    public const byte ParamIdFaultOverrideMask = 0x06; // 故障码屏蔽与单指调试模式掩码 (Bit0~4: J1~J5屏蔽位, Bit7: 全局开启)
     public const byte ParamIdForceLimitAll     = 0x10; // 最大夹持力上限 (mN)
     public const byte ParamIdForceKpAll        = 0x11; // 力控刚度 (0.01 N/°)
     public const byte ParamIdForceSensAll      = 0x12; // 微力灵敏度 (mN)
-    public const byte ParamIdForceDampAll     = 0x13; // 导纳虚拟阻尼 (0.0001 N·s/°)
-    public const byte ParamIdForceMassAll     = 0x14; // 导纳虚拟质量 (1e-6 N·s²/°)
-    public const byte ParamIdAdmEnable        = 0x15; // 导纳控制使能 (0: 禁用, 1: 启用)
-    public const byte ParamIdAdmMaxOffset     = 0x16; // 导纳最大退让角度 (0.01°)
     public const byte ParamIdBendLimitMin      = 0x20; // 弯曲关节最小限位
     public const byte ParamIdBendLimitMax      = 0x21; // 弯曲关节最大限位
     public const byte ParamIdWaveLimitMin      = 0x22; // 侧摆关节最小限位
@@ -128,7 +122,6 @@ public static class ProtocolConstants
     public const int LenStatusFeedbackDualStage = 58; // 双阶段直接观看数据完整载荷 (55B + 3B mid angles = 58B)
     public const int LenRawDebugFeedbackLegacy = 46; // 历史科研调试原始数据载荷长度 (仅含侧摆2路裸ADC)
     public const int LenRawDebugFeedback = 52;       // 科研调试原始数据载荷长度 (含区分位/预留位/5路原始霍尔/6路裸应变片/3路电机/5路裸温度ADC = 52B)
-    public const int LenRawDebugFeedbackEx = 58;     // 扩展科研调试原始数据载荷长度 (含 3 弯曲指导纳退让角 = 58B)
 
     // 状态反馈最小包长 (Header 2B + Len 1B + Cmd 1B + Payload 47B + CRC 2B = 53B)
     public const int MinFeedbackFrameLength = 53;

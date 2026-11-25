@@ -182,8 +182,7 @@ static uint16_t MapErrorToFault(uint16_t error_code)
  * ============================================================================ */
 static void Update_ErrorCategoryStruct(uint16_t error_code, uint8_t joint_ch_id, uint8_t set_flag)
 {
-    uint8_t joint_idx = (joint_ch_id >= 0x10U) ? (uint8_t)(joint_ch_id >> 4U) : joint_ch_id;
-    uint8_t bit_mask = (joint_idx >= 1 && joint_idx <= 5) ? (uint8_t)(1U << (joint_idx - 1)) : 0x01U;
+    uint8_t bit_mask = (joint_ch_id >= 1 && joint_ch_id <= 5) ? (uint8_t)(1U << (joint_ch_id - 1)) : 0x01U;
     uint8_t cat = (uint8_t)((error_code >> 8) & 0xFFU);
 
     switch (cat) {
@@ -319,8 +318,7 @@ static void Update_ErrorCategoryStruct(uint16_t error_code, uint8_t joint_ch_id,
 
 static void Update_FaultCategoryStruct(uint16_t fault_code, uint8_t joint_ch_id, uint8_t set_flag)
 {
-    uint8_t joint_idx = (joint_ch_id >= 0x10U) ? (uint8_t)(joint_ch_id >> 4U) : joint_ch_id;
-    uint8_t bit_mask = (joint_idx >= 1 && joint_idx <= 5) ? (uint8_t)(1U << (joint_idx - 1)) : 0x01U;
+    uint8_t bit_mask = (joint_ch_id >= 1 && joint_ch_id <= 5) ? (uint8_t)(1U << (joint_ch_id - 1)) : 0x01U;
     uint8_t cat = (uint8_t)((fault_code >> 8) & 0xFFU);
 
     switch (cat) {
@@ -467,14 +465,13 @@ static void Capture_WorkSnapshot(uint8_t joint_ch_id, Fault_Snapshot_Log_t *entr
     entry->trigger_tick = HAL_GetTick();
     entry->clear_tick = 0U;
 
-    uint8_t j_idx = (joint_ch_id >= 0x10U) ? (uint8_t)(joint_ch_id >> 4U) : joint_ch_id;
-    if (j_idx >= 1U && j_idx <= 3U) {
-        uint8_t idx = j_idx - 1U;
+    if (joint_ch_id >= 1U && joint_ch_id <= 3U) {
+        uint8_t idx = joint_ch_id - 1U;
         entry->snap_angle   = g_sys_feedback.cur_p[idx];
         entry->snap_current = g_sys_feedback.cur_i[idx];
-        entry->snap_strain  = ((joint_ch_id & 0x0FU) == 2U) ? (uint16_t)g_BendNodes[idx].Strain2 : (uint16_t)g_BendNodes[idx].Strain1;
+        entry->snap_strain  = g_BendNodes[idx].Strain1;
         entry->snap_temp    = g_BendNodes[idx].Temperature;
-    } else if (j_idx == 4U || j_idx == 5U) {
+    } else if (joint_ch_id == 4U || joint_ch_id == 5U) {
         uint8_t idx = joint_ch_id - 4U;
         entry->snap_angle   = g_WaveNodes[idx].Angle;
         entry->snap_current = 0;
@@ -547,7 +544,7 @@ static void Refresh_TopPriorityAndSort(void)
  * ============================================================================ */
 void FaultError_ReportError(uint16_t error_code, uint8_t joint_ch_id, uint8_t send_can_now)
 {
-    if (error_code == ERR_OK) {
+    if (error_code == ERR_OK || error_code == ERR_COOLING_SYS_FAULT || error_code == ERR_FAN_NO_SPEED) {
         return;
     }
 
@@ -661,12 +658,10 @@ void FaultError_AutoClearIfRecovered(uint16_t error_code, uint16_t fault_code, u
     for (uint8_t i = 0; i < g_FaultErrMgr.active_count; ) {
         Fault_Snapshot_Log_t *item = &g_FaultErrMgr.active_list[i];
         uint8_t match_err   = (error_code != 0U && item->error_code == error_code);
-        uint8_t match_fault = (fault_code != 0U && (item->fault_code == fault_code || fault_code == 0xFFFFU));
-        uint8_t j_target    = (joint_ch_id >= 0x10U) ? (uint8_t)(joint_ch_id >> 4U) : joint_ch_id;
-        uint8_t item_j      = (item->joint_ch_id >= 0x10U) ? (uint8_t)(item->joint_ch_id >> 4U) : item->joint_ch_id;
-        uint8_t match_joint = (joint_ch_id == 0U || item->joint_ch_id == joint_ch_id || (j_target != 0U && item_j == j_target));
+        uint8_t match_fault = (fault_code != 0U && item->fault_code == fault_code);
+        uint8_t match_joint = (joint_ch_id == 0U || item->joint_ch_id == joint_ch_id);
 
-        if ((match_err || match_fault) && match_joint && (item->auto_clearable || error_code == ERR_STRAIN_SATURATE || fault_code == 0xFFFFU)) {
+        if ((match_err || match_fault) && match_joint && (item->auto_clearable || error_code == ERR_STRAIN_SATURATE)) {
             /* 记录清除时间到历史日志 (3.14.5) */
             for (uint16_t h = 0; h < g_FaultErrMgr.history_total_count; h++) {
                 if (g_FaultErrMgr.history_log[h].trigger_tick == item->trigger_tick &&
@@ -769,12 +764,9 @@ void FaultError_OnCanRxMsg(uint8_t node_id, uint8_t msg_type, const uint8_t *rx_
             /* 下位机上报 0x0000 空故障码 (如零点标定校验通过后上报正常)，清除该节点霍尔、应变片与可自愈故障 */
             FaultError_ClearHallFaultOnZeroing(joint_id);
             if (joint_id >= 1U && joint_id <= 3U) {
-                g_BendNodes[joint_id - 1U].LatestFaultCode = FAULT_CODE_NONE;
-                g_BendNodes[joint_id - 1U].StrainSubReason = 0U;
                 g_FaultErrMgr.fault_cat_sensor.strain_sub_reason[joint_id - 1U] = 0U;
                 g_FaultErrMgr.fault_cat_sensor.strain_data_valid[joint_id - 1U] = 1U;
 
-                Update_FaultCategoryStruct(FAULT_STRAIN_OPEN_SHORT, joint_id, 0U);
                 Update_FaultCategoryStruct(FAULT_STRAIN_ZERO_DRIFT, joint_id, 0U);
                 Update_ErrorCategoryStruct(ERR_STRAIN_DISCONNECT, joint_id, 0U);
                 Update_ErrorCategoryStruct(ERR_STRAIN_SATURATE, joint_id, 0U);
@@ -795,28 +787,12 @@ void FaultError_OnCanRxMsg(uint8_t node_id, uint8_t msg_type, const uint8_t *rx_
                     g_FaultErrMgr.fault_cat_sensor.strain_sub_reason[joint_id - 1U] |=
                         (sub_reason != 0U) ? sub_reason : 0x01U;
                     g_FaultErrMgr.fault_cat_sensor.strain_data_valid[joint_id - 1U] = 0U;
-
-                    uint8_t s1_fault = ((sub_reason & 0x05U) != 0U) ? 1U : 0U;
-                    uint8_t s2_fault = ((sub_reason & 0x50U) != 0U) ? 1U : 0U;
-                    if (s1_fault) {
-                        FaultError_ReportFault(code, (uint8_t)((joint_id << 4U) | 0x01U), 0U);
-                    }
-                    if (s2_fault) {
-                        FaultError_ReportFault(code, (uint8_t)((joint_id << 4U) | 0x02U), 0U);
-                    }
-                    if (!s1_fault && !s2_fault) {
-                        FaultError_ReportFault(code, joint_id, 0U);
-                    }
                 } else if (code == FAULT_STRAIN_ZERO_DRIFT) {
                     g_FaultErrMgr.fault_cat_sensor.strain_sub_reason[joint_id - 1U] |=
                         (sub_reason != 0U) ? sub_reason : 0x04U;
-                    FaultError_ReportFault(code, joint_id, 0U);
-                } else {
-                    FaultError_ReportFault(code, joint_id, 0U);
                 }
-            } else {
-                FaultError_ReportFault(code, joint_id, 0U);
             }
+            FaultError_ReportFault(code, joint_id, 0U);
         }
     } else if (msg_type == MSG_TYPE_ERROR_CODE) {
         if (code == ERR_OK) {
@@ -841,28 +817,12 @@ void FaultError_OnCanRxMsg(uint8_t node_id, uint8_t msg_type, const uint8_t *rx_
                     g_FaultErrMgr.fault_cat_sensor.strain_sub_reason[joint_id - 1U] |=
                         (sub_reason != 0U) ? sub_reason : 0x01U;
                     g_FaultErrMgr.fault_cat_sensor.strain_data_valid[joint_id - 1U] = 0U;
-
-                    uint8_t s1_fault = ((sub_reason & 0x05U) != 0U) ? 1U : 0U;
-                    uint8_t s2_fault = ((sub_reason & 0x50U) != 0U) ? 1U : 0U;
-                    if (s1_fault) {
-                        FaultError_ReportError(code, (uint8_t)((joint_id << 4U) | 0x01U), 0U);
-                    }
-                    if (s2_fault) {
-                        FaultError_ReportError(code, (uint8_t)((joint_id << 4U) | 0x02U), 0U);
-                    }
-                    if (!s1_fault && !s2_fault) {
-                        FaultError_ReportError(code, joint_id, 0U);
-                    }
                 } else if (code == ERR_STRAIN_SATURATE) {
                     g_FaultErrMgr.fault_cat_sensor.strain_sub_reason[joint_id - 1U] |=
                         (sub_reason != 0U) ? sub_reason : 0x02U;
-                    FaultError_ReportError(code, joint_id, 0U);
-                } else {
-                    FaultError_ReportError(code, joint_id, 0U);
                 }
-            } else {
-                FaultError_ReportError(code, joint_id, 0U);
             }
+            FaultError_ReportError(code, joint_id, 0U);
         }
     }
 }
@@ -988,7 +948,7 @@ uint8_t FaultError_CheckHallSensors(uint32_t current_tick)
                     }
                     s_bend_prev_raw[i] = raw;
                     s_bend_stuck_cnt[i] = 0U;
-                } else if (raw == 0xFFFFU) {
+                } else if (s_bend_hall_online[i] && raw == 0xFFFFU) {
                     if (s_bend_stuck_cnt[i] < 255U) s_bend_stuck_cnt[i]++;
                     if (s_bend_stuck_cnt[i] >= MASTER_HALL_STUCK_THRESHOLD) {
                         sub_fault |= HALL_SUB_FAULT_DISCONNECT;
@@ -1172,9 +1132,10 @@ uint8_t FaultError_CheckStrainSensors(uint32_t current_tick)
 
         /* 1. 检查下位机主动上报的故障码和错误码 */
         if (g_BendNodes[i].LatestFaultCode == FAULT_STRAIN_OPEN_SHORT ||
-            g_BendNodes[i].LatestErrorCode == ERR_STRAIN_DISCONNECT) {
+            g_BendNodes[i].LatestErrorCode == ERR_STRAIN_DISCONNECT ||
+            ((g_FaultErrMgr.fault_cat_sensor.strain_open_short & (1U << i)) != 0U)) {
             is_disconnect = 1U;
-            sub_reason |= g_BendNodes[i].StrainSubReason;
+            sub_reason |= 0x01U;
         }
         if (g_BendNodes[i].LatestErrorCode == ERR_STRAIN_SATURATE) {
             is_saturate = 1U;
@@ -1185,15 +1146,12 @@ uint8_t FaultError_CheckStrainSensors(uint32_t current_tick)
             sub_reason |= 0x04U;
         }
 
-        /* 2. 主控端双重校验：当节点在线时，检查反馈的应变片 S1 与 S2 相对采样力值 */
+        /* 2. 主控端双重校验：当节点在线时，检查反馈的主应变片 S1 采样值 */
         if (g_BendNodes[i].LastUpdateTick != 0U && (current_tick - g_BendNodes[i].LastUpdateTick <= 2000U)) {
             int16_t s1 = g_BendNodes[i].Strain1;
-            int16_t s2 = g_BendNodes[i].Strain2;
             int16_t abs_s1 = (s1 >= 0) ? s1 : -s1;
-            int16_t abs_s2 = (s2 >= 0) ? s2 : -s2;
-            int16_t max_s = (abs_s1 > abs_s2) ? abs_s1 : abs_s2;
 
-            if (max_s >= 1850) {
+            if (abs_s1 >= 3800) {
                 if (s_strain_saturate_cnt[i] < 20U) s_strain_saturate_cnt[i]++;
                 if (s_strain_saturate_cnt[i] >= 10U) {
                     is_saturate = 1U;
@@ -1214,22 +1172,8 @@ uint8_t FaultError_CheckStrainSensors(uint32_t current_tick)
             severe_mask |= (uint8_t)(1U << i);
             g_FaultErrMgr.fault_cat_sensor.strain_sub_reason[i] |= sub_reason;
             g_FaultErrMgr.fault_cat_sensor.strain_data_valid[i] = 0U;
-
-            uint8_t stored_sub = g_FaultErrMgr.fault_cat_sensor.strain_sub_reason[i];
-            uint8_t s1_fault = ((stored_sub & 0x05U) != 0U) ? 1U : 0U;
-            uint8_t s2_fault = ((stored_sub & 0x50U) != 0U) ? 1U : 0U;
-            if (s1_fault) {
-                FaultError_ReportFault(FAULT_STRAIN_OPEN_SHORT, (uint8_t)((joint_id << 4U) | 0x01U), 0U);
-                FaultError_ReportError(ERR_STRAIN_DISCONNECT, (uint8_t)((joint_id << 4U) | 0x01U), 0U);
-            }
-            if (s2_fault) {
-                FaultError_ReportFault(FAULT_STRAIN_OPEN_SHORT, (uint8_t)((joint_id << 4U) | 0x02U), 0U);
-                FaultError_ReportError(ERR_STRAIN_DISCONNECT, (uint8_t)((joint_id << 4U) | 0x02U), 0U);
-            }
-            if (!s1_fault && !s2_fault) {
-                FaultError_ReportFault(FAULT_STRAIN_OPEN_SHORT, joint_id, 0U);
-                FaultError_ReportError(ERR_STRAIN_DISCONNECT, joint_id, 0U);
-            }
+            FaultError_ReportFault(FAULT_STRAIN_OPEN_SHORT, joint_id, 0U);
+            FaultError_ReportError(ERR_STRAIN_DISCONNECT, joint_id, 0U);
         } else if (is_saturate) {
             g_FaultErrMgr.fault_cat_sensor.strain_sub_reason[i] |= sub_reason;
             g_FaultErrMgr.fault_cat_sensor.strain_data_valid[i] = 0U;
@@ -1253,18 +1197,12 @@ uint8_t FaultError_CheckStrainSensors(uint32_t current_tick)
 
 uint8_t FaultError_CheckCoolingSystem(uint32_t current_tick, uint8_t fan_running, uint16_t max_temp_0_1c)
 {
-    /* Non-water-cooled hardware: eliminate false cooling alarm */
     (void)current_tick;
     (void)fan_running;
     (void)max_temp_0_1c;
-
-    if (g_FaultErrMgr.err_cat_cooling.cooling_sys_fault != 0U ||
-        g_FaultErrMgr.err_cat_cooling.fan_no_speed != 0U) {
-        FaultError_AutoClearIfRecovered(ERR_COOLING_SYS_FAULT, 0U, 0U);
-        FaultError_AutoClearIfRecovered(ERR_FAN_NO_SPEED, 0U, 0U);
-        g_FaultErrMgr.power_derate_active = 0U;
-        g_cooling_derate_active = 0U;
-    }
+    /* 硬件无实际水冷系统，彻底关闭水冷与风扇异常故障上报，禁止力矩降额 */
+    g_FaultErrMgr.power_derate_active = 0U;
+    g_cooling_derate_active = 0U;
     return 0U;
 }
 
@@ -1291,9 +1229,8 @@ void FaultError_ClearNonFatalFaults(void)
             Update_ErrorCategoryStruct(item->error_code, item->joint_ch_id, 0U);
             Update_FaultCategoryStruct(item->fault_code, item->joint_ch_id, 0U);
 
-            uint8_t j_idx = (item->joint_ch_id >= 0x10U) ? (uint8_t)(item->joint_ch_id >> 4U) : item->joint_ch_id;
-            if (j_idx >= 1U && j_idx <= 3U) {
-                uint8_t idx = j_idx - 1U;
+            if (item->joint_ch_id >= 1U && item->joint_ch_id <= 3U) {
+                uint8_t idx = item->joint_ch_id - 1U;
                 if (item->fault_code == FAULT_STRAIN_OPEN_SHORT || item->error_code == ERR_STRAIN_DISCONNECT) {
                     g_BendNodes[idx].LatestFaultCode = FAULT_CODE_NONE;
                     g_BendNodes[idx].LatestErrorCode = ERR_OK;
