@@ -341,6 +341,15 @@ public sealed class HandCommunicationWorker : IDisposable
         _priorityCommandQueue.Enqueue(frame);
     }
 
+    /// <summary>
+    /// 投递故障码屏蔽与单指调试放行命令 (CMD_SYS_CTRL = 0x01, sysCtrl = 0x05)
+    /// </summary>
+    public void PostFaultOverride(byte jointMask = ProtocolConstants.JointMaskAll, bool enable = true)
+    {
+        byte[] frame = ProtocolCodec.BuildSysCtrlFaultOverrideFrame(jointMask, enable);
+        _priorityCommandQueue.Enqueue(frame);
+    }
+
     private void UsbWorkerLoop()
     {
         bool lastConnectionState = false;

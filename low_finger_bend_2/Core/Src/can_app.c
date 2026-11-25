@@ -1,4 +1,6 @@
 #include "can_app.h"
+
+volatile uint8_t g_fault_override_active = 0; /* 故障屏蔽单指调试标志 */
 #include <string.h>
 #include "strains.h"
 #include "kth7823.h"
@@ -176,6 +178,14 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
                     {
                         uint8_t param_id = RxData[1];
                         int32_t val = (int32_t)(RxData[2] | (RxData[3] << 8) | (RxData[4] << 16) | (RxData[5] << 24));
+                        if (param_id == 0x06) {
+                            uint8_t mask = (uint8_t)(val & 0xFF);
+                            if ((mask & 0x80U) && (mask & (1U << (CAN_DEVICE_ID - 1)))) {
+                                g_fault_override_active = 1U;
+                            } else {
+                                g_fault_override_active = 0U;
+                            }
+                        }
                         if (param_id == (0x40 + (CAN_DEVICE_ID - 1))) {
                             g_kth7823_offset = (uint16_t)val;
                         }

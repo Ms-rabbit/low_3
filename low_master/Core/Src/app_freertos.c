@@ -712,8 +712,18 @@ void StartCANRouterTask(void *argument)
 
     // 如果有硬件保护或急停锁止，系统状态置为 0xFF
     if (g_estop_active ||
+        (g_FaultErrMgr.active_count > 0 && g_FaultErrMgr.top_fault_level >= FAULT_LEVEL_FATAL) ||
         (g_protect_state != PROTECT_NONE && g_protect_state != PROTECT_OVERLIMIT && g_protect_state != PROTECT_COMM_LOSS)) {
-        g_sys_feedback.sys_state = 0xFF;
+        uint8_t any_joint_active = 0;
+        for (int i = 0; i < 5; i++) {
+            if (g_joint_enable[i]) any_joint_active = 1;
+        }
+        /* 若开启了故障码屏蔽调试模式且有被使能的手指，反馈置为 0x01 运行态放行测试 */
+        if ((g_fault_override_mask & 0x80U) && any_joint_active) {
+            g_sys_feedback.sys_state = 0x01;
+        } else {
+            g_sys_feedback.sys_state = 0xFF;
+        }
     }
 
     // 4. 将打包好的状态写入协议层，USB 会在后台自动回传上位机
@@ -1051,8 +1061,8 @@ void StartMotionPlanTask(void *argument)
 
           // 3. 驱动 1, 2, 3 号 Bend 弯曲电机
           for (int i = 0; i < 3; i++) {
-              /* FRSAF004: 霍尔传感器故障时停止对应关节输出 */
-              if (g_FaultErrMgr.fault_cat_sensor.hall_open_circuit & (1 << i)) {
+              /* FRSAF004: 霍尔传感器故障时停止对应关节输出 (屏蔽调试模式下放行) */
+              if (!(g_fault_override_mask & 0x80U) && (g_FaultErrMgr.fault_cat_sensor.hall_open_circuit & (1 << i))) {
                   CAN_Send_BendMotor_Stop(i + 1);
                   continue;
               }

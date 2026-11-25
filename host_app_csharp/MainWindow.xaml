@@ -702,6 +702,10 @@
                                     <DockPanel Grid.Row="0" Margin="0,0,0,8">
                                         <TextBlock DockPanel.Dock="Left" Text="⚙️ 系统控制与运行模式" FontSize="13" FontWeight="Bold" Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center"/>
                                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                            <CheckBox IsChecked="{Binding IsFaultMaskEnabled, Mode=TwoWay}"
+                                                      Content="🛡️ 故障码屏蔽调试模式 (允许单指强制测试)"
+                                                      Foreground="#D97706" FontWeight="Bold" FontSize="11" Margin="0,0,14,0" VerticalAlignment="Center"
+                                                      ToolTip="开启后屏蔽底层故障保护锁死，允许在硬件存在故障的情况下独立使能并运行测试单个手指"/>
                                             <TextBlock Text="控制模式: " Foreground="{StaticResource TextSecondary}" FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0"/>
                                             <RadioButton Content="位置控制" IsChecked="True" Foreground="{StaticResource TextPrimary}" FontSize="11" Margin="0,0,12,0" Checked="OnPosModeChecked"/>
                                             <RadioButton Content="柔顺控制" Foreground="{StaticResource TextPrimary}" FontSize="11" Checked="OnComplianceModeChecked"/>
@@ -2467,6 +2471,10 @@
                                 </StackPanel>
 
                                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <CheckBox IsChecked="{Binding IsFaultMaskEnabled, Mode=TwoWay}"
+                                              Content="🛡️ 故障码屏蔽调试 (单指放行测试)"
+                                              Foreground="#D97706" FontWeight="Bold" FontSize="11" VerticalAlignment="Center" Margin="0,0,14,0"
+                                              ToolTip="开启后屏蔽底层硬件故障保护锁死，整条链路 (上位机-Master-Finger) 允许对单个手指进行独立闭环使能与运行测试"/>
                                     <!-- 核心要求2：一键清除非严重故障 (不影响手转动，保留错误码) -->
                                     <Button Style="{StaticResource SuccessBtn}" Content="🧹 一键清除非严重故障 (恢复手转动)" Command="{Binding ClearAllNonFatalFaultsCommand}" Padding="12,6" FontSize="11" FontWeight="Bold" Margin="0,0,8,0" ToolTip="清除传感器漂移/散热等非严重限制，恢复电机转动通道，同时保留错误码监测"/>
                                     <Button Style="{StaticResource DangerBtn}" Content="🔄 全量系统故障复位" Command="{Binding ClearFaultCommand}" Padding="10,6" FontSize="11" Margin="0,0,8,0" ToolTip="复位主控所有系统故障状态 (CMD_SYS_CTRL = 0x02)"/>

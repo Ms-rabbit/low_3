@@ -41,6 +41,8 @@ public static class ProtocolConstants
     public const byte SysCtrlClearFault = 0x02;   // 清除保护故障 (复位全部故障)
     public const byte SysCtrlEStop = 0x03;        // 急停停止控制 (FR007)
     public const byte SysCtrlClearNonFatal = 0x04;// 清除非严重故障 (不影响手转动，保留错误码记录)
+    public const byte SysCtrlSetFaultOverride = 0x05;// 故障码屏蔽与单指调试模式 (stop_mode: 1=启用屏蔽, 0=关闭保护)
+    public const byte ParamIdFaultOverrideMask = 0x06;// 故障码屏蔽掩码参数 ID
 
     // 停止模式 (FR007 Stop Mode)
     public const byte StopModeSmooth = 0x00;      // 减速平稳停机 (按受控减速度斜坡平滑降速至0并闭环保持)

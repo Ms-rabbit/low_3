@@ -187,6 +187,15 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
 
     [ObservableProperty]
+    private bool _isFaultMaskEnabled = false;
+
+    [ObservableProperty]
+    private byte _faultMaskJoints = ProtocolConstants.JointMaskAll;
+
+    [ObservableProperty]
+    private string _faultMaskStatusText = "故障保护生效中 (未屏蔽)";
+
+    [ObservableProperty]
 
     private string _faultDetail = "无故障";
 
@@ -1986,7 +1995,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
         // 设备未连接、故障保护锁死或处于急停态时不驱动插补
 
-        if (!IsConnected || SysStateRaw == 0xFF)
+        if (!IsConnected || (SysStateRaw == 0xFF && !IsFaultMaskEnabled))
 
         {
 
@@ -2378,7 +2387,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     {
 
-        if (!IsConnected || SysStateRaw == 0xFF)
+        if (!IsConnected || (SysStateRaw == 0xFF && !IsFaultMaskEnabled))
 
         {
 
@@ -2476,7 +2485,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     {
 
-        if (!IsConnected || SysStateRaw == 0xFF)
+        if (!IsConnected || (SysStateRaw == 0xFF && !IsFaultMaskEnabled))
 
         {
 
@@ -2788,7 +2797,38 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
 
 
+        partial void OnIsFaultMaskEnabledChanged(bool value)
+    {
+        ApplyFaultMaskOverride(value);
+
+        // 调试模式下侧摆关节 (J4, J5) 允许扩展至 -20.0° 限位以供极限调试
+        for (int i = 3; i < 5 && i < Joints.Count; i++)
+        {
+            Joints[i].CustomMinAngle = value ? -20.0 : 0.0;
+        }
+    }
+
     [RelayCommand]
+    public void ToggleFaultMask()
+    {
+        IsFaultMaskEnabled = !IsFaultMaskEnabled;
+    }
+
+    [RelayCommand]
+    public void ApplyFaultMaskOverride(bool enable)
+    {
+        _worker.PostFaultOverride(FaultMaskJoints, enable);
+        FaultMaskStatusText = enable ? "⚠️ 故障屏蔽调试模式中 (允许带故障测试单指)" : "故障保护生效中 (未屏蔽)";
+        if (enable)
+        {
+            AddLog("WARN", "调试模式", $"【故障码屏蔽调试已开启】已向主控下发故障屏蔽放行指令 (mask=0x{FaultMaskJoints:X2})，整条链路 (上位机-Master-Finger) 允许在硬件故障下独立使能并运行测试单个手指！");
+        }
+        else
+        {
+            AddLog("INFO", "调试模式", "【故障码屏蔽调试已关闭】恢复整机严格安全故障切断保护。");
+        }
+    }
+
     private void ClearFault()
     {
         _worker.PostSysCtrl(ProtocolConstants.SysCtrlClearFault);

@@ -186,6 +186,18 @@ public static class ProtocolCodec
     }
 
     /// <summary>
+    /// 组装故障码屏蔽与单指调试模式报文 (CMD_SYS_CTRL = 0x01, sysCtrl = 0x05)
+    /// </summary>
+    public static byte[] BuildSysCtrlFaultOverrideFrame(byte jointMask = ProtocolConstants.JointMaskAll, bool enable = true)
+    {
+        Span<byte> payload = stackalloc byte[ProtocolConstants.LenSysCtrlWithMode];
+        payload[0] = ProtocolConstants.SysCtrlSetFaultOverride;
+        payload[1] = jointMask;
+        payload[2] = (byte)(enable ? 1 : 0);
+        return PackFrame(ProtocolConstants.CmdSysCtrl, payload);
+    }
+
+    /// <summary>
     /// 组装固件/硬件版本查询指令 (CMD_VERSION_QUERY = 0x10)
     /// </summary>
     public static byte[] BuildVersionQueryFrame(byte nodeId = 0)

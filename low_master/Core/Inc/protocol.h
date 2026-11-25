@@ -34,6 +34,7 @@ extern "C" {
 #define PARAM_ID_COMM_TIMEOUT_LIMIT 0x03 /* 通信超时判定阈值 (单位: ms, FRSAF007) */
 #define PARAM_ID_TIMEOUT_POLICY     0x04 /* 超时安全策略 (0:失能释放, 1:保持姿态, FRSAF007) */
 #define PARAM_ID_STRAIN_FAULT_POLICY 0x05 /* 应变片故障策略 (0:停止力控退回位置模式, 1:保持力控, FRSAF005) */
+#define PARAM_ID_FAULT_OVERRIDE_MASK 0x06 /* 故障码屏蔽与单指调试模式掩码 (Bit0~4: J1~J5屏蔽位, Bit7: 全局屏蔽使能) */
 
 /* 通信超时策略定义 (FRSAF007) */
 #define TIMEOUT_POLICY_DISABLE          0x00 /* 电机失能释放 */
@@ -94,6 +95,7 @@ extern "C" {
 #define SYS_CTRL_CLEAR_FAULT        0x02
 #define SYS_CTRL_ESTOP              0x03 /* 急停停止控制 (FR007) */
 #define SYS_CTRL_CLEAR_NON_FATAL    0x04 /* 清除非严重故障码 (不影响手转动，保留错误码记录) */
+#define SYS_CTRL_SET_FAULT_OVERRIDE 0x05 /* 设置故障码屏蔽/单指测试放行模式 (joint_mask: 关节屏蔽掩码, stop_mode: 1使能/0禁用) */
 
 /* 停止模式配置 (FR007 Stop Mode) */
 #define STOP_MODE_SMOOTH        0x00 /* 减速平稳停机 (按受控减速度斜坡平滑降速至0并闭环保持) */
@@ -372,6 +374,7 @@ extern volatile uint8_t  g_target_out_of_range_err;
 extern volatile uint8_t  g_estop_active;
 extern volatile uint8_t  g_estop_mode;
 extern volatile uint16_t g_comm_timeout_limit_ms; /* FRSAF007: 通信超时判定阈值 (ms) */
+extern volatile uint8_t  g_fault_override_mask;    /* 故障码屏蔽与单指调试模式掩码 */
 extern volatile uint8_t  g_comm_timeout_policy;   /* FRSAF007: 超时策略 (0:失能释放, 1:保持姿态) */
 extern volatile uint8_t  g_strain_fault_policy;   /* FRSAF005: 应变片故障策略 (0:停止力控, 1:保持) */
 extern volatile uint8_t  g_cooling_derate_active; /* FRSAF006: 散热异常降额限矩生效标志 */
