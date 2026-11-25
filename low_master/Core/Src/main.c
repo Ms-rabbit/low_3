@@ -95,6 +95,7 @@ int main(void)
   MX_TIM3_Init();
   /* USER CODE BEGIN 2 */
   CAN_App_Host_Init();
+  MX_USB_Device_Init();
   /* USER CODE END 2 */
 
   /* Init scheduler */

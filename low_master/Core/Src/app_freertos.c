@@ -128,35 +128,35 @@ osThreadId_t defaultTaskHandle;
 const osThreadAttr_t defaultTask_attributes = {
   .name = "defaultTask",
   .priority = (osPriority_t) osPriorityNormal,
-  .stack_size = 128 * 4
+  .stack_size = 512 * 4
 };
 /* Definitions for myCANRouterTask */
 osThreadId_t myCANRouterTaskHandle;
 const osThreadAttr_t myCANRouterTask_attributes = {
   .name = "myCANRouterTask",
   .priority = (osPriority_t) osPriorityRealtime,
-  .stack_size = 128 * 4
+  .stack_size = 512 * 4
 };
 /* Definitions for myMotionPlanTas */
 osThreadId_t myMotionPlanTasHandle;
 const osThreadAttr_t myMotionPlanTas_attributes = {
   .name = "myMotionPlanTas",
   .priority = (osPriority_t) osPriorityHigh,
-  .stack_size = 128 * 4
+  .stack_size = 512 * 4
 };
 /* Definitions for myPumpControlTa */
 osThreadId_t myPumpControlTaHandle;
 const osThreadAttr_t myPumpControlTa_attributes = {
   .name = "myPumpControlTa",
   .priority = (osPriority_t) osPriorityNormal,
-  .stack_size = 128 * 4
+  .stack_size = 256 * 4
 };
 /* Definitions for myRGBTask */
 osThreadId_t myRGBTaskHandle;
 const osThreadAttr_t myRGBTask_attributes = {
   .name = "myRGBTask",
   .priority = (osPriority_t) osPriorityLow,
-  .stack_size = 128 * 4
+  .stack_size = 256 * 4
 };
 
 /* Private function prototypes -----------------------------------------------*/
@@ -1329,6 +1329,12 @@ void StartRGBTasksk05(void *argument)
 
 /* Private application code --------------------------------------------------*/
 /* USER CODE BEGIN Application */
-
+void vApplicationStackOverflowHook(TaskHandle_t xTask, char *pcTaskName)
+{
+  (void)xTask;
+  (void)pcTaskName;
+  taskDISABLE_INTERRUPTS();
+  for (;;);
+}
 /* USER CODE END Application */
 
