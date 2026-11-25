@@ -51,6 +51,7 @@ public sealed class HandCommunicationWorker : IDisposable
     public event Action<CalibAckFeedback>? CalibAckReceived;
     public event Action<ParamAckFeedback>? ParamAckReceived;
     public event Action<MultiFaultReportFeedback>? FaultListReceived; // FRSAF008 多故障列表通知
+    public event Action<long, long, long, double, double>? CommStatsUpdated;
     public event Action<string>? LogMessage;
 
     public bool IsConnected => ActiveChannel == CommunicationChannel.WebSocket 
@@ -347,6 +348,13 @@ public sealed class HandCommunicationWorker : IDisposable
         var stopwatch = new Stopwatch();
         const int targetPeriodMs = 25; // 25ms 对应 40Hz
         int faultQueryCounter = 0;
+        long totalTx = 0;
+        long totalRx = 0;
+        long totalLoss = 0;
+        int windowTx = 0;
+        int windowRx = 0;
+        int windowLoss = 0;
+        var statsTimer = Stopwatch.StartNew();
 
         while (!_cts.IsCancellationRequested)
         {
@@ -411,13 +419,22 @@ public sealed class HandCommunicationWorker : IDisposable
             // 3. 写入 USB 端点 (仅在有有效待发命令或已完成硬件姿态对齐时下发)
             if (frameToSend != null)
             {
-                _hidService.WriteReport(frameToSend);
+                bool writeOk = _hidService.WriteReport(frameToSend);
+                totalTx++;
+                windowTx++;
+                if (!writeOk)
+                {
+                    totalLoss++;
+                    windowLoss++;
+                }
             }
 
             // 4. 读取下位机定长 64 字节回包并根据功能码精准分流分发 (适当放宽超时至35ms，容忍Windows调度抖动，收到时会立即返回)
             byte[]? readBuffer = _hidService.ReadReport(35);
             if (readBuffer != null && readBuffer.Length > 0)
             {
+                totalRx++;
+                windowRx++;
                 ReadOnlySpan<byte> span = readBuffer;
                 if (span.Length > 2 && span[0] == 0x00 && span[1] == 0xAA && span[2] == 0x55)
                 {
@@ -476,6 +493,25 @@ public sealed class HandCommunicationWorker : IDisposable
                             break;
                     }
                 }
+            }
+
+            else
+            {
+                totalLoss++;
+                windowLoss++;
+            }
+
+            if (statsTimer.ElapsedMilliseconds >= 1000)
+            {
+                double elapsedSec = statsTimer.ElapsedMilliseconds / 1000.0;
+                double actualFps = windowRx / elapsedSec;
+                double lossRate = windowTx > 0 ? (windowLoss * 100.0 / windowTx) : 0.0;
+                if (lossRate > 100.0) lossRate = 100.0;
+                CommStatsUpdated?.Invoke(totalTx, totalRx, totalLoss, lossRate, actualFps);
+                windowTx = 0;
+                windowRx = 0;
+                windowLoss = 0;
+                statsTimer.Restart();
             }
 
             // 5. 检查物理硬件断开
