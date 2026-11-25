@@ -91,18 +91,18 @@ volatile float g_SysVoltage = 24.0f;
 // 关节 2 (Bend 3): 硬件限幅 1187mA -> 降力 900mA, 堵转 1050mA, 恢复 550mA
 // 关节 3 (Wave 4): 直流侧摆电机     -> 降力 450mA, 堵转 650mA, 恢复 250mA
 // 关节 4 (Wave 5): 直流侧摆电机     -> 降力 450mA, 堵转 650mA, 恢复 250mA
-static const int32_t JOINT_CURRENT_DERATE_THRES[5]  = { 900, 950, 900, 450, 450 };
+static const int32_t JOINT_CURRENT_DERATE_THRES[5]  = { 900, 1150, 900, 450, 450 };
 static const int32_t JOINT_CURRENT_STALL_THRES[5]   = { 1050, 1050, 1050, 650, 650 };
 static const int32_t JOINT_CURRENT_RECOVER_THRES[5] = { 550, 550, 550, 250, 250 };
 
 #define DERATE_DURATION_MS              150   // 弯曲电机持续 150ms 触发一级顺应降力 (避开快速起步 80~100ms 动态加速峰值，避免误判)
 #define OVERCURRENT_DURATION_MS         400   // 弯曲电机持续 400ms 触发二级死卡停机保护
 
-// 侧摆电机 (J4~J5 微型减速直流电机，转速与目标偏差估算)
-#define WAVE_DERATE_DURATION_MS         1500  // 侧摆电机持续受阻 1500ms 触发顺应降力保持 (避免正常运动起步与调速误触发)
-#define WAVE_OVERCURRENT_DURATION_MS    2500  // 侧摆电机持续受阻 2500ms 触发严重堵转停机保护
-#define WAVE_STALL_POS_ERR_DEG          5.5f  // 侧摆堵转位置误差阈值 (度，需大于策略B死区外力唤醒阈值 5.0°)
-#define WAVE_STALL_RPM_THRESH           50.0f // 侧摆堵转转速上限 (RPM)
+// 侧摆电机 (J4~J5 微型减速直流电机，转速与目标偏差估算，放宽阈值避免水管/水泵牵拉误触降力)
+#define WAVE_DERATE_DURATION_MS         3500  // 侧摆电机持续受阻 3500ms 触发顺应降力保持
+#define WAVE_OVERCURRENT_DURATION_MS    6000  // 侧摆电机持续受阻 6000ms 触发严重堵转停机保护
+#define WAVE_STALL_POS_ERR_DEG          12.0f // 侧摆堵转位置误差阈值 (度，需大于水管牵拉常规滞后)
+#define WAVE_STALL_RPM_THRESH           20.0f // 侧摆堵转转速上限 (RPM)
 
 uint32_t over_current_start[5] = {0};
 uint32_t derate_start[5] = {0};
@@ -606,11 +606,11 @@ void StartCANRouterTask(void *argument)
                 s_last_wave_progress_tick[i] = current_tick;
             }
 
-            // 侧摆真实受阻堵转判据: 误差显著 (>=2.5°)、转速低 (<50RPM) 且在 300ms 内实际角度毫无进展
+            // 侧摆真实受阻堵转判据: 误差显著 (>=12.0°)、转速低 (<20RPM) 且在 1000ms 内实际角度毫无进展
             uint8_t wave_is_stalled = ((current_tick - s_zero_calib_blind_tick > 500) &&
                                        (pos_err >= WAVE_STALL_POS_ERR_DEG) &&
                                        (rpm < WAVE_STALL_RPM_THRESH) &&
-                                       (current_tick - s_last_wave_progress_tick[i] > 300));
+                                       (current_tick - s_last_wave_progress_tick[i] > 1000));
 
             // 侧摆一级降力判定: 持续受阻死卡 > 1500ms
             if (wave_is_stalled) {
@@ -1061,9 +1061,11 @@ void StartMotionPlanTask(void *argument)
                   float actual_bend = (float)g_sys_feedback.cur_p[i] / 100.0f;
                   (void)actual_bend;
 
-                  // 软件限位防线：使用可配置限位参数 (默认 [-45.0°, +45.0°])
+                  // 软件限位防线：使用可配置限位参数 (默认 [-40.0°, +90.0°])
                   float bend_min_deg = (float)g_joint_min_limit_0_01deg[i] / 100.0f;
                   float bend_max_deg = (float)g_joint_max_limit_0_01deg[i] / 100.0f;
+                  if (bend_min_deg > -40.0f) bend_min_deg = -40.0f;
+                  if (bend_max_deg < 90.0f)  bend_max_deg = 90.0f;
                   if (target_bend < bend_min_deg || target_bend > bend_max_deg) {
                       continue;
                   }

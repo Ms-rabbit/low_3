@@ -51,15 +51,23 @@ enum TMC6460BusType tmc6460_getBusType(uint16_t icID) {
 // Current PI settings
 #define CURRENT_NORM_P 1  // CUR_P_SHIFT_BY_8
 #define CURRENT_NORM_I 1  // CUR_I_SHIFT_BY_8
-#define FLUX_P         473 
-#define FLUX_I         46 
-#define TORQUE_P       473 
-#define TORQUE_I       46 
-
+//b0-1
+//#define FLUX_P         473 
+//#define FLUX_I         46 
+//#define TORQUE_P       473 
+//#define TORQUE_I       46 
+//b0-2
+#define FLUX_P         676 
+#define FLUX_I         62 
+#define TORQUE_P       676 
+#define TORQUE_I       62 
 // Primary feedback: SPI
 #define SPIENC_INVERT_DIRECTION 1
 #define SPIENC_CPR              63353
-#define PHI_E_OFFSET            14500
+//b0-1
+//#define PHI_E_OFFSET            14500
+//b0-2
+#define PHI_E_OFFSET            17500
 #define SPIENC_DATA_MASK        0x001FFFFF
 #define SPIENC_SEND_DATA        0x30030000
 #define SPIENC_FREQUENCY_CONFIG 29  // 1 MHz
@@ -911,7 +919,7 @@ void TMC_Motor_Execute_1ms(void) {
         
         case MOTOR_MODE_POSITION: {
             // 固件内置软件限位：弯曲关节限位 [-45.0°, +45.0°]，超限拒绝执行运动指令
-            if (target_copy < -35.0f || target_copy > 75.0f) {
+            if (target_copy < -40.0f || target_copy > 90.0f) {
                 break;
             }
 

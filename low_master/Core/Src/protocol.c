@@ -496,9 +496,11 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
 
                 uint8_t out_of_limit = 0;
                 uint8_t limit_joint_id = 0;
-                /* J1~J3 弯曲关节限位检查 */
+                /* J1~J3 弯曲关节限位检查 (支持动态配置与最宽 [-40.00°, +90.00°]) */
                 for (int i = 0; i < 3; i++) {
-                    if (targets[i] < JOINT_BEND_MIN_LIMIT_0_01DEG || targets[i] > JOINT_BEND_MAX_LIMIT_0_01DEG) {
+                    int16_t min_lim = (g_joint_min_limit_0_01deg[i] < JOINT_BEND_MIN_LIMIT_0_01DEG) ? g_joint_min_limit_0_01deg[i] : JOINT_BEND_MIN_LIMIT_0_01DEG;
+                    int16_t max_lim = (g_joint_max_limit_0_01deg[i] > JOINT_BEND_MAX_LIMIT_0_01DEG) ? g_joint_max_limit_0_01deg[i] : JOINT_BEND_MAX_LIMIT_0_01DEG;
+                    if (targets[i] < min_lim || targets[i] > max_lim) {
                         out_of_limit = 1;
                         limit_joint_id = (uint8_t)(i + 1);
                         break;
@@ -507,7 +509,9 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
                 /* J4~J5 侧摆关节限位检查 */
                 if (!out_of_limit) {
                     for (int i = 3; i < 5; i++) {
-                        if (targets[i] < JOINT_WAVE_MIN_LIMIT_0_01DEG || targets[i] > JOINT_WAVE_MAX_LIMIT_0_01DEG) {
+                        int16_t min_lim = (g_joint_min_limit_0_01deg[i] < JOINT_WAVE_MIN_LIMIT_0_01DEG) ? g_joint_min_limit_0_01deg[i] : JOINT_WAVE_MIN_LIMIT_0_01DEG;
+                        int16_t max_lim = (g_joint_max_limit_0_01deg[i] > JOINT_WAVE_MAX_LIMIT_0_01DEG) ? g_joint_max_limit_0_01deg[i] : JOINT_WAVE_MAX_LIMIT_0_01DEG;
+                        if (targets[i] < min_lim || targets[i] > max_lim) {
                             out_of_limit = 1;
                             limit_joint_id = (uint8_t)(i + 1);
                             break;

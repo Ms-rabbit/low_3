@@ -544,7 +544,7 @@ static void Refresh_TopPriorityAndSort(void)
  * ============================================================================ */
 void FaultError_ReportError(uint16_t error_code, uint8_t joint_ch_id, uint8_t send_can_now)
 {
-    if (error_code == ERR_OK) {
+    if (error_code == ERR_OK || error_code == ERR_COOLING_SYS_FAULT || error_code == ERR_FAN_NO_SPEED) {
         return;
     }
 
@@ -1197,62 +1197,13 @@ uint8_t FaultError_CheckStrainSensors(uint32_t current_tick)
 
 uint8_t FaultError_CheckCoolingSystem(uint32_t current_tick, uint8_t fan_running, uint16_t max_temp_0_1c)
 {
-    static uint32_t s_cooling_check_tick = 0;
-    static uint16_t s_prev_temp_0_1c = 0;
-    static uint8_t  s_thermal_rise_cnt = 0;
-    uint8_t is_abnormal = 0;
-
-    /* 1. 周期检测：每 500ms 执行一次散热回路与风扇工况分析 */
-    if (s_cooling_check_tick == 0) {
-        s_cooling_check_tick = current_tick;
-        s_prev_temp_0_1c = max_temp_0_1c;
-        return g_FaultErrMgr.power_derate_active;
-    }
-
-    if (current_tick - s_cooling_check_tick >= 500U) {
-        s_cooling_check_tick = current_tick;
-
-        /* (a) 识别水冷/风扇回路异常:
-         * 当风扇/水泵已使能(fan_running != 0)，如果腔体/电机温度持续高于 55℃ 且在 500ms 内温升持续加快 (> 0.5℃/500ms)，
-         * 说明散热部件失效(风扇无转速或水冷管路堵塞/无流动)，判定水冷系统异常 (FRSAF006) */
-        if (fan_running != 0U && max_temp_0_1c >= 550U) {
-            if (max_temp_0_1c > s_prev_temp_0_1c + 5U) {
-                if (s_thermal_rise_cnt < 10U) s_thermal_rise_cnt++;
-                if (s_thermal_rise_cnt >= 4U) { /* 持续 2 秒异常急剧温升 */
-                    is_abnormal = 1U;
-                }
-            } else {
-                if (s_thermal_rise_cnt > 0U) s_thermal_rise_cnt--;
-            }
-        } else {
-            s_thermal_rise_cnt = 0U;
-        }
-        s_prev_temp_0_1c = max_temp_0_1c;
-
-        /* (b) 绝对温度极限报警 (腔体温度达到或超过 62℃，判定散热不良) */
-        if (max_temp_0_1c >= 620U) {
-            is_abnormal = 1U;
-        }
-
-        /* (c) 触发故障上报与限制电机最大输出力矩 (FRSAF006) */
-        if (is_abnormal) {
-            FaultError_ReportError(ERR_COOLING_SYS_FAULT, 0U, 1U);
-            FaultError_ReportError(ERR_FAN_NO_SPEED, 0U, 0U);
-            g_FaultErrMgr.power_derate_active = 1U;
-            g_cooling_derate_active = 1U;
-        } else if (max_temp_0_1c < 500U) {
-            /* 温度回落至 50℃ 安全区间以下，自动清除散热告警并恢复力矩 */
-            if (g_FaultErrMgr.err_cat_cooling.cooling_sys_fault != 0U ||
-                g_FaultErrMgr.err_cat_cooling.fan_no_speed != 0U) {
-                FaultError_AutoClearIfRecovered(ERR_COOLING_SYS_FAULT, 0U, 0U);
-                FaultError_AutoClearIfRecovered(ERR_FAN_NO_SPEED, 0U, 0U);
-                g_FaultErrMgr.power_derate_active = 0U;
-                g_cooling_derate_active = 0U;
-            }
-        }
-    }
-
-    return g_FaultErrMgr.power_derate_active;
+    (void)current_tick;
+    (void)fan_running;
+    (void)max_temp_0_1c;
+    /* 硬件无实际水冷系统，彻底关闭水冷与风扇异常故障上报，禁止力矩降额 */
+    g_FaultErrMgr.power_derate_active = 0U;
+    g_cooling_derate_active = 0U;
+    return 0U;
 }
 
 void FaultError_ClearNonFatalFaults(void)

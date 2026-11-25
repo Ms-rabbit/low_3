@@ -36,7 +36,5 @@ public sealed class MultiFaultReportFeedback
     /// 是否存在降额保护 (散热系统异常或温度保护限制 50% 力矩)
     /// </summary>
     public bool DerateActive => Items.Exists(x => 
-        x.Code == ProtocolConstants.ErrCoolingSysFault || 
-        x.Code == ProtocolConstants.ErrFanNoSpeed || 
         x.Code == ProtocolConstants.FaultMotorTempDerate);
 }

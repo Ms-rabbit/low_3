@@ -126,7 +126,7 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
                             }
 
                             // 固件内置弯曲关节软件限位 [-45.0°, +45.0°]，超限拒绝执行运动指令
-                            if (target_value >= -35.0f && target_value <= 75.0f) {
+                            if (target_value >= -40.0f && target_value <= 90.0f) {
                                 TMC_Set_DualStage_Target(target_value, mid_target);
                             }
                         }

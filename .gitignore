@@ -42,3 +42,11 @@ low_master/MDK-ARM/low_master/
 # OS specific files
 .DS_Store
 Thumbs.db
+
+# C# WPF temporary build files
+*_wpftmp.*
+
+host_app_csharp/obj/
+host_app_csharp/bin/Debug/net8.0-windows/joint_limits.json
+host_app_csharp/bin/Debug/net8.0-windows/last_pose.json
+

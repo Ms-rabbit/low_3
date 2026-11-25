@@ -162,20 +162,20 @@ void motor_check_timeout(void)
         s_last_mon_tick = now;
     }
 
-    // 真正堵转与外力强行干涉判据: 误差显著 (>2.5°)、转速被抑制 (<50 RPM) 且 关节在 300ms 内无位移进展
-    uint8_t is_stuck = (abs_error > 2.5f && abs_rpm < 50.0f && (now - s_last_progress_tick > 300));
+    // 堵转与外力强行干涉判据 (放宽判据，避免水泵管线牵拉正常转动时误报堵转)
+    uint8_t is_stuck = (abs_error > 8.0f && abs_rpm < 20.0f && (now - s_last_progress_tick > 1000));
 
     if (is_stuck) {
         if (s_wave_stall_start_tick == 0) {
             s_wave_stall_start_tick = now;
         } else {
             uint32_t duration = now - s_wave_stall_start_tick;
-            // 阶段 1 (持续受阻 1500ms): 自动顺应降力 (限制最大 PWM 占空比到 60%，提供适度保持力矩并降低发热)
-            if (duration >= 1500 && duration < 2500) {
+            // 阶段 1 (持续严重受阻 2500ms): 自动顺应降力
+            if (duration >= 2500 && duration < 5000) {
                 s_wave_derate_active = 1;
             }
-            // 阶段 2 (持续受阻 2500ms): 严重卡死/外力强扭不可逆 -> 停止驱动，上报故障
-            else if (duration >= 2500) {
+            // 阶段 2 (持续严重卡死 5000ms): 停止驱动，上报故障
+            else if (duration >= 5000) {
                 can_motor_enable = 0;
                 s_wave_derate_active = 0;
                 motor_disable();
@@ -210,16 +210,16 @@ void motor_cascade_pid_init(void)
     };
     PIDController_Init(&speed_pid);
 
-    // 位置环 PID 参数 (外环，现在直接控制 PWM)
+    // 位置环 PID 参数 (针对水泵管路负载牵拉优化：增大 Kp 与 Ki，增强抗阻能力)
     pos_pid = (PIDController) {
-        .Kp = 4.0f,     
-        .Ki = 0.05f,    
-        .Kd = 0.1f,     
+        .Kp = 10.0f,    
+        .Ki = 0.8f,     
+        .Kd = 0.15f,    
         .tau = 0.02f,
         .limMin = -100.0f, 
         .limMax = 100.0f,
-        .limMinInt = -30.0f,
-        .limMaxInt = 30.0f,
+        .limMinInt = -40.0f,
+        .limMaxInt = 40.0f,
         .T = 0.002f, 
         .is_angle = 1 
     };
@@ -376,27 +376,29 @@ void motor_can_ctrl_handler(void)
     else if (pos_error < -180.0f) pos_error += 360.0f;
     float abs_error = (pos_error >= 0.0f) ? pos_error : -pos_error;
 
-    // 策略 B 迟滞死区判定：
-    // - 当上位机目标发生变化且新目标超出进入死区 (1.5°) 时唤醒
-    // - 进入死区 (<= 1.5°) 后锁存，不再计算 PID 或寻找目标角度；仅当外力掰偏超过 5.0° 时唤醒拉回
-    if (fabsf(can_motor_target_angle - s_wave_latched_target) > 0.05f) {
+    // 2. 死区迟滞锁存与动态跟踪判定
+    // 当上位机下发新目标 (变动 > 0.05°) 时，立即刷新锁存目标并解除死区，放行动力
+    uint32_t now_tick = HAL_GetTick();
+    static uint32_t s_last_target_change_tick = 0;
+    float target_diff = fabsf(can_motor_target_angle - s_wave_latched_target);
+    if (target_diff > 0.05f) {
+        s_wave_in_deadband = 0;
         s_wave_latched_target = can_motor_target_angle;
-        if (abs_error > WAVE_DEADBAND_ENTER_DEG) {
-            s_wave_in_deadband = 0;
-        }
+        s_last_target_change_tick = now_tick;
     }
 
-    if (!s_wave_in_deadband) {
-        if (abs_error <= WAVE_DEADBAND_ENTER_DEG) {
-            s_wave_in_deadband = 1;
-        }
-    } else {
-        if (abs_error > WAVE_DEADBAND_EXIT_DEG) {
-            s_wave_in_deadband = 0;
-        }
+    // 判断上位机目标是否正在流式连续插补/连续下发中 (150ms 时间窗)
+    uint8_t is_streaming = (now_tick - s_last_target_change_tick < 150) ? 1 : 0;
+
+    // 仅在目标不再连续变化 (静止) 且当前跟踪误差已收敛至死区容差 (1.5°) 内时，才进入停机锁存状态
+    if (!is_streaming && abs_error <= WAVE_DEADBAND_ENTER_DEG) {
+        s_wave_in_deadband = 1;
+    } else if (abs_error > WAVE_DEADBAND_EXIT_DEG) {
+        s_wave_in_deadband = 0; // 外力强力扰动超出 5.0°，拉回校正
     }
 
     if (s_wave_in_deadband) {
+        // 死区锁存态：停止 PID 计算与静摩擦补偿，清空积分并关断 PWM，彻底不再找目标角度
         pos_pid.integrator = 0.0f;
         pos_pid.prevError = 0.0f;
         pos_pid.prevMeasurement = motor_current_angle;
@@ -404,37 +406,29 @@ void motor_can_ctrl_handler(void)
         return;
     }
 
-    // 2. PID 计算 (直接当做单环用)
+    // 3. PID 计算 (直接当做单环用)
     float pwm_out = PIDController_Update(&pos_pid, can_motor_target_angle, motor_current_angle);
 
     // 【极性反转】如果你发现转的方向总是远离目标，请把这里的 1.0f 改为 -1.0f
     pwm_out = pwm_out *-1.0f; // 默认使用 1.0f 正向极性
 
-    // 3. 确定方向和占空比
+    // 4. 确定方向和占空比
     float abs_pwm = (pwm_out >= 0.0f) ? pwm_out : -pwm_out;
     uint8_t last_dir = (pwm_out >= 0.0f) ? 1 : 0;
 
-    // 4. 死区与平滑渐进静摩擦补偿 (消除阶跃突跳，杜绝极限环抽搐与共振抖动)
-    if (abs_error < 0.3f) {
-        // 在目标 ±0.3° 容差内停机保持，防止静止抖动
-        abs_pwm = 0.0f;
-        pos_pid.integrator = 0.0f; // 清除积分
-    } else {
-        // 在 0.3° ~ 1.5° 区间平滑线性注入静摩擦补偿 (0% ~ 16%)，克服静摩擦起步并消除突跳
-        float friction_ff = 0.0f;
-        if (abs_error < 1.5f) {
-            friction_ff = 16.0f * (abs_error - 0.3f) / 1.2f;
-        } else {
-            friction_ff = 16.0f;
-        }
-
-        if (abs_pwm < friction_ff) {
-            abs_pwm = friction_ff;
-        }
+    // 5. 死区外驱动底力补偿 (针对水泵水管牵拉负载大幅拉大 PWM：基准底力提升至 45%，临近死区软着陆 28%)
+    float friction_ff = 45.0f;
+    if (abs_error < 3.5f) {
+        float ff_scale = (abs_error - WAVE_DEADBAND_ENTER_DEG) / (3.5f - WAVE_DEADBAND_ENTER_DEG);
+        if (ff_scale < 0.0f) ff_scale = 0.0f;
+        friction_ff = 28.0f + 17.0f * ff_scale;
+    }
+    if (abs_pwm < friction_ff) {
+        abs_pwm = friction_ff;
     }
 
-    // 动态降力限幅: 遭遇受阻干涉触发一级降力时，将最大占空比限制在 60%，兼顾阻尼柔顺与机构运行
-    float max_pwm_limit = (s_wave_derate_active) ? 60.0f : 100.0f;
+    // 动态降力限幅: 遭遇受阻干涉触发一级降力时允许最高 80% PWM，正常全开 100%
+    float max_pwm_limit = (s_wave_derate_active) ? 80.0f : 100.0f;
     if (abs_pwm > max_pwm_limit) abs_pwm = max_pwm_limit;
 
     motor_set_dir(last_dir);

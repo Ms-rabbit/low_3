@@ -790,9 +790,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
         {
 
-            joint.MaxVelocityDegS = 45.0;
+            joint.MaxVelocityDegS = joint.IsWaveJoint ? 60.0 : 45.0;
 
-            joint.MaxAccelerationDegS2 = 90.0;
+            joint.MaxAccelerationDegS2 = joint.IsWaveJoint ? 120.0 : 90.0;
 
             joint.InPositionToleranceDeg = joint.IsWaveJoint ? 1.5 : 3.0;
 
@@ -820,9 +820,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
         Joints.Add(new JointState { Index = 2, Name = "J3 弯曲手指 3", IsWaveJoint = false, TargetAngleDeg = 0, InPositionToleranceDeg = 3.0 });
 
-        Joints.Add(new JointState { Index = 3, Name = "J4 侧摆手指 4", IsWaveJoint = true, TargetAngleDeg = 0, InPositionToleranceDeg = 1.5 });
+        Joints.Add(new JointState { Index = 3, Name = "J4 侧摆手指 4", IsWaveJoint = true, TargetAngleDeg = 0, InPositionToleranceDeg = 1.5, MaxVelocityDegS = 60.0, MaxAccelerationDegS2 = 120.0 });
 
-        Joints.Add(new JointState { Index = 4, Name = "J5 侧摆手指 5", IsWaveJoint = true, TargetAngleDeg = 0, InPositionToleranceDeg = 1.5 });
+        Joints.Add(new JointState { Index = 4, Name = "J5 侧摆手指 5", IsWaveJoint = true, TargetAngleDeg = 0, InPositionToleranceDeg = 1.5, MaxVelocityDegS = 60.0, MaxAccelerationDegS2 = 120.0 });
 
         // 上电载入历史保存姿态，界面默认保持之前状态，电机全部默认为未使能/泄力状态
         LoadLastPoseFromFile();
@@ -913,9 +913,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
                     {
 
-                        // 仅在连接正常、设备无故障且当前关节处于闭环使能状态时才向底层硬件同步目标
+                        // 仅在连接正常时向底层硬件同步目标 (若设备处于故障或未使能态，自动清障使能无缝放行)
 
-                        if (!IsConnected || SysStateRaw == 0xFF)
+                        if (!IsConnected)
 
                         {
 
@@ -925,19 +925,21 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
 
 
-                        if (AutoEnableOnTargetChange && (!joint.IsJointEnabled || SysStateRaw == 0x00))
+                        if (AutoEnableOnTargetChange && (!joint.IsJointEnabled || SysStateRaw == 0x00 || SysStateRaw == 0xFF))
 
                         {
 
                             joint.IsJointEnabled = true;
 
-                            if (SysStateRaw == 0x00)
+                            if (SysStateRaw == 0xFF)
 
                             {
 
-                                _worker.PostSysCtrl(ProtocolConstants.SysCtrlEnable, ProtocolConstants.JointMaskAll);
+                                _worker.PostSysCtrl(ProtocolConstants.SysCtrlClearFault);
 
                             }
+
+                            _worker.PostSysCtrl(ProtocolConstants.SysCtrlEnable, ProtocolConstants.JointMaskAll);
 
                         }
 
@@ -2885,12 +2887,14 @@ public partial class MainViewModel : ObservableObject, IDisposable
     {
         IsCoolingDerateActive = report.DerateActive;
         DerateStatusText = report.DerateActive ? "⚠️ 散热部件异常，电机最大输出力矩降额 50% 保护中" : "正常输出 (未限矩)";
-        CoolingStatusText = report.DerateActive ? "⚠️ 散热部件故障 (风扇/水冷回路异常)" : "散热系统正常 (风扇/水冷回路正常)";
+        CoolingStatusText = "散热系统正常 (未接水冷部件)";
 
         var currentCodes = new HashSet<ushort>();
         foreach (var f in report.Faults)
         {
             if (f.Code == 0) continue;
+            // 物理机型无水冷部件，屏蔽水冷故障
+            if (f.Code == ProtocolConstants.ErrCoolingSysFault || f.Code == ProtocolConstants.ErrFanNoSpeed) continue;
             currentCodes.Add(f.Code);
 
             var existing = ActiveFaults.FirstOrDefault(x => x.Code == f.Code && x.JointId == f.JointId);
@@ -3135,18 +3139,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
             UpdateFaultCounters();
         }
 
-        if (fb.IsOverTemperature && !ActiveFaults.Any(x => x.RequirementId == "FRSAF006"))
-        {
-            var item = CreateFaultItem(ProtocolConstants.ErrCoolingSysFault, 1, 0, (uint)Environment.TickCount);
-            if (_clearedNonFatalFaultCodes.Contains(item.Code))
-            {
-                item.IsCleared = true;
-                item.StatusText = "🟡 已清除非严重限制 (手转动已放行，保留错误码)";
-                item.StatusColor = "#D97706";
-            }
-            ActiveFaults.Add(item);
-            UpdateFaultCounters();
-        }
+        // 物理机型未连接水冷系统，屏蔽水冷假报警 (FRSAF006)
+        // if (fb.IsOverTemperature && !ActiveFaults.Any(x => x.RequirementId == "FRSAF006"))
     }
 
     private void UpdateFaultCounters()
@@ -4227,8 +4221,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public ObservableCollection<NodeVersionItemModel> DeviceNodesVersionList { get; } = new();
 
     // 1. 运动参数 (Motion Parameters)
-    [ObservableProperty] private int _bendLimitMin = -3300;       // 弯曲关节最小限位 (-33.00°)
-    [ObservableProperty] private int _bendLimitMax = 7500;        // 弯曲关节最大限位 (75.00°)
+    [ObservableProperty] private int _bendLimitMin = -4000;       // 弯曲关节最小限位 (-40.00°)
+    [ObservableProperty] private int _bendLimitMax = 9000;        // 弯曲关节最大限位 (90.00°)
     [ObservableProperty] private int _waveLimitMin = -4000;       // 侧摆关节最小限位 (-40.00°)
     [ObservableProperty] private int _waveLimitMax = 9000;        // 侧摆关节最大限位 (90.00°)
     [ObservableProperty] private int _bendMaxVelocity = 1000000;  // 弯曲关节最大速度 (pulse/s)
@@ -4325,7 +4319,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     [ObservableProperty] private string _derateStatusText = "正常输出 (未限矩)";
 
-    [ObservableProperty] private string _coolingStatusText = "散热系统正常 (风扇/水冷回路正常)";
+    [ObservableProperty] private string _coolingStatusText = "散热系统正常 (未接水冷部件)";
 
     [ObservableProperty] private int _selectedStrainFaultPolicy = 0; // 0: 退出顺应力控, 1: 保持当前力控 (FRSAF005)
 
