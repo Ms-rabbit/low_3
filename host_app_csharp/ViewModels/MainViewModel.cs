@@ -247,6 +247,19 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     private long _totalTxPackets;
 
+    [ObservableProperty]
+    private long _totalLossPackets;
+
+    [ObservableProperty]
+    private string _actualCommFpsText = "40.0 Hz (25.0 ms)";
+
+    [ObservableProperty]
+    private string _packetLossRateText = "0 (0.00%)";
+
+    [ObservableProperty]
+    private string _lossRateColorHex = "#10B981";
+
+
 
 
     [ObservableProperty]
@@ -747,11 +760,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
                         {
 
-                            if (!Joints[i].IsWaveJoint && limits[i].InPositionTolerance < 2.0)
+                            if (!Joints[i].IsWaveJoint && limits[i].InPositionTolerance < 1.0)
 
                             {
 
-                                Joints[i].InPositionToleranceDeg = 3.0;
+                                Joints[i].InPositionToleranceDeg = 1.5;
 
                                 needResave = true;
 
@@ -803,13 +816,13 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
             joint.MaxAccelerationDegS2 = joint.IsWaveJoint ? 120.0 : 90.0;
 
-            joint.InPositionToleranceDeg = joint.IsWaveJoint ? 1.5 : 3.0;
+            joint.InPositionToleranceDeg = 1.5;
 
         }
 
         SaveJointLimitsToFile();
 
-        AddLog("CMD", "运动限速", "已将所有 5 关节运动限速与到位门限重置为默认值 (弯曲±3.0°, 侧摆±1.5°)");
+        AddLog("CMD", "运动限速", "已将所有 5 关节运动限速与到位门限重置为默认值 (弯曲±1.5°, 侧摆±1.5°)");
 
     }
 
@@ -821,13 +834,13 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
         // 1. 初始化 5 关节模型 (0..2 弯曲, 3..4 侧摆)
 
-        // 弯曲关节机械结构死区与到位门限设为 ±3.0°，侧摆设为 ±1.5°
+        // 全手 5 关节到位门限统一定义为 ±1.5°
 
-        Joints.Add(new JointState { Index = 0, Name = "J1 弯曲手指 1", IsWaveJoint = false, TargetAngleDeg = 0, InPositionToleranceDeg = 3.0 });
+        Joints.Add(new JointState { Index = 0, Name = "J1 弯曲手指 1", IsWaveJoint = false, TargetAngleDeg = 0, InPositionToleranceDeg = 1.5 });
 
-        Joints.Add(new JointState { Index = 1, Name = "J2 弯曲手指 2", IsWaveJoint = false, TargetAngleDeg = 0, InPositionToleranceDeg = 3.0 });
+        Joints.Add(new JointState { Index = 1, Name = "J2 弯曲手指 2", IsWaveJoint = false, TargetAngleDeg = 0, InPositionToleranceDeg = 1.5 });
 
-        Joints.Add(new JointState { Index = 2, Name = "J3 弯曲手指 3", IsWaveJoint = false, TargetAngleDeg = 0, InPositionToleranceDeg = 3.0 });
+        Joints.Add(new JointState { Index = 2, Name = "J3 弯曲手指 3", IsWaveJoint = false, TargetAngleDeg = 0, InPositionToleranceDeg = 1.5 });
 
         Joints.Add(new JointState { Index = 3, Name = "J4 侧摆手指 4", IsWaveJoint = true, TargetAngleDeg = 0, InPositionToleranceDeg = 1.5, MaxVelocityDegS = 60.0, MaxAccelerationDegS2 = 120.0 });
 
@@ -863,6 +876,20 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _worker.ParamAckReceived += OnParamAckReceived;
 
         _worker.FaultListReceived += OnMultiFaultReportReceived;
+
+        _worker.CommStatsUpdated += (tx, rx, loss, rate, fps) =>
+        {
+            Application.Current?.Dispatcher?.InvokeAsync(() =>
+            {
+                TotalTxPackets = tx;
+                TotalRxPackets = rx;
+                TotalLossPackets = loss;
+                ActualCommFpsText = $"{fps:F1} Hz ({(fps > 0 ? 1000.0 / fps : 0):F1} ms)";
+                PacketLossRateText = $"{loss:N0} ({rate:F2}%)";
+                LossRateColorHex = rate > 2.0 ? "#EF4444" : (rate > 0.05 ? "#F59E0B" : "#10B981");
+            });
+        };
+
 
         _worker.LogMessage += msg =>
 
@@ -1349,7 +1376,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
                 // 故障保护锁死时，强制切断使能；若处于待机失能且非最近使能过渡期，同步关节为失能
 
-                bool isRecentEnable = (Environment.TickCount64 - _lastEnableCommandTimestamp < 600);
+                bool isRecentEnable = (Environment.TickCount64 - _lastEnableCommandTimestamp < 1500);
 
                 if (fb.SysStateRaw == 0xFF)
 
@@ -1681,7 +1708,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             }
 
             // 策略 B 迟滞死区判定：进入死区 <= InPositionToleranceDeg，到位锁存后外力偏离 > 5.0° 才退出到位状态
-            double exitTol = Math.Max(5.0, joint.InPositionToleranceDeg);
+            double exitTol = Math.Max(3.5, joint.InPositionToleranceDeg);
             double effectiveTol = joint.IsReached ? exitTol : joint.InPositionToleranceDeg;
 
             if (error <= effectiveTol)
@@ -1700,7 +1727,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
                 // 在容差区间内连续稳定维持 >= 60ms (消除高速飞跃目标点时的瞬间误判)，判定为稳态到位
 
-                if (now - _jointInTolTimestamps[i] >= 60)
+                if (now - _jointInTolTimestamps[i] >= 40)
 
                 {
 
@@ -1975,7 +2002,42 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
 
 
-                StepMotionInterpolation(dt);
+                try
+
+
+
+
+                {
+
+
+
+
+                    StepMotionInterpolation(dt);
+
+
+
+
+                }
+
+
+
+
+                catch (Exception ex)
+
+
+
+
+                {
+
+
+
+
+                    System.Diagnostics.Debug.WriteLine($"[MotionLoop Err] {ex.Message}");
+
+
+
+
+                }
 
 
 
@@ -2117,7 +2179,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
                             currentPos[i] = joint.InterpolatedAngleDeg;
 
-                            targetPos[i] = Math.Clamp(joint.TargetAngleDeg, joint.MinAngle, joint.MaxAngle);
+                            double minLim = Math.Min(joint.MinAngle, joint.MaxAngle);
+                            double maxLim = Math.Max(joint.MinAngle, joint.MaxAngle);
+                            targetPos[i] = Math.Clamp(joint.TargetAngleDeg, minLim, maxLim);
 
                             maxV[i] = Math.Max(5.0, joint.MaxVelocityDegS);
 
@@ -2193,16 +2257,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
                         var joint = Joints[i];
 
                         if (joint.IsJointEnabled)
-
                         {
-                            double errToFinal = Math.Abs(targetPos[i] - joint.CurrentAngleDeg);
-                            if (errToFinal <= joint.InPositionToleranceDeg)
-                            {
-                                _jointTrajectoryDone[i] = true;
-                            }
-
-                            // 单指到了死区单指先停：直接锁存最终目标角，停止该指插补推进
-                            if (_jointTrajectoryDone[i])
+                            // 保持五次多项式轨迹连续平滑输出，避免在末端进入死区瞬间生硬跳变造成卡顿
+                            if (_coordinatedPlanner.IsCompleted)
                             {
                                 joint.InterpolatedAngleDeg = targetPos[i];
                                 joint.CurrentVelocityDegS = 0.0;
@@ -2213,7 +2270,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
                                 joint.CurrentVelocityDegS = nextVelocities[i];
                                 allEnabledInDeadband = false;
                             }
-
                         }
 
                         else
@@ -2468,6 +2524,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         SyncTargetsToWorker();
 
         _worker.PostSysCtrl(ProtocolConstants.SysCtrlEnable, ProtocolConstants.JointMaskAll);
+        _lastEnableCommandTimestamp = Environment.TickCount64;
 
 
 
@@ -2558,6 +2615,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
 
         _worker.PostSysCtrl(ProtocolConstants.SysCtrlEnable, ProtocolConstants.JointMaskAll);
+        _lastEnableCommandTimestamp = Environment.TickCount64;
 
         AddLog("CMD", "控制指令", "下发【整机伺服使能 (All Enable)】命令 (SysState=0x01, 全部 5 关节无缝进入位置闭环控制)");
 
@@ -3745,7 +3803,17 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
                         {
 
-                            AddLog("WARN", "动作序列", $"第 {step.StepIndex} 步动作超时 (部分关节未能达到目标容差内)，自动继续后续步骤");
+                            var unreachedList = new List<string>();
+                            for (int uj = 0; uj < Joints.Count; uj++)
+                            {
+                                if (Joints[uj].IsJointEnabled && !Joints[uj].IsReached)
+                                {
+                                    double errVal = Math.Abs(Joints[uj].TargetAngleDeg - Joints[uj].CurrentAngleDeg);
+                                    unreachedList.Add($"{Joints[uj].Name}(目标:{Joints[uj].TargetAngleDeg:F1}° 实测:{Joints[uj].CurrentAngleDeg:F1}° 误差:{errVal:F1}°>±{Joints[uj].InPositionToleranceDeg:F1}°)");
+                                }
+                            }
+                            string unreachedMsg = unreachedList.Count > 0 ? string.Join(", ", unreachedList) : "未知关节";
+                            AddLog("WARN", "动作序列", $"第 {step.StepIndex} 步动作超时！未到位关节: {unreachedMsg}，自动继续后续步骤");
 
                             break;
 
