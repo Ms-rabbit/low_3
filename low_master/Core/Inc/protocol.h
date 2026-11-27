@@ -46,6 +46,10 @@ extern "C" {
 #define PARAM_ID_FORCE_LIMIT_ALL    0x10 /* 最大夹持力上限 (mN) */
 #define PARAM_ID_FORCE_KP_ALL       0x11 /* 力控刚度 (0.01 N/°) */
 #define PARAM_ID_FORCE_SENS_ALL     0x12 /* 微力灵敏度 (mN) */
+#define PARAM_ID_FORCE_DAMP_ALL     0x13 /* 导纳虚拟阻尼 (0.0001 N·s/°) */
+#define PARAM_ID_FORCE_MASS_ALL     0x14 /* 导纳虚拟质量 (1e-6 N·s²/°) */
+#define PARAM_ID_ADM_ENABLE         0x15 /* 导纳控制使能 (0:禁用, 1:启用) */
+#define PARAM_ID_ADM_MAX_OFFSET     0x16 /* 导纳最大退让角度 (0.01°) */
 #define PARAM_ID_BEND_LIMIT_MIN     0x20 /* 弯曲关节最小限位 (0.01°) */
 #define PARAM_ID_BEND_LIMIT_MAX     0x21 /* 弯曲关节最大限位 (0.01°) */
 #define PARAM_ID_WAVE_LIMIT_MIN     0x22 /* 侧摆关节最小限位 (0.01°) */
@@ -126,14 +130,14 @@ extern "C" {
 #define USB_ERR_USB_TIMEOUT          (1U << 15) /* Bit 15: USB 离线超时保护 (>1000ms) */
 
 /* 关节角度软件限位 (单位: 0.01度) */
-#define JOINT_BEND_MIN_LIMIT_0_01DEG   (-4000) /* J1~J3 弯曲关节最小角度: -40.00° */
-#define JOINT_BEND_MAX_LIMIT_0_01DEG   ( 9000) /* J1~J3 弯曲关节最大角度: +90.00° */
+#define JOINT_BEND_MIN_LIMIT_0_01DEG   (-11000) /* J1~J3 弯曲关节最小角度: -40.00° */
+#define JOINT_BEND_MAX_LIMIT_0_01DEG   ( 3000) /* J1~J3 弯曲关节最大角度: +90.00° */
 #define JOINT_WAVE_MIN_LIMIT_0_01DEG   (-4000) /* J4~J5 侧摆关节最小角度: -40.00° */
 #define JOINT_WAVE_MAX_LIMIT_0_01DEG   ( 9000) /* J4~J5 侧摆关节最大角度: +90.00° */
 
 /* 关节角度软件限位 (单位: 度, float) */
-#define JOINT_BEND_MIN_LIMIT_DEG       (-40.0f)
-#define JOINT_BEND_MAX_LIMIT_DEG       ( 90.0f)
+#define JOINT_BEND_MIN_LIMIT_DEG       (-110.0f)
+#define JOINT_BEND_MAX_LIMIT_DEG       ( 30.0f)
 #define JOINT_WAVE_MIN_LIMIT_DEG       (-40.0f)
 #define JOINT_WAVE_MAX_LIMIT_DEG       ( 90.0f)
 
@@ -388,6 +392,9 @@ typedef struct {
     float   sensitivity_N;      /* 响应灵敏度 / 微力接触判定阈值 (单位: N, 例如 0.05N = 50mN) */
     uint8_t contact_state;      /* 实时微力接触状态 (0: 离空, 1: 轻微接触) */
     float   current_force_N;    /* 实时解算滤波后的指尖实际作用力 (单位: N) */
+    float   adm_damp_B;         /* 导纳虚拟阻尼 (单位: N·s/°, 默认 0.05) */
+    float   adm_mass_M;         /* 导纳虚拟质量 (单位: N·s²/°, 默认 0.002) */
+    uint8_t adm_enable;         /* 导纳控制使能 (0: 禁用, 1: 启用) */
 } Joint_ForceConfig_t;
 
 extern Joint_ForceConfig_t g_joint_force_cfg[3];

@@ -212,36 +212,41 @@ public partial class HandVisualControl : UserControl
         double j4 = angles[3]; // 右指侧摆
         double j5 = angles[4]; // 左指侧摆
 
-        // 1. 闭环连杆自然阶段映射解算 (0°~20° 贴近平直基座，20°~90° 卡死平台中节自适应卷曲抓取)
-        var solR = FingerKinematics.SolveBendKinematics(j1);
-        var solL = FingerKinematics.SolveBendKinematics(j2);
-        var solM = FingerKinematics.SolveBendKinematics(j3);
+        // 1. 闭环连杆自然阶段映射解算 (电机 0° 对齐标零姿态 CAD 控制台 110° 平直挺立)
+        var solR = FingerKinematics.SolveBendKinematics(j1, isMidFinger: false);
+        var solL = FingerKinematics.SolveBendKinematics(j2, isMidFinger: false);
+        var solM = FingerKinematics.SolveBendKinematics(j3, isMidFinger: true);
 
-        // 2. 驱动 3D 关节骨架旋转 (与 URDF 坐标系及旋转轴 100% 对齐)
+        // 2. 驱动 3D 关节骨架旋转 (与 URDF 拓扑及旋转轴 100% 对齐)
         // 右指 F1 (J4 侧摆向右外展, J1 弯曲向掌心收拢)
         if (_jointRotations.TryGetValue("right link", out var rotRWave)) rotRWave.Angle = j4;
-        double rProxAngle = 20.0 - solR.ProxDeg; // 0° 时为 0，20° 时为 +20°
-        if (_jointRotations.TryGetValue("R.rod2", out var rotRProx))      rotRProx.Angle = rProxAngle;
+        if (_jointRotations.TryGetValue("R.rod2", out var rotRProx))      rotRProx.Angle = solR.ProxDeg;
         if (_jointRotations.TryGetValue("R. mid rod3", out var rotRMid)) rotRMid.Angle = solR.MidDeg;
         if (_jointRotations.TryGetValue("R.tip rod4", out var rotRTip))  rotRTip.Angle = solR.TipDeg;
 
         // 左指 F2 (J5 侧摆向左外展, J2 弯曲向掌心收拢)
         if (_jointRotations.TryGetValue("left link1", out var rotLWave)) rotLWave.Angle = -j5;
-        double lProxAngle = 20.0 - solL.ProxDeg; // 0° 时为 0，20° 时为 +20°
-        if (_jointRotations.TryGetValue("L. rod2", out var rotLProx))     rotLProx.Angle = lProxAngle;
+        if (_jointRotations.TryGetValue("L. rod2", out var rotLProx))     rotLProx.Angle = solL.ProxDeg;
         if (_jointRotations.TryGetValue("L.mid rod3", out var rotLMid))   rotLMid.Angle = solL.MidDeg;
         if (_jointRotations.TryGetValue("L.tip rod4", out var rotLTip))   rotLTip.Angle = solL.TipDeg;
 
-        // 中指 F3 (J3 弯曲向掌心收拢，对置指位于 Y<0 侧，旋转方向与左/右指相反)
-        double mProxAngle = -(20.0 - solM.ProxDeg); // 0° 时为 0，20° 时为 -20°
-        if (_jointRotations.TryGetValue("mid link", out var rotMProx))   rotMProx.Angle = mProxAngle;
-        if (_jointRotations.TryGetValue("m.mid rod2", out var rotMMid)) rotMMid.Angle = -solM.MidDeg;
-        if (_jointRotations.TryGetValue("m.tip rod3", out var rotMTip)) rotMTip.Angle = -solM.TipDeg;
+        // 中指 F3 (J3 弯曲向掌心收拢，对置指位于 Y<0 侧，旋转方向已在 SolveBendKinematics 中严格对齐)
+        if (_jointRotations.TryGetValue("mid link", out var rotMProx))   rotMProx.Angle = solM.ProxDeg;
+        if (_jointRotations.TryGetValue("m.mid rod2", out var rotMMid)) rotMMid.Angle = solM.MidDeg;
+        if (_jointRotations.TryGetValue("m.tip rod3", out var rotMTip)) rotMTip.Angle = solM.TipDeg;
 
         // 3. 更新界面文字标签
         TxtF1Angle.Text = $"J1: {j1:F1}° | J4: {j4:F1}°";
         TxtF3Angle.Text = $"J3: {j3:F1}° (直连基座)";
         TxtF2Angle.Text = $"J2: {j2:F1}° | J5: {j5:F1}°";
+
+        // 3.1 计算指尖笛卡尔 3D 坐标并刷新显示 (单位: mm)
+        var fk1 = FingerKinematics.ComputePalmFingertipKinematics(j1, j4, FingerKinematics.FingerId.F1_Right);
+        var fk2 = FingerKinematics.ComputePalmFingertipKinematics(j2, j5, FingerKinematics.FingerId.F2_Left);
+        var fk3 = FingerKinematics.ComputePalmFingertipKinematics(j3, 0.0, FingerKinematics.FingerId.F3_Mid);
+        TxtF1TipPos.Text = $"指尖: X:{fk1.Position.X * 1000.0:+0.0;-0.0;0.0} Y:{fk1.Position.Y * 1000.0:+0.0;-0.0;0.0} Z:{fk1.Position.Z * 1000.0:F1} mm";
+        TxtF2TipPos.Text = $"指尖: X:{fk2.Position.X * 1000.0:+0.0;-0.0;0.0} Y:{fk2.Position.Y * 1000.0:+0.0;-0.0;0.0} Z:{fk2.Position.Z * 1000.0:F1} mm";
+        TxtF3TipPos.Text = $"指尖: X:{fk3.Position.X * 1000.0:+0.0;-0.0;0.0} Y:{fk3.Position.Y * 1000.0:+0.0;-0.0;0.0} Z:{fk3.Position.Z * 1000.0:F1} mm";
 
         // 4. 指尖触觉受力变色 (动态改变 3D 指尖 STL 材质)
         if (strain1 != null && strain1.Length >= 3 && strain2 != null && strain2.Length >= 3)
@@ -250,9 +255,9 @@ public partial class HandVisualControl : UserControl
             bool c2 = isContacted != null && isContacted.Length >= 3 && isContacted[1];
             bool c3 = isContacted != null && isContacted.Length >= 3 && isContacted[2];
 
-            double f1 = forcesN != null && forcesN.Length >= 3 ? forcesN[0] : Math.Max(Math.Abs(strain1[0]), Math.Abs(strain2[0])) * 0.0085;
-            double f2 = forcesN != null && forcesN.Length >= 3 ? forcesN[1] : Math.Max(Math.Abs(strain1[1]), Math.Abs(strain2[1])) * 0.0085;
-            double f3 = forcesN != null && forcesN.Length >= 3 ? forcesN[2] : Math.Max(Math.Abs(strain1[2]), Math.Abs(strain2[2])) * 0.0085;
+            double f1 = forcesN != null && forcesN.Length >= 3 ? forcesN[0] : Math.Max(Math.Max(0.0, -0.084891 * strain1[0] - 1.626216), Math.Max(0.0, 0.070141 * strain2[0] - 0.483548));
+            double f2 = forcesN != null && forcesN.Length >= 3 ? forcesN[1] : Math.Max(Math.Max(0.0, -0.084891 * strain1[1] - 1.626216), Math.Max(0.0, 0.070141 * strain2[1] - 0.483548));
+            double f3 = forcesN != null && forcesN.Length >= 3 ? forcesN[2] : Math.Max(Math.Max(0.0, -0.084891 * strain1[2] - 1.626216), Math.Max(0.0, 0.070141 * strain2[2] - 0.483548));
 
             int b1s1 = (baselines != null && baselines.Length > 0) ? baselines[0] : 2048;
             int b1s2 = (baselines != null && baselines.Length > 1) ? baselines[1] : 2048;

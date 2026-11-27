@@ -20,8 +20,8 @@ public partial class JointState : ObservableObject
     [NotifyPropertyChangedFor(nameof(MaxAngle))]
     private double _customMaxAngle = double.NaN;
 
-    public double MinAngle => !double.IsNaN(CustomMinAngle) ? CustomMinAngle : -40.0;
-    public double MaxAngle => !double.IsNaN(CustomMaxAngle) ? CustomMaxAngle : 90.0;
+    public double MinAngle => !double.IsNaN(CustomMinAngle) ? CustomMinAngle : (IsWaveJoint ? -40.0 : -100.0);
+    public double MaxAngle => !double.IsNaN(CustomMaxAngle) ? CustomMaxAngle : (IsWaveJoint ? 90.0 : 30.0);
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(DisplayAngleText))]
@@ -54,6 +54,10 @@ public partial class JointState : ObservableObject
     private bool _isRawViewMode;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(MotionStatusText))]
+    [NotifyPropertyChangedFor(nameof(TrackingErrorText))]
+    [NotifyPropertyChangedFor(nameof(TrackingErrorToolTip))]
+    [NotifyPropertyChangedFor(nameof(DisplayAngleText))]
     private double _targetAngleDeg;
 
     /// <summary>
@@ -66,6 +70,8 @@ public partial class JointState : ObservableObject
     /// 第二阶段 (指中蜷缩) 实际解算角度 (0 ~ 60°)
     /// </summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(TrackingErrorText))]
+    [NotifyPropertyChangedFor(nameof(TrackingErrorToolTip))]
     private double _midCurrentAngleDeg = 0.0;
 
     /// <summary>
@@ -73,6 +79,10 @@ public partial class JointState : ObservableObject
     /// </summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(StageStatusText))]
+    [NotifyPropertyChangedFor(nameof(MotionStatusText))]
+    [NotifyPropertyChangedFor(nameof(TrackingErrorText))]
+    [NotifyPropertyChangedFor(nameof(TrackingErrorToolTip))]
+    [NotifyPropertyChangedFor(nameof(DisplayAngleText))]
     private bool _isStage2Active = false;
 
     public string StageStatusText => IsWaveJoint ? string.Empty : (IsStage2Active ? "阶段2: 指中蜷缩介入" : "阶段1: 指根闭环");
@@ -81,6 +91,7 @@ public partial class JointState : ObservableObject
     /// 梯形插补器当前实时规划指令输出角度 (°)
     /// </summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(TrackingErrorToolTip))]
     private double _interpolatedAngleDeg;
 
     /// <summary>
@@ -102,6 +113,7 @@ public partial class JointState : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(DisplayAngleText))]
+    [NotifyPropertyChangedFor(nameof(TrackingErrorToolTip))]
     private double _currentAngleDeg;
 
     [ObservableProperty]
@@ -205,6 +217,8 @@ public partial class JointState : ObservableObject
     /// 实时跟踪误差绝对值 (度)
     /// </summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(TrackingErrorText))]
+    [NotifyPropertyChangedFor(nameof(TrackingErrorToolTip))]
     private double _trackingErrorDeg = 0.0;
 
     /// <summary>
@@ -225,7 +239,45 @@ public partial class JointState : ObservableObject
     /// </summary>
     public string DisplayAngleText => IsRawViewMode 
         ? $"霍尔原始: {RawHallCount} cts" 
-        : $"实测: {CurrentAngleDeg:F1}°";
+        : (!IsWaveJoint && (IsStage2Active || TargetAngleDeg < -40.0)
+            ? $"基节: {CurrentAngleDeg:F1}°" 
+            : $"实测: {CurrentAngleDeg:F1}°");
+
+    /// <summary>
+    /// 跟踪误差或第二阶段中节卷曲展示文本 (方案 A + 方案 B 融合)
+    /// 第一阶段 / 侧摆: "误差: 0.2°"
+    /// 第二阶段卷曲: "中节: 45.0° (误差: 0.1°)"
+    /// </summary>
+    public string TrackingErrorText
+    {
+        get
+        {
+            if (IsRawViewMode)
+            {
+                return $"误差: {TrackingErrorDeg:F1}°";
+            }
+            if (!IsWaveJoint && (IsStage2Active || TargetAngleDeg < -40.0))
+            {
+                return $"中节: {MidCurrentAngleDeg:F1}° (误差: {TrackingErrorDeg:F1}°)";
+            }
+            return $"误差: {TrackingErrorDeg:F1}°";
+        }
+    }
+
+    /// <summary>
+    /// 误差栏悬浮详细诊断提示
+    /// </summary>
+    public string TrackingErrorToolTip
+    {
+        get
+        {
+            if (!IsWaveJoint && (IsStage2Active || TargetAngleDeg < -40.0))
+            {
+                return $"关节: {Name}\n基节实测: {CurrentAngleDeg:F1}° (贴合底座限位)\n中节卷曲解算: {MidCurrentAngleDeg:F1}°\n目标行程: {TargetAngleDeg:F1}°\n插补驱动行程: {InterpolatedAngleDeg:F1}°\n驱动闭环误差: {TrackingErrorDeg:F1}°";
+            }
+            return $"关节: {Name}\n目标角度: {TargetAngleDeg:F1}°\n实测角度: {CurrentAngleDeg:F1}°\n跟踪误差: {TrackingErrorDeg:F1}°";
+        }
+    }
 
     /// <summary>
     /// 根据当前数据流模式格式化展示指尖解算作用力或惠斯通电桥裸 ADC
@@ -260,6 +312,14 @@ public partial class JointState : ObservableObject
         get
         {
             if (!IsJointEnabled) return "已卸力";
+
+            // 第二阶段欠驱动卷曲判定 (方案 A + 方案 B 融合)
+            bool isStage2Target = !IsWaveJoint && TargetAngleDeg < -40.0;
+            if (isStage2Target)
+            {
+                return IsReached ? "已到位 (第二阶段卷曲)" : "第二阶段卷曲中...";
+            }
+
             if (MotionDirection == JointMotionDirection.Forward)
             {
                 return $"正转 {AngularVelocityDegS:+0.0;-0.0;0.0}°/s";

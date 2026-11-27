@@ -738,16 +738,56 @@ public partial class MainWindow : Window
         var vm = ViewModel;
         if (vm == null) return;
 
+        // 断连或待机状态下保证笛卡尔正向运动学读数同步
+        if (!vm.IsConnected)
+        {
+            vm.UpdateCartesianActualPositions();
+        }
+
         var fb = vm.LatestFeedback;
         var rawFb = vm.LatestRawDebug;
 
         if (fb != null)
         {
-            // 更新手势 2.5D 几何拓扑姿态与触觉光晕 (FR-FC-007: 微力接触指示)
-            HandVisual.UpdatePosture(fb.AnglesDeg, fb.Strain1, fb.Strain2, fb.IsContacted, fb.ForcesN, vm.StrainBaselineAdc);
-            HandVisualGrasp?.UpdatePosture(fb.AnglesDeg, fb.Strain1, fb.Strain2, fb.IsContacted, fb.ForcesN, vm.StrainBaselineAdc);
+            // 构造 5 轴全行程 CAD/电机姿态数组 (支持第一阶段基节 + 第二阶段电机磁编码脉冲增量/运动学自然卷曲)
+            double[] cadAngles = new double[5];
+            for (int i = 0; i < 5; i++)
+            {
+                if (i < 3)
+                {
+                    double baseDeg = (fb.AnglesDeg != null && fb.AnglesDeg.Length > i) ? fb.AnglesDeg[i] : 0.0;
+                    double midDeg = (fb.MidAnglesDeg != null && fb.MidAnglesDeg.Length > i) ? fb.MidAnglesDeg[i] : 0.0;
+                    double interpolated = (i < vm.Joints.Count) ? vm.Joints[i].InterpolatedAngleDeg : baseDeg;
+
+                    if (midDeg > 0.5)
+                    {
+                        // 下位机 TMC6460 内部电机脉冲已解算出第二阶段展开角度 (0°~60° midDeg 对应电机行程 -40° ~ -110°)
+                        cadAngles[i] = -40.0 - (midDeg * (70.0 / 60.0));
+                    }
+                    else if ((baseDeg <= -35.0 || vm.IsCartesianMode) && interpolated < -40.0)
+                    {
+                        // 实物基节已靠死在底座平台，上位机指令深入推进到第二阶段欠驱动卷曲
+                        cadAngles[i] = interpolated;
+                    }
+                    else
+                    {
+                        // 第一阶段: 真实基节磁编码器角度
+                        cadAngles[i] = baseDeg;
+                    }
+                }
+                else
+                {
+                    cadAngles[i] = (fb.AnglesDeg != null && fb.AnglesDeg.Length > i) ? fb.AnglesDeg[i] : 0.0;
+                }
+            }
+
+            // 更新手势 3D CAD 实体模型与触觉光晕 (FR-FC-007: 微力接触指示)
+            HandVisual.UpdatePosture(cadAngles, fb.Strain1, fb.Strain2, fb.IsContacted, fb.ForcesN, vm.StrainBaselineAdc);
+            HandVisualGrasp?.UpdatePosture(cadAngles, fb.Strain1, fb.Strain2, fb.IsContacted, fb.ForcesN, vm.StrainBaselineAdc);
+            HandVisualCartesian?.UpdatePosture(cadAngles, fb.Strain1, fb.Strain2, fb.IsContacted, fb.ForcesN, vm.StrainBaselineAdc);
             HandVisual.IsRawMode = vm.IsViewRawData;
             if (HandVisualGrasp != null) HandVisualGrasp.IsRawMode = vm.IsViewRawData;
+            if (HandVisualCartesian != null) HandVisualCartesian.IsRawMode = vm.IsViewRawData;
         }
 
         // 动态跟随更新图表上的传感器基准线 (随着去皮基准改变而实时改变)
@@ -780,12 +820,13 @@ public partial class MainWindow : Window
             // 1. 实际物理数据后台持续采样 (指尖物理接触力、驱动温度、角度跟踪与误差、芯片磁编码角度)
             if (fb != null)
             {
-                // 应变片/接触力 (6 通道)
-                double scale = Math.Max(0.0001, vm.StrainScaleFactor * 0.0001);
+                // 应变片/接触力 (6 通道: 0~2为指中S1接触力, 3~5为指尖S2接触力)
                 for (int i = 0; i < 3; i++)
                 {
-                    double f1 = Math.Abs(fb.Strain1[i] - vm.StrainTareOffsetsS1[i]) * scale;
-                    double f2 = Math.Abs(fb.Strain2[i] - vm.StrainTareOffsetsS2[i]) * scale;
+                    short effS1 = (short)(fb.Strain1[i] - vm.StrainTareOffsetsS1[i]);
+                    short effS2 = (short)(fb.Strain2[i] - vm.StrainTareOffsetsS2[i]);
+                    double f1 = Math.Max(0.0, -0.084891 * effS1 - 1.626216);
+                    double f2 = Math.Max(0.0,  0.070141 * effS2 - 0.483548);
                     SafeAddPoint(_strainLoggers[i], _sampleTimeSec, f1, 1000);
                     SafeAddPoint(_strainLoggers[i + 3], _sampleTimeSec, f2, 1000);
                     SafeAddPoint(_overStrainLoggers[i], _sampleTimeSec, f1, 1000);
@@ -1703,6 +1744,12 @@ public partial class MainWindow : Window
 
     }
 
+    private void OnNavTab8Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel != null) ViewModel.SelectedTabIndex = 7;
+        TxtCurrentPageTitle.Text = "🎯  笛卡尔运动学与指尖控制";
+    }
+
 
 
     private void OnFaultCapsuleMouseDown(object sender, MouseButtonEventArgs e)
@@ -2129,11 +2176,4 @@ public partial class MainWindow : Window
 
     }
 
-    private void OnResetMidJointClick(object sender, RoutedEventArgs e)
-    {
-        if (sender is Button btn && btn.Tag is JointState joint)
-        {
-            joint.MidTargetAngleDeg = 0.0;
-        }
-    }
 }

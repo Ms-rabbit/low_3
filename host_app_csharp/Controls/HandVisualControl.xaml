@@ -83,17 +83,21 @@
                                 <Grid.RowDefinitions>
                                     <RowDefinition Height="Auto"/>
                                     <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
                                 </Grid.RowDefinitions>
-                                <DockPanel Grid.Row="0" Margin="0,0,0,4">
+                                <DockPanel Grid.Row="0" Margin="0,0,0,3">
                                     <TextBlock DockPanel.Dock="Left" Text="拇指 (F1)" FontWeight="Bold" Foreground="#0F172A" FontSize="11" VerticalAlignment="Center"/>
                                     <Border DockPanel.Dock="Right" Background="#F1F5F9" CornerRadius="4" Padding="6,1" VerticalAlignment="Center">
                                         <TextBlock x:Name="BadgeF1" Text="空载" Foreground="#10B981" FontWeight="Bold" FontSize="10"/>
                                     </Border>
                                     <TextBlock x:Name="TxtF1Angle" Text="J1: 0.0° | J4: 0.0°" Foreground="#2563EB" FontWeight="SemiBold" FontSize="11" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                 </DockPanel>
-                                <DockPanel Grid.Row="1">
+                                <DockPanel Grid.Row="1" Margin="0,0,0,3">
                                     <TextBlock x:Name="TxtF1Force" DockPanel.Dock="Left" Text="接触力: 0.00 N" FontWeight="SemiBold" Foreground="#334155" FontSize="10" VerticalAlignment="Center"/>
                                     <TextBlock x:Name="TxtF1StrainDetail" DockPanel.Dock="Right" Text="S1: 2048 | S2: 2048" Foreground="#64748B" FontSize="10" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                </DockPanel>
+                                <DockPanel Grid.Row="2">
+                                    <TextBlock x:Name="TxtF1TipPos" Text="指尖坐标: X:0.0 Y:0.0 Z:0.0 mm" Foreground="#0284C7" FontSize="9.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
                                 </DockPanel>
                             </Grid>
                         </Border>
@@ -104,17 +108,21 @@
                                 <Grid.RowDefinitions>
                                     <RowDefinition Height="Auto"/>
                                     <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
                                 </Grid.RowDefinitions>
-                                <DockPanel Grid.Row="0" Margin="0,0,0,4">
+                                <DockPanel Grid.Row="0" Margin="0,0,0,3">
                                     <TextBlock DockPanel.Dock="Left" Text="中指 (F3)" FontWeight="Bold" Foreground="#0F172A" FontSize="11" VerticalAlignment="Center"/>
                                     <Border DockPanel.Dock="Right" Background="#F1F5F9" CornerRadius="4" Padding="6,1" VerticalAlignment="Center">
                                         <TextBlock x:Name="BadgeF3" Text="空载" Foreground="#10B981" FontWeight="Bold" FontSize="10"/>
                                     </Border>
                                     <TextBlock x:Name="TxtF3Angle" Text="J3: 0.0° (直连基座)" Foreground="#2563EB" FontWeight="SemiBold" FontSize="11" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                 </DockPanel>
-                                <DockPanel Grid.Row="1">
+                                <DockPanel Grid.Row="1" Margin="0,0,0,3">
                                     <TextBlock x:Name="TxtF3Force" DockPanel.Dock="Left" Text="接触力: 0.00 N" FontWeight="SemiBold" Foreground="#334155" FontSize="10" VerticalAlignment="Center"/>
                                     <TextBlock x:Name="TxtF3StrainDetail" DockPanel.Dock="Right" Text="S1: 2048 | S2: 2048" Foreground="#64748B" FontSize="10" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                </DockPanel>
+                                <DockPanel Grid.Row="2">
+                                    <TextBlock x:Name="TxtF3TipPos" Text="指尖坐标: X:0.0 Y:0.0 Z:0.0 mm" Foreground="#0284C7" FontSize="9.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
                                 </DockPanel>
                             </Grid>
                         </Border>
@@ -125,17 +133,21 @@
                                 <Grid.RowDefinitions>
                                     <RowDefinition Height="Auto"/>
                                     <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
                                 </Grid.RowDefinitions>
-                                <DockPanel Grid.Row="0" Margin="0,0,0,4">
+                                <DockPanel Grid.Row="0" Margin="0,0,0,3">
                                     <TextBlock DockPanel.Dock="Left" Text="食指 (F2)" FontWeight="Bold" Foreground="#0F172A" FontSize="11" VerticalAlignment="Center"/>
                                     <Border DockPanel.Dock="Right" Background="#F1F5F9" CornerRadius="4" Padding="6,1" VerticalAlignment="Center">
                                         <TextBlock x:Name="BadgeF2" Text="空载" Foreground="#10B981" FontWeight="Bold" FontSize="10"/>
                                     </Border>
                                     <TextBlock x:Name="TxtF2Angle" Text="J2: 0.0° | J5: 0.0°" Foreground="#2563EB" FontWeight="SemiBold" FontSize="11" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                 </DockPanel>
-                                <DockPanel Grid.Row="1">
+                                <DockPanel Grid.Row="1" Margin="0,0,0,3">
                                     <TextBlock x:Name="TxtF2Force" DockPanel.Dock="Left" Text="接触力: 0.00 N" FontWeight="SemiBold" Foreground="#334155" FontSize="10" VerticalAlignment="Center"/>
                                     <TextBlock x:Name="TxtF2StrainDetail" DockPanel.Dock="Right" Text="S1: 2048 | S2: 2048" Foreground="#64748B" FontSize="10" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                </DockPanel>
+                                <DockPanel Grid.Row="2">
+                                    <TextBlock x:Name="TxtF2TipPos" Text="指尖坐标: X:0.0 Y:0.0 Z:0.0 mm" Foreground="#0284C7" FontSize="9.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
                                 </DockPanel>
                             </Grid>
                         </Border>

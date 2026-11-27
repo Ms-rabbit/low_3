@@ -400,6 +400,11 @@
               <FilePath>..\Core\Src\protocol.c</FilePath>
             </File>
             <File>
+              <FileName>admittance.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Core\Src\admittance.c</FilePath>
+            </File>
+            <File>
               <FileName>sensor_conversion.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Core\Src\sensor_conversion.c</FilePath>

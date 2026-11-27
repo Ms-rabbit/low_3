@@ -442,7 +442,7 @@ void TMC_OuterLoop_Init(void) {
     g_outer_ctrl.integral_clamp   = 8.0f;     // 积分限幅 (±8.0°/s，防止积分过饱和)
     g_outer_ctrl.integral_err     = 0.0f;
     g_outer_ctrl.current_cmd_vel  = 0.0f;
-    g_outer_ctrl.enable           = true;     // 默认开启全闭环
+    g_outer_ctrl.enable           = false;    // 上电默认失能闭环外环，保持断电原有物理姿态静止卸力，绝不开机置零或自启
 
     // 上电读取霍尔传感器初次实测角度，对齐开机姿态
     extern volatile float g_hall_angle_deg;
@@ -495,8 +495,9 @@ void TMC_OuterLoop_SetMode(OuterLoopMode_t mode) {
 void TMC_OuterLoop_Plan(float current_joint_deg, float target_joint_deg) {
     QuinticScurve_t *sc = &g_outer_ctrl.scurve;
     sc->start_pos  = current_joint_deg;
-    sc->target_pos = target_joint_deg;
-    sc->delta_pos  = target_joint_deg - current_joint_deg;
+    float eff_target = (target_joint_deg < -40.0f) ? -40.0f : target_joint_deg;
+    sc->target_pos = eff_target;
+    sc->delta_pos  = eff_target - current_joint_deg;
 
     float abs_delta = sc->delta_pos >= 0.0f ? sc->delta_pos : -sc->delta_pos;
     if (abs_delta <= g_outer_ctrl.deadband_enter) {
@@ -576,18 +577,15 @@ void TMC_OuterLoop_Process(float actual_joint_deg, uint32_t current_tick) {
         // 1. 动态斜率检测与阶段切换逻辑 (第一阶段 -> 第二阶段)
         // =============================================================
         if (g_finger_stage == FINGER_STAGE_BASE) {
-            // 防区门限: 实际角度绝对值 > 18°，且角速度接近0，且控制器正试图驱动或上位机有指中需求
-            if ((fabsf(actual_joint_deg) > 18.0f) && 
-                (fabsf(s_filtered_joint_vel) < 3.0f) && 
-                ((fabsf(g_outer_ctrl.current_cmd_vel) > 30.0f) || (g_mid_target_deg > 0.5f)))
-            {
-                if (++s_slope_stall_cnt >= 8) { // 连续 8 拍 (约 16ms) 确认撞死限位
+            /* 严格防误切：必须实际角度已到达底座平台附近 (<= -37.5°) 且速度减缓贴平，才切入第二阶段 */
+            if (s_user_target_deg < -40.0f && actual_joint_deg <= -37.5f && fabsf(s_filtered_joint_vel) < 6.0f) {
+                if (++s_slope_stall_cnt >= 4) {
                     g_finger_stage = FINGER_STAGE_MID;
-                    g_motor_stage2_zero = current_motor_pos; // 锁存第二阶段电机脉冲零点基准！
-                    g_base_lock_deg = actual_joint_deg;      // 锁死当前基节物理角度
-                    s_curl_direction = (actual_joint_deg > 0.0f) ? 1 : -1; // 自适应确定蜷缩方向
+                    g_motor_stage2_zero = current_motor_pos;
+                    g_base_lock_deg = actual_joint_deg;
+                    s_curl_direction = -1;
                     s_slope_stall_cnt = 0;
-                    g_outer_ctrl.integral_err = 0.0f;        // 清除第一阶段位置积分
+                    g_outer_ctrl.integral_err = 0.0f;
                 }
             } else {
                 s_slope_stall_cnt = 0;
@@ -598,7 +596,6 @@ void TMC_OuterLoop_Process(float actual_joint_deg, uint32_t current_tick) {
         // 2. 第二阶段：指中蜷缩执行 (电机脉冲增量闭环)
         // =============================================================
         if (g_finger_stage == FINGER_STAGE_MID) {
-            // A. 解算当前指中实际蜷缩角度
             int32_t pulse_offset = (current_motor_pos - g_motor_stage2_zero) * (int32_t)s_curl_direction;
             if (pulse_offset < 0) {
                 g_mid_actual_deg = 0.0f;
@@ -606,33 +603,21 @@ void TMC_OuterLoop_Process(float actual_joint_deg, uint32_t current_tick) {
                 g_mid_actual_deg = (float)pulse_offset / PULSES_PER_JOINT_DEG;
             }
 
-            // B. 检查是否需要退回第一阶段 (上位机指中目标归零，且基节目标往回拉)
-            bool want_retract = false;
-            if (g_mid_target_deg <= 0.1f) {
-                if (s_curl_direction > 0 && s_user_target_deg < (g_base_lock_deg - 2.0f)) {
-                    want_retract = true;
-                } else if (s_curl_direction < 0 && s_user_target_deg > (g_base_lock_deg + 2.0f)) {
-                    want_retract = true;
-                }
-            }
-
-            // C. 目标脉冲计算与限幅
-            float clamped_mid_target = g_mid_target_deg;
-            if (clamped_mid_target > MID_FINGER_MAX_DEG) clamped_mid_target = MID_FINGER_MAX_DEG;
-            if (clamped_mid_target < 0.0f) clamped_mid_target = 0.0f;
-
-            int32_t target_delta_pulse = (int32_t)(clamped_mid_target * PULSES_PER_JOINT_DEG) * (int32_t)s_curl_direction;
-            int32_t target_motor_pos = g_motor_stage2_zero + target_delta_pulse;
-            int32_t pulse_err = target_motor_pos - current_motor_pos;
-
-            // 如果请求回退，并且电机脉冲已经退回到了第二阶段零点附近 (<= 200 pulse)
-            if (want_retract && (pulse_offset <= 200)) {
+            bool want_retract = (s_user_target_deg >= -40.0f);
+            if (want_retract && (pulse_offset <= 400)) {
                 g_finger_stage = FINGER_STAGE_BASE;
                 g_mid_actual_deg = 0.0f;
-                // 无缝切回基节闭环，让外环重新规划从当前限位角回退的 S 曲线
                 TMC_OuterLoop_Plan(actual_joint_deg, s_user_target_deg);
                 return;
             }
+
+            float curl_deg = -40.0f - s_user_target_deg;
+            if (curl_deg < 0.0f)  curl_deg = 0.0f;
+            if (curl_deg > 70.0f) curl_deg = 70.0f;
+
+            int32_t target_delta_pulse = (int32_t)(curl_deg * PULSES_PER_JOINT_DEG) * (int32_t)s_curl_direction;
+            int32_t target_motor_pos = g_motor_stage2_zero + target_delta_pulse;
+            int32_t pulse_err = target_motor_pos - current_motor_pos;
 
             // 第二阶段电机内部速度 P 控制 (稳健平滑推进，限速 400 RPM)
             float motor_rpm_cmd = (float)pulse_err * 0.002f;
@@ -713,13 +698,12 @@ void TMC_OuterLoop_Process(float actual_joint_deg, uint32_t current_tick) {
         // 判定死区进入与退出:
         // 仅当上位机未在流式发点 (超过 45ms 未收到新点) 且电机未在规划运动中，且当前误差已小于 deadband_enter，才锁存死区防抖。
         // 若上位机正在流式发点，或者误差超出 deadband_exit，或者正在内部规划中，则坚决解除死区，保障运动平滑！
-        uint8_t is_streaming = (current_tick - s_target_update_tick <= 45U) ? 1 : 0;
-        if (!sc->is_planning && !is_streaming && abs_err <= g_outer_ctrl.deadband_enter) {
+        if (!sc->is_planning && abs_err <= g_outer_ctrl.deadband_enter && abs_ref_vel < 0.5f) {
             sc->current_ref_vel = 0.0f;
             abs_ref_vel         = 0.0f;
             s_in_deadband       = true;
-        } else if (abs_err > g_outer_ctrl.deadband_exit || sc->is_planning || is_streaming) {
-            s_in_deadband = false;
+        } else if (abs_err > g_outer_ctrl.deadband_exit || sc->is_planning || abs_ref_vel >= 0.5f) {
+            s_in_deadband       = false;
         }
 
         float v_cmd_joint = 0.0f;
@@ -870,6 +854,7 @@ void TMC_Motor_Execute_1ms(void) {
     switch(mode_copy) {
         case MOTOR_MODE_STOP:
             s_current_mode = MOTOR_MODE_STOP;
+            g_outer_ctrl.enable = false;
             s_current_target_pos = 0x7FFFFFFF;
             g_outer_ctrl.scurve.is_planning = false;
             g_outer_ctrl.integral_err = 0.0f;
@@ -922,7 +907,7 @@ void TMC_Motor_Execute_1ms(void) {
         
         case MOTOR_MODE_POSITION: {
             // 固件内置软件限位：弯曲关节限位 [-45.0°, +45.0°]，超限拒绝执行运动指令
-            if (target_copy < -40.0f || target_copy > 90.0f) {
+            if (target_copy < -110.0f || target_copy > 90.0f) {
                 break;
             }
 
@@ -943,6 +928,7 @@ void TMC_Motor_Execute_1ms(void) {
                     s_target_update_tick = now;
 
                     // 1. 唤醒并使能 TMC6460 功率门极
+                    g_outer_ctrl.enable = true;
                     HAL_GPIO_WritePin(DRV_EN_GPIO_Port, DRV_EN_Pin, GPIO_PIN_SET);
                     tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_GDRV_DRV_EN_BIT_FIELD, 1);
                     tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_PWM_CHOP_FIELD, 7); // CENTERED

@@ -232,6 +232,12 @@ uint8_t Strains_CheckFaults(Strains_HandleTypeDef *hs, uint16_t adc_val)
         if (hs->saturate_cnt > 0) hs->saturate_cnt--;
     }
 
+    /* 3. 硬件 DAC 补偿轨饱和或零点失衡检测 (DAC >= 4090 或 DAC <= 10 判定电桥失衡/断路/校准失败) */
+    uint16_t dac_val = (hs->ch_id == 0) ? (uint16_t)dac1_value : (uint16_t)dac2_value;
+    if (dac_val >= 4090U || (dac_val <= 10U && dac_val != 0U)) {
+        current_fault |= (STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL);
+    }
+
     /* 状态跳变判断与首次触发标记 */
     if (current_fault != hs->fault_status) {
         hs->fault_status = current_fault;
@@ -380,14 +386,17 @@ void Strains_Hardware_Calibrate(void)
     HAL_DAC_SetValue(&hdac1, DAC_CHANNEL_1, DAC_ALIGN_12B_R, dac1_value);
     HAL_Delay(30);
 
-    /* 仅校验 ADC 是否处于极端轨饱和 (判定电桥断路或硬件短路) */
-    if (strain1_val <= STRAIN_ADC_OPEN_LOW_TH || strain1_val >= STRAIN_ADC_OPEN_HIGH_TH) {
+    /* 校验 ADC 极端轨饱和以及 DAC 补偿轨饱和 (DAC>=4090 或 DAC<=10 判定电桥严重失衡/断路/校准失败) */
+    if ((strain1_val <= STRAIN_ADC_OPEN_LOW_TH || strain1_val >= STRAIN_ADC_OPEN_HIGH_TH) ||
+        (dac1_value >= 4090U || dac1_value <= 10U)) {
         hstrains1.fault_status |= (STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL);
         g_strain_fault_status |= (STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL);
         g_strain_fault_just_triggered = 1U;
     }
 
-    if (hstrains2_connected && (strain2_val <= STRAIN_ADC_OPEN_LOW_TH || strain2_val >= STRAIN_ADC_OPEN_HIGH_TH)) {
+    if (hstrains2_connected &&
+        ((strain2_val <= STRAIN_ADC_OPEN_LOW_TH || strain2_val >= STRAIN_ADC_OPEN_HIGH_TH) ||
+         (dac2_value >= 4090U || dac2_value <= 10U))) {
         hstrains2.fault_status |= (STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL);
         g_strain_fault_status |= ((STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL) << 4);
         g_strain_fault_just_triggered = 1U;

@@ -33,6 +33,7 @@
 #include "kth7823.h"
 #include "temperature.h"
 #include "can_app.h"
+extern volatile uint8_t g_fault_override_active;
 #include "tmc_contrl.h" // 包含你的控制头文件
 /* USER CODE END Includes */
 
@@ -220,7 +221,7 @@ int main(void)
 			          if (g_strain_fault_status & (STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL))
 			          {
 			              s_prev_strain_fault_reported = 1U;
-			              CAN_Send_Fault_Code(0x0103U, 3U, g_strain_fault_status); /* 0x0103 应变片力传感断路/短路 [FATAL/P0] */
+			              CAN_Send_Fault_Code(0x0103U, 1U, g_strain_fault_status); /* 0x0103 应变片力传感断路/短路 [FATAL/P0] */
 			              CAN_Send_Error_Code(0x0402U, 2U, g_strain_fault_status); /* 0x0402 ERR_STRAIN_DISCONNECT [FAULT] */
 			          }
 			          else if (g_strain_fault_status & STRAIN_FAULT_SATURATE)
@@ -298,10 +299,10 @@ int main(void)
 			      CAN_Send_Fault_Code(0x0101U, 3U, g_hall_fault_status);
 			  }
 			  /* BR-GL-065: 主应变片 S1 断路严重故障持续期间周期推送故障码报文 (0x0103) */
-			  if (g_strain_fault_status & (STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL))
+			  if (!g_fault_override_active && (g_strain_fault_status & STRAIN_FAULT_OPEN_CIRCUIT))
 			  {
 			      s_prev_strain_fault_reported = 1U;
-			      CAN_Send_Fault_Code(0x0103U, 3U, g_strain_fault_status);
+			      CAN_Send_Fault_Code(0x0103U, 1U, g_strain_fault_status);
 			  }
 		}
 

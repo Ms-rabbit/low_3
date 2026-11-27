@@ -128,7 +128,7 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
                             }
 
                             // 固件内置弯曲关节软件限位 [-45.0°, +45.0°]，超限拒绝执行运动指令
-                            if (target_value >= -40.0f && target_value <= 90.0f) {
+                            if (target_value >= -110.0f && target_value <= 90.0f) {
                                 TMC_Set_DualStage_Target(target_value, mid_target);
                             }
                         }
@@ -197,6 +197,9 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
                     }
                     else if (subcmd == 0x04) // 应变片重新采样 100 次标定基准值 (Tare)
                     {
+                        hstrains1.fault_status = STRAIN_FAULT_NONE;
+                        hstrains2.fault_status = STRAIN_FAULT_NONE;
+                        g_strain_fault_status = STRAIN_FAULT_NONE;
                         if (!(hstrains1.fault_status & (STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL))) {
                             Strains_StartTare(&hstrains1, 100);
                         }

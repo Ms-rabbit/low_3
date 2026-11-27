@@ -197,32 +197,58 @@ int16_t SensorConv_NtcAdcToDegC01(uint16_t adc_raw, uint8_t node_idx)
 }
 
 /**
- * @brief  应变片双通道采样值融合与物理力 (N) 换算 (含通道健康度隔离与去皮)
- * @param  strain1: S1 通道读数
- * @param  strain2: S2 通道读数
+ * @brief  指中 (Strain1) ADC 读数换算物理力 (N)
+ *         标定拟合方程: Force = -0.084891 * ADC_new - 1.626216
+ * @param  strain1: S1 通道读数 (去皮后 ADC 偏差计数值，受压时为负)
+ * @retval 物理力 (单位: 牛顿 N)
+ */
+float SensorConv_Strain1MidToForceN(int16_t strain1)
+{
+    /* strain1 为 ADC_new (受力变小，为负值) */
+    float f = STRAIN1_MID_K_GAIN * (float)strain1 + STRAIN1_MID_B_OFFSET;
+    return (f > 0.0f) ? f : 0.0f;
+}
+
+/**
+ * @brief  指尖 (Strain2) ADC 读数换算物理力 (N)
+ *         标定拟合方程: Force = 0.070141 * ADC_new - 0.483548
+ * @param  strain2: S2 通道读数 (去皮后 ADC 偏差计数值，受压时为正)
+ * @retval 物理力 (单位: 牛顿 N)
+ */
+float SensorConv_Strain2TipToForceN(int16_t strain2)
+{
+    /* strain2 为 ADC_new (受力变大，为正值) */
+    float f = STRAIN2_TIP_K_GAIN * (float)strain2 + STRAIN2_TIP_B_OFFSET;
+    return (f > 0.0f) ? f : 0.0f;
+}
+
+/**
+ * @brief  应变片双通道采样值融合与物理力 (N) 换算 (含通道健康度隔离与指中/指尖独立标定换算)
+ * @param  strain1: S1 通道读数 (指中)
+ * @param  strain2: S2 通道读数 (指尖)
  * @param  joint_idx: 关节索引 (0~2 对应 J1~J3)
  * @retval 实际接触力 (单位: 牛顿 N)
  */
 float SensorConv_StrainToForceN(int16_t strain1, int16_t strain2, uint8_t joint_idx)
 {
-    /* 下位机小 MCU 已完成去皮与 EKF 滤波，直接使用去皮后有符号读数 */
     float diff1 = fabsf((float)strain1);
     float diff2 = fabsf((float)strain2);
-    float strain_effective = 0.0f;
 
-    /* J1~J3: 双通道幅值融合，单通道损坏(|s| >= 3800)自动隔离 */
-    if (diff1 < 3800.0f && diff2 < 3800.0f) {
-        strain_effective = (diff1 > diff2) ? diff1 : diff2;
-    } else if (diff1 < 3800.0f) {
-        strain_effective = diff1;
-    } else if (diff2 < 3800.0f) {
-        strain_effective = diff2;
-    } else {
-        strain_effective = 0.0f;
+    /* 单通道损坏(|s| >= 3800)自动隔离 */
+    bool s1_valid = (diff1 < 3800.0f);
+    bool s2_valid = (diff2 < 3800.0f);
+
+    float f1 = s1_valid ? SensorConv_Strain1MidToForceN(strain1) : 0.0f;
+    float f2 = s2_valid ? SensorConv_Strain2TipToForceN(strain2) : 0.0f;
+
+    if (s1_valid && s2_valid) {
+        return (f1 > f2) ? f1 : f2;
+    } else if (s1_valid) {
+        return f1;
+    } else if (s2_valid) {
+        return f2;
     }
-
-    /* 物理力 (N) 转换 */
-    return strain_effective * g_strain_scale_n_per_ct;
+    return 0.0f;
 }
 
 /**

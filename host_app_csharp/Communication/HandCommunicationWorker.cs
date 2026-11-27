@@ -34,6 +34,7 @@ public sealed class HandCommunicationWorker : IDisposable
     private readonly short[] _latestTargets = new short[5];
     private readonly short[] _latestTargetMids = new short[3];
     private readonly object _targetsLock = new();
+    private volatile bool _hasInitializedTargets = false;
 
     // 控制模式 (默认位置模式 0x01)
     private volatile byte _ctrlMode = ProtocolConstants.CtrlModePosition;
@@ -186,6 +187,7 @@ public sealed class HandCommunicationWorker : IDisposable
             {
                 int midLen = Math.Min(targetMids.Length, _latestTargetMids.Length);
                 Array.Copy(targetMids, _latestTargetMids, midLen);
+                _hasInitializedTargets = true;
             }
         }
 
@@ -382,6 +384,7 @@ public sealed class HandCommunicationWorker : IDisposable
                 if (lastConnectionState)
                 {
                     lastConnectionState = false;
+                    _hasInitializedTargets = false;
                     ConnectionChanged?.Invoke(false);
                     LogMessage?.Invoke("灵巧手 USB 设备断开，正在自动搜索重连...");
                 }
@@ -413,7 +416,7 @@ public sealed class HandCommunicationWorker : IDisposable
             {
                 frameToSend = priorityFrame;
             }
-            else
+            else if (_hasInitializedTargets)
             {
                 short[] currentTargets = new short[5];
                 short[] currentTargetMids = new short[3];
@@ -462,6 +465,17 @@ public sealed class HandCommunicationWorker : IDisposable
                         case ProtocolConstants.CmdStatusFeedback:
                             if (ProtocolCodec.TryParseFeedback(span, out var feedback) && feedback != null)
                             {
+                                if (!_hasInitializedTargets && feedback.AnglesDeg != null && feedback.AnglesDeg.Length >= 5)
+                                {
+                                    lock (_targetsLock)
+                                    {
+                                        for (int i = 0; i < 5; i++)
+                                        {
+                                            _latestTargets[i] = (short)Math.Round(feedback.AnglesDeg[i] * 100.0);
+                                        }
+                                        _hasInitializedTargets = true;
+                                    }
+                                }
                                 FeedbackReceived?.Invoke(feedback);
                             }
                             break;

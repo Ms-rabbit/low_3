@@ -123,8 +123,14 @@ def parse_status_feedback(raw: bytes):
     rgb_state = unpacked[23]
     pump_state = unpacked[24]
 
-    strain_calib_factor = 0.0085  # N / count (1 count ≈ 8.5 mN)
-    forces_n = [round(abs(s) * strain_calib_factor, 2) for s in strain1]
+    # 实际传感器标定转换 (最小二乘法实测标定)
+    # 指中 (strain1): Force = -0.084891 * ADC_new - 1.626216
+    # 指尖 (strain2): Force =  0.070141 * ADC_new - 0.483548
+    forces_n = []
+    for s1, s2 in zip(strain1, strain2):
+        f_mid = max(0.0, -0.084891 * float(s1) - 1.626216)
+        f_tip = max(0.0,  0.070141 * float(s2) - 0.483548)
+        forces_n.append(round(max(f_mid, f_tip), 2))
     is_contacted = [
         bool(err_code & STAT_CONTACT_J1),
         bool(err_code & STAT_CONTACT_J2),

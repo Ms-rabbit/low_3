@@ -27,6 +27,7 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "protocol.h"
+#include "admittance.h"
 #include "flash_storage.h"
 #include "RGB.h"
 #include "pump_fan.h"
@@ -487,7 +488,8 @@ void StartCANRouterTask(void *argument)
             int32_t current_ma = abs((int32_t)g_sys_feedback.cur_i[i]);
             float target_ang = (float)cmd_chk.target_val[i] / 100.0f;
             float actual_ang = (float)g_sys_feedback.cur_p[i] / 100.0f;
-            float pos_err = fabsf(target_ang - actual_ang);
+            float cmd_ang = g_bend_cmd_sent_deg[i];
+            float pos_err = fabsf(cmd_ang - actual_ang);
 
             // 电机速度停滞判断 (TMC6460 MotorVel 单位约 10078 脉冲/RPM, 40000 对应 ~4 RPM 电机轴转速)
             int32_t vel_raw = g_BendNodes[i].MotorVel;
@@ -507,7 +509,8 @@ void StartCANRouterTask(void *argument)
                 derate_th = derate_th * 6 / 10;
                 stall_th  = stall_th * 6 / 10;
             }
-            if (!((current_ma >= derate_th && pos_err >= 3.8f && is_speed_stalled) || force_limit_hit)) {
+            uint8_t in_stage2_zone = (i < 3 && target_ang < -40.0f && actual_ang <= -35.0f);
+            if (in_stage2_zone || !((current_ma >= derate_th && pos_err >= 3.8f && is_speed_stalled) || force_limit_hit)) {
                 derate_start[i] = 0;
             } else {
                 if (derate_start[i] == 0) {
@@ -599,18 +602,28 @@ void StartCANRouterTask(void *argument)
 
             static float s_last_wave_actual_ang[2] = {0.0f, 0.0f};
             static uint32_t s_last_wave_progress_tick[2] = {0, 0};
+            static float s_last_wave_target_ang[2] = {0.0f, 0.0f};
+
+            // 当目标变动 (>0.5°) 时，重置堵转与进展计时基准，给予充分的机电加速与移动响应窗口
+            if (fabsf(target_ang - s_last_wave_target_ang[i]) > 0.5f) {
+                s_last_wave_target_ang[i] = target_ang;
+                s_last_wave_progress_tick[i] = current_tick;
+                s_last_wave_actual_ang[i] = actual_ang;
+                over_current_start[j_idx] = 0;
+                derate_start[j_idx] = 0;
+            }
 
             // 检测关节是否有实际角位移进展 (若在动说明未卡死)
-            if (fabsf(actual_ang - s_last_wave_actual_ang[i]) >= 0.15f) {
+            if (fabsf(actual_ang - s_last_wave_actual_ang[i]) >= 0.20f) {
                 s_last_wave_actual_ang[i] = actual_ang;
                 s_last_wave_progress_tick[i] = current_tick;
             }
 
-            // 侧摆真实受阻堵转判据: 误差显著 (>=12.0°)、转速低 (<20RPM) 且在 1000ms 内实际角度毫无进展
+            // 侧摆真实受阻堵转判据: 误差显著 (>=12.0°)、转速低 (<20RPM) 且在 2000ms 内实际角度毫无进展
             uint8_t wave_is_stalled = ((current_tick - s_zero_calib_blind_tick > 500) &&
                                        (pos_err >= WAVE_STALL_POS_ERR_DEG) &&
                                        (rpm < WAVE_STALL_RPM_THRESH) &&
-                                       (current_tick - s_last_wave_progress_tick[i] > 1000));
+                                       (current_tick - s_last_wave_progress_tick[i] > 2000));
 
             // 侧摆一级降力判定: 持续受阻死卡 > 1500ms
             if (wave_is_stalled) {
@@ -718,8 +731,8 @@ void StartCANRouterTask(void *argument)
         for (int i = 0; i < 5; i++) {
             if (g_joint_enable[i]) any_joint_active = 1;
         }
-        /* 若开启了故障码屏蔽调试模式且有被使能的手指，反馈置为 0x01 运行态放行测试 */
-        if ((g_fault_override_mask & 0x80U) && any_joint_active) {
+        /* 若开启了故障码屏蔽调试模式，反馈置为 0x01 运行态放行测试 (消除使能死锁，单关节直接使能) */
+        if (g_fault_override_mask & 0x80U) {
             g_sys_feedback.sys_state = 0x01;
         } else {
             g_sys_feedback.sys_state = 0xFF;
@@ -761,12 +774,14 @@ void StartMotionPlanTask(void *argument)
   /* USER CODE BEGIN StartMotionPlanTask */
   Cmd_Snapshot_t cmd;
   static uint8_t s_estop_prev_active = 0;
+  static uint8_t s_comm_hold_inited = 0;
   static float s_estop_hold_pos[5] = {0.0f};
   static uint32_t s_last_estop_send_tick = 0;
   static float s_last_sent_bend[3] = {-9999.0f, -9999.0f, -9999.0f};
   static float s_last_sent_wave[2] = {-9999.0f, -9999.0f};
   static uint32_t s_last_bend_tick[3] = {0, 0, 0};
   static uint32_t s_last_wave_tick[2] = {0, 0};
+  static uint32_t s_last_adm_tick[3] = {0, 0, 0};
 
   /* Infinite loop */
   for(;;)
@@ -851,15 +866,14 @@ void StartMotionPlanTask(void *argument)
                   (g_BendNodes[i].MotorFault & ~0x02U) != 0U) {
                   fault_src_present = 1U;
               }
-              /* 仅当真的超时未收到反馈或下位机持续明确报警时才阻止复位 */
-              if (((g_BendNodes[i].MotorFault & 0x02U) != 0U && g_BendNodes[i].LatestFaultCode == FAULT_HALL_OPEN_CIRCUIT) ||
-                  (g_BendNodes[i].LastUpdateTick != 0U && (current_tick - g_BendNodes[i].LastUpdateTick > MASTER_HALL_FB_TIMEOUT_MS))) {
+              /* 仅当下位机通信离线时才阻止复位 */
+              if (g_BendNodes[i].LastUpdateTick != 0U && (current_tick - g_BendNodes[i].LastUpdateTick > MASTER_HALL_FB_TIMEOUT_MS)) {
                   fault_src_present = 1U;
               }
           }
           for (int i = 0; i < 2; i++) {
-              if (g_WaveNodes[i].LatestFaultCode == FAULT_HALL_OPEN_CIRCUIT ||
-                  (g_WaveNodes[i].LastUpdateTick != 0U && (current_tick - g_WaveNodes[i].LastUpdateTick > MASTER_HALL_FB_TIMEOUT_MS))) {
+              /* 仅当下位机通信离线时才阻止复位，避免 LatestFaultCode 死锁无法清除 */
+              if (g_WaveNodes[i].LastUpdateTick != 0U && (current_tick - g_WaveNodes[i].LastUpdateTick > MASTER_HALL_FB_TIMEOUT_MS)) {
                   fault_src_present = 1U;
               }
           }
@@ -897,7 +911,7 @@ void StartMotionPlanTask(void *argument)
           // =================================================================
           // FRSAF007: 通信链路超时触发安全策略 -> 支持可配置：保持当前姿态就地锁死
           // =================================================================
-          static uint8_t s_comm_hold_inited = 0;
+          // s_comm_hold_inited 提升至任务静态作用域
           static float s_comm_hold_pos[5] = {0.0f};
           static uint32_t s_last_comm_hold_tick = 0;
 
@@ -934,6 +948,7 @@ void StartMotionPlanTask(void *argument)
       }
       else if (g_protect_state != PROTECT_NONE) {
           s_estop_prev_active = 0;
+          s_comm_hold_inited = 0;
           // 其他故障或失能策略 (TIMEOUT_POLICY_DISABLE): 强制失能卸力停机保持，绝不自主驱动或回零
           for (int i = 0; i < 5; i++) {
               g_joint_enable[i] = 0;
@@ -992,6 +1007,7 @@ void StartMotionPlanTask(void *argument)
       else {
           // 退出急停状态：彻底复位急停状态机标志，保证下次触发时能新鲜采样当前角度
           s_estop_prev_active = 0;
+          s_comm_hold_inited = 0;
 
           // 正常运行态: 根据 5 关节独立使能状态与无缝接管逻辑驱动电机
           /* s_last_sent_bend/wave 已提升至任务共享作用域，便于标零时同步归零 */
@@ -1074,38 +1090,50 @@ void StartMotionPlanTask(void *argument)
                   // 软件限位防线：使用可配置限位参数 (默认 [-40.0°, +90.0°])
                   float bend_min_deg = (float)g_joint_min_limit_0_01deg[i] / 100.0f;
                   float bend_max_deg = (float)g_joint_max_limit_0_01deg[i] / 100.0f;
-                  if (bend_min_deg > -40.0f) bend_min_deg = -40.0f;
-                  if (bend_max_deg < 90.0f)  bend_max_deg = 90.0f;
+                  if (bend_min_deg > -110.0f) bend_min_deg = -110.0f;
+                  if (bend_max_deg < 30.0f)   bend_max_deg = 30.0f;
                   if (target_bend < bend_min_deg || target_bend > bend_max_deg) {
                       continue;
                   }
 
-                  // 【自动顺应降力机制 Active Force Derating / Compliance Latch】
-                  // 当遇到障碍物、抓取接触或外力强行干涉触发降力时：
-                  // 将前向推挤目标静态锁存在接触瞬间的角度 s_derate_latched_pos[i]，
-                  // 严禁使用动态累加 actual_bend+0.3f（杜绝正反馈飞车满转跑飞），
-                  // 跟踪误差迅速归零，使 TMC6460 FOC 力矩输出从满负荷大幅下降为轻柔保形力矩（降力70%~80%），
-                  // 既实现稳定柔顺接触，又彻底消除打齿、过热与满转跑飞；同时允许上位机指令反向退回脱困。
-                  if (g_joint_derated[i]) {
-                      /* 根据力控刚度 Kp 调节顺应退让量 (FR-FC-006: 刚度越小越柔顺，刚度越大越强硬) */
-                      float compliance_offset = 0.0f;
-                      float excess_force = g_joint_force_cfg[i].current_force_N - g_joint_force_cfg[i].max_force_N;
-                      if (excess_force > 0.0f && g_joint_force_cfg[i].stiffness_Kp > 0.05f) {
-                          compliance_offset = excess_force / g_joint_force_cfg[i].stiffness_Kp;
-                          if (compliance_offset > 3.0f) compliance_offset = 3.0f; /* 限制退让上限，保证结构安全 */
+                  // 【导纳柔顺控制解算 Admittance Control】
+                  // 每 10ms 执行一次计算，与手指板应变片 10ms CAN 上报周期同步
+                  if (g_joint_force_cfg[i].adm_enable) {
+                      if (current_tick - s_last_adm_tick[i] >= ADM_PERIOD_MS) {
+                          s_last_adm_tick[i] = current_tick;
+                          if (g_FaultErrMgr.fault_cat_sensor.strain_data_valid[i] != 0U) {
+                              // 参考期望力:
+                              // CTRL_MODE_COMPLIANT (柔顺模式) -> sensitivity_N (微触接触力，约0.5N)
+                              // CTRL_MODE_POSITION (位置模式)  -> max_force_N (最大夹持力上限，约5.0N)
+                              float f_ref = (cmd.ctrl_mode == CTRL_MODE_COMPLIANT)
+                                            ? g_joint_force_cfg[i].sensitivity_N
+                                            : g_joint_force_cfg[i].max_force_N;
+                              Adm_Step(i, g_joint_force_cfg[i].current_force_N, f_ref, current_tick);
+                          } else {
+                              // 传感器故障/断线: 冻结当前导纳量防止突变跳动
+                              Adm_Freeze(i, current_tick);
+                          }
                       }
-                      if (s_derate_dir[i] > 0) {
-                          float clamped_pos = s_derate_latched_pos[i] - compliance_offset;
-                          if (target_bend > clamped_pos) {
-                              target_bend = clamped_pos;
-                          }
-                      } else if (s_derate_dir[i] < 0) {
-                          float clamped_pos = s_derate_latched_pos[i] + compliance_offset;
-                          if (target_bend < clamped_pos) {
-                              target_bend = clamped_pos;
-                          }
+                  } else {
+                      // 未开启导纳柔顺时，平滑斜坡衰减至零
+                      Adm_DecayToZero(i, current_tick);
+                  }
+
+                  // 叠加导纳柔顺位移修正 (ADM_OPEN_DIR[i] 为 -1.0f，受压时反向开指释放压力)
+                  target_bend += ADM_OPEN_DIR[i] * Adm_GetOffset(i);
+
+                  // 【自动顺应降力位移拦截】(防止堵转降力后目标继续向堵死方向推进)
+                  if (g_joint_derated[i]) {
+                      if (s_derate_dir[i] > 0 && target_bend > s_derate_latched_pos[i]) {
+                          target_bend = s_derate_latched_pos[i];
+                      } else if (s_derate_dir[i] < 0 && target_bend < s_derate_latched_pos[i]) {
+                          target_bend = s_derate_latched_pos[i];
                       }
                   }
+
+                  // 限位区间最终防线裁切 (确保导纳偏移后仍不会超越机械极限)
+                  if (target_bend < bend_min_deg) target_bend = bend_min_deg;
+                  if (target_bend > bend_max_deg) target_bend = bend_max_deg;
 
                   float delta = target_bend - s_last_sent_bend[i];
                   if (delta < 0.0f) delta = -delta;
@@ -1117,10 +1145,12 @@ void StartMotionPlanTask(void *argument)
                       float target_mid = (float)cmd.target_mid[i] / 100.0f;
                       CAN_Send_BendMotor_DualPosition(i + 1, target_bend, target_mid);
                       s_last_sent_bend[i] = target_bend;
+                      g_bend_cmd_sent_deg[i] = target_bend;
                       s_last_bend_tick[i] = current_tick;
                   }
               } else {
-                  // 失能态：每 200ms 下发一次卸力停机保持
+                  // 失能态：重置导纳状态，每 200ms 下发一次卸力停机保持
+                  Adm_Reset(i, current_tick);
                   if (current_tick - s_last_bend_tick[i] >= 200) {
                       s_last_bend_tick[i] = current_tick;
                       CAN_Send_BendMotor_Stop(i + 1);

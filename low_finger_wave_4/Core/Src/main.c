@@ -206,6 +206,12 @@ int main(void)
                   CAN_Send_Error_Code(0x0401U, 2U, g_hall_fault_status); /* 0x0401 ERR_HALL_DISCONNECT [FAULT] */
               }
           }
+          else if (g_hall_fault_recovered)
+          {
+              g_hall_fault_recovered = 0U;
+              CAN_Send_Fault_Code(0x0000U, 0U, 0U);
+              CAN_Send_Error_Code(0x0000U, 0U, 0U);
+          }
       }
       
       /* ==================== 2ms 周期 (500Hz) ==================== */

@@ -352,8 +352,15 @@ public static class ProtocolCodec
                 short s2 = BinaryPrimitives.ReadInt16LittleEndian(payload.Slice(39 + i * 2, 2));
                 strain1[i] = s1;
                 strain2[i] = s2;
-                contactForcesMn[i] = (ushort)Math.Max(0, (int)Math.Max(Math.Abs(s1), Math.Abs(s2)) * 8);
-                forcesN[i] = Math.Round(Math.Max(Math.Abs(s1), Math.Abs(s2)) * 0.0085, 3);
+                // 实际物理力换算 (实测最小二乘法标定参数):
+                // 指中 (s1): Force = -0.084891 * s1 - 1.626216
+                // 指尖 (s2): Force =  0.070141 * s2 - 0.483548
+                double fMid = Math.Max(0.0, -0.084891 * s1 - 1.626216);
+                double fTip = Math.Max(0.0,  0.070141 * s2 - 0.483548);
+                double fMax = Math.Max(fMid, fTip);
+
+                contactForcesMn[i] = (ushort)Math.Clamp((int)Math.Round(fMax * 1000.0), 0, 65535);
+                forcesN[i] = Math.Round(fMax, 3);
             }
 
             rgbState = payload[45];

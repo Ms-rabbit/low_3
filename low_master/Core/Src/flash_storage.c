@@ -1,4 +1,5 @@
 #include "flash_storage.h"
+#include "admittance.h"
 #include "protocol.h"
 #include "sensor_conversion.h"
 #include "fault_error.h"
@@ -8,13 +9,13 @@
 /* ============================================================
  * 全局运行时参数定义与缺省初值
  * ============================================================ */
-int16_t  g_joint_min_limit_0_01deg[5] = {-4000, -4000, -4000, -4000, -4000};
-int16_t  g_joint_max_limit_0_01deg[5] = { 9000,  9000,  9000,  9000,  9000};
+int16_t  g_joint_min_limit_0_01deg[5] = {-11000, -11000, -11000, -4000, -4000};
+int16_t  g_joint_max_limit_0_01deg[5] = { 3000,   3000,   3000,  9000,  9000};
 uint32_t g_bend_max_velocity          = 1000000;
 uint16_t g_wave_pid_kp                = 120; /* 1.20 */
 
 int16_t  g_strain_zero_offset[6]      = {0, 0, 0, 0, 0, 0};
-uint16_t g_strain_scale_factor        = 85; /* 0.0085 N/ct */
+uint16_t g_strain_scale_factor        = 701; /* 0.070141 N/ct (实测标定: 指尖0.070141, 指中0.084891) */
 uint16_t g_hall_zero_offset[5]        = {0, 0, 0, 0, 0};
 
 uint8_t  g_filter_alpha_wave          = 35;   /* Alpha = 0.35 */
@@ -87,15 +88,15 @@ void FlashStorage_RestoreDefault(void)
     g_comm_timeout_policy = TIMEOUT_POLICY_HOLD_POSE;
     g_strain_fault_policy = STRAIN_FAULT_POLICY_STOP_FORCE;
 
-    g_joint_min_limit_0_01deg[0] = -4000;
-    g_joint_min_limit_0_01deg[1] = -4000;
-    g_joint_min_limit_0_01deg[2] = -4000;
+    g_joint_min_limit_0_01deg[0] = -11000;
+    g_joint_min_limit_0_01deg[1] = -11000;
+    g_joint_min_limit_0_01deg[2] = -11000;
     g_joint_min_limit_0_01deg[3] = -4000;
     g_joint_min_limit_0_01deg[4] = -4000;
 
-    g_joint_max_limit_0_01deg[0] =  9000;
-    g_joint_max_limit_0_01deg[1] =  9000;
-    g_joint_max_limit_0_01deg[2] =  9000;
+    g_joint_max_limit_0_01deg[0] =  3000;
+    g_joint_max_limit_0_01deg[1] =  3000;
+    g_joint_max_limit_0_01deg[2] =  3000;
     g_joint_max_limit_0_01deg[3] =  9000;
     g_joint_max_limit_0_01deg[4] =  9000;
 
@@ -106,7 +107,11 @@ void FlashStorage_RestoreDefault(void)
         g_joint_force_cfg[i].max_force_N   = 5.0f;
         g_joint_force_cfg[i].stiffness_Kp  = 0.50f;
         g_joint_force_cfg[i].sensitivity_N = 0.50f;
+        g_joint_force_cfg[i].adm_damp_B    = ADM_DEFAULT_DAMP_B;
+        g_joint_force_cfg[i].adm_mass_M    = ADM_DEFAULT_MASS_M;
+        g_joint_force_cfg[i].adm_enable    = 1;
     }
+    g_adm_max_offset_deg = ADM_DEFAULT_MAX_OFFSET;
 
     for (int i = 0; i < 6; i++) {
         g_strain_zero_offset[i] = 0;
@@ -158,6 +163,16 @@ void FlashStorage_Init(void)
                 g_hall_zero_offset[i] = cfg->hall_zero_offset[i];
             }
         }
+        /* 纠正历史 Flash 脏数据: 侧摆最小限位不能 >= 0 (必须为 -4000), 弯曲最大限位不能 > 3000 (必须为 3000) */
+        if (g_joint_min_limit_0_01deg[3] >= 0) {
+            g_joint_min_limit_0_01deg[3] = -4000;
+            g_joint_min_limit_0_01deg[4] = -4000;
+        }
+        if (g_joint_max_limit_0_01deg[0] > 3000) {
+            g_joint_max_limit_0_01deg[0] = 3000;
+            g_joint_max_limit_0_01deg[1] = 3000;
+            g_joint_max_limit_0_01deg[2] = 3000;
+        }
 
         g_bend_max_velocity = cfg->bend_max_vel;
         g_wave_pid_kp       = cfg->wave_pid_kp;
@@ -166,7 +181,11 @@ void FlashStorage_Init(void)
             g_joint_force_cfg[i].max_force_N   = (float)cfg->max_force_mN[i] / 1000.0f;
             g_joint_force_cfg[i].stiffness_Kp  = (float)cfg->stiffness_Kp[i] / 100.0f;
             g_joint_force_cfg[i].sensitivity_N = (float)cfg->sensitivity_mN[i] / 1000.0f;
+            g_joint_force_cfg[i].adm_damp_B    = (cfg->adm_damp_B[i] > 0) ? ((float)cfg->adm_damp_B[i] / 10000.0f) : ADM_DEFAULT_DAMP_B;
+            g_joint_force_cfg[i].adm_mass_M    = (cfg->adm_mass_M[i] > 0) ? ((float)cfg->adm_mass_M[i] / 1000000.0f) : ADM_DEFAULT_MASS_M;
+            g_joint_force_cfg[i].adm_enable    = (cfg->adm_enable != 0 || cfg->adm_damp_B[i] == 0) ? 1 : 0;
         }
+        g_adm_max_offset_deg = (cfg->adm_max_offset > 0) ? ((float)cfg->adm_max_offset / 100.0f) : ADM_DEFAULT_MAX_OFFSET;
 
         for (int i = 0; i < 6; i++) {
             g_strain_zero_offset[i] = cfg->strain_zero_offset[i];
@@ -218,7 +237,11 @@ uint8_t FlashStorage_Save(void)
         cfg.max_force_mN[i]   = (uint16_t)(g_joint_force_cfg[i].max_force_N * 1000.0f);
         cfg.stiffness_Kp[i]   = (uint16_t)(g_joint_force_cfg[i].stiffness_Kp * 100.0f);
         cfg.sensitivity_mN[i] = (uint16_t)(g_joint_force_cfg[i].sensitivity_N * 1000.0f);
+        cfg.adm_damp_B[i]     = (uint16_t)(g_joint_force_cfg[i].adm_damp_B * 10000.0f + 0.5f);
+        cfg.adm_mass_M[i]     = (uint16_t)(g_joint_force_cfg[i].adm_mass_M * 1000000.0f + 0.5f);
     }
+    cfg.adm_max_offset        = (uint16_t)(g_adm_max_offset_deg * 100.0f + 0.5f);
+    cfg.adm_enable            = g_joint_force_cfg[0].adm_enable;
 
     for (int i = 0; i < 6; i++) {
         cfg.strain_zero_offset[i] = g_strain_zero_offset[i];

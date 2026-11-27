@@ -88,6 +88,7 @@ typedef struct {
     uint16_t LatestFaultCode;
     uint16_t LatestErrorCode;
     uint8_t  FaultLevel;
+    uint8_t  LatestStrainSubReason; // 低4位S1(指中), 高4位S2(指尖)故障原因位掩码
 } WaveNode_t;
 
 // ============================================
@@ -113,6 +114,7 @@ typedef struct {
     uint16_t LatestFaultCode;
     uint16_t LatestErrorCode;
     uint8_t  FaultLevel;
+    uint8_t  LatestStrainSubReason; // 低4位S1(指中), 高4位S2(指尖)故障原因位掩码
 
     // --- 新增: 应变片上电/去皮 100 次采样基准值与 DAC 拉低补偿值 ---
     uint16_t Strain1ZeroOffset;

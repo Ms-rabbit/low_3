@@ -76,8 +76,8 @@ typedef enum {
 
 /* 双阶段弯曲控制状态机 */
 typedef enum {
-    FINGER_STAGE_BASE = 0,    // 第一阶段：基节弯曲 (磁编码器全闭环控制)
-    FINGER_STAGE_MID  = 1     // 第二阶段：指中蜷缩 (电机脉冲增量闭环控制)
+    FINGER_STAGE_BASE = 0,    // 第一阶段：基节弯曲（磁编码器全闭环控制）
+    FINGER_STAGE_MID  = 1     // 第二阶段：指中蜷缩（电机脉冲增量闭环控制）
 } FingerControlStage_t;
 
 extern volatile FingerControlStage_t g_finger_stage;
@@ -86,9 +86,8 @@ extern volatile float g_mid_actual_deg;
 extern volatile int32_t g_motor_stage2_zero;
 extern volatile float g_base_lock_deg;
 
-void TMC_Set_DualStage_Target(float base_deg, float mid_deg);
-
 void TMC_Set_Motor_Cmd(MotorControlMode_t mode, float target_val);
+void TMC_Set_DualStage_Target(float base_deg, float mid_deg);
 void TMC_Motor_Execute_1ms(void);
 void TMC_Get_Motor_State(int32_t *pos, int32_t *vel, int32_t *tqe);
 

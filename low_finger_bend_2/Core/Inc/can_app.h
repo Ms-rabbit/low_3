@@ -34,6 +34,7 @@
      ((dev_id) << CAN_ID_DEV_ID_SHIFT))
 
 /* API 接口 */
+extern volatile uint8_t g_fault_override_active;
 void CAN_App_Init(void);
 void CAN_Send_Sensor_FB(void);
 void CAN_Send_Motor_State_FB(void);
