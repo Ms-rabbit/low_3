@@ -13,6 +13,7 @@ using HandHostApp.Models;
 using HandHostApp.Protocols;
 
 using HandHostApp.ViewModels;
+using HandHostApp.Utils;
 
 using ScottPlot;
 
@@ -33,6 +34,8 @@ public partial class MainWindow : Window
     private MainViewModel? ViewModel => DataContext as MainViewModel;
 
     private readonly DispatcherTimer _chartTimer = new();
+    private readonly GlobalKeyTriggerService _keyTriggerService = new();
+    private bool _isSyncingHotkeyUi = false;
 
 
 
@@ -186,9 +189,83 @@ public partial class MainWindow : Window
 
         _chartTimer.Start();
 
+        _keyTriggerService.SinglePressed += () => ViewModel?.HandleInteractiveSinglePress();
+        _keyTriggerService.DoublePressed += () => ViewModel?.HandleInteractiveDoublePress();
+        SourceInitialized += OnMainWindowSourceInitialized;
+
     }
 
     private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+    {
+        if (args.PropertyName is nameof(MainViewModel.IsKeyInteractiveEnabled) or nameof(MainViewModel.SelectedInteractiveKey))
+        {
+            if (!_isSyncingHotkeyUi)
+            {
+                Dispatcher.InvokeAsync(ApplyHotkeySettingsFromViewModel);
+            }
+            return;
+        }
+        OnViewModelDataModePropertyChanged(args);
+    }
+
+    private void OnMainWindowSourceInitialized(object? sender, EventArgs e)
+    {
+        _keyTriggerService.AttachWindow(this);
+        var cfg = GlobalKeyTriggerService.LoadConfig();
+        _keyTriggerService.DoublePressWindowMs = cfg.DoublePressWindowMs;
+
+        if (ViewModel != null)
+        {
+            _isSyncingHotkeyUi = true;
+            try
+            {
+                ViewModel.SelectedInteractiveKey = cfg.TriggerKey;
+                ViewModel.IsKeyInteractiveEnabled = cfg.IsEnabled;
+            }
+            finally
+            {
+                _isSyncingHotkeyUi = false;
+            }
+            ApplyHotkeySettingsFromViewModel();
+        }
+    }
+
+    private void ApplyHotkeySettingsFromViewModel()
+    {
+        var vm = ViewModel;
+        if (vm == null) return;
+
+        bool ok = _keyTriggerService.ApplyRegistration(vm.IsKeyInteractiveEnabled, vm.SelectedInteractiveKey);
+        if (!ok && vm.IsKeyInteractiveEnabled)
+        {
+            _isSyncingHotkeyUi = true;
+            try
+            {
+                vm.IsKeyInteractiveEnabled = false;
+            }
+            finally
+            {
+                _isSyncingHotkeyUi = false;
+            }
+            vm.InteractiveStatusText = "热键被占用，请换键";
+            vm.LogStatusText = _keyTriggerService.LastError;
+        }
+        else
+        {
+            vm.InteractiveStatusText = vm.IsKeyInteractiveEnabled
+                ? $"已启用[{vm.SelectedInteractiveKey}] 1次逐指/2次全指"
+                : "待机 (未开启全局监听)";
+        }
+
+        GlobalKeyTriggerService.SaveConfig(new HotkeyConfig
+        {
+            IsEnabled = vm.IsKeyInteractiveEnabled,
+            TriggerKey = vm.SelectedInteractiveKey,
+            DoublePressWindowMs = _keyTriggerService.DoublePressWindowMs
+        });
+    }
+
+    private void OnViewModelDataModePropertyChanged(System.ComponentModel.PropertyChangedEventArgs args)
     {
         if (args.PropertyName is nameof(MainViewModel.IsViewRawData) or nameof(MainViewModel.IsViewActualData))
         {
@@ -820,13 +897,11 @@ public partial class MainWindow : Window
             // 1. 实际物理数据后台持续采样 (指尖物理接触力、驱动温度、角度跟踪与误差、芯片磁编码角度)
             if (fb != null)
             {
-                // 应变片/接触力 (6 通道: 0~2为指中S1接触力, 3~5为指尖S2接触力)
+                // 应变片/接触力 (6 通道: 0~2为指中S1接触力, 3~5为指尖S2接触力，直接读取三层滤波后的纯净物理力)
                 for (int i = 0; i < 3; i++)
                 {
-                    short effS1 = (short)(fb.Strain1[i] - vm.StrainTareOffsetsS1[i]);
-                    short effS2 = (short)(fb.Strain2[i] - vm.StrainTareOffsetsS2[i]);
-                    double f1 = Math.Max(0.0, -0.084891 * effS1 - 1.626216);
-                    double f2 = Math.Max(0.0,  0.070141 * effS2 - 0.483548);
+                    double f1 = vm.FilteredForceS1[i]; // 指中 S1 三层滤波后物理接触力 (N)
+                    double f2 = vm.FilteredForceS2[i]; // 指尖 S2 三层滤波后物理接触力 (N)
                     SafeAddPoint(_strainLoggers[i], _sampleTimeSec, f1, 1000);
                     SafeAddPoint(_strainLoggers[i + 3], _sampleTimeSec, f2, 1000);
                     SafeAddPoint(_overStrainLoggers[i], _sampleTimeSec, f1, 1000);
@@ -2167,6 +2242,7 @@ public partial class MainWindow : Window
     {
 
         _chartTimer.Stop();
+        _keyTriggerService.Dispose();
 
         try { _miniWindow?.RealClose(); } catch { }
 

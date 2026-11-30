@@ -17,6 +17,7 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using System.Diagnostics;
+using System.Media;
 
 using System.Windows;
 
@@ -766,6 +767,34 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     private int _currentSequenceStepIndex = 0;
 
+    // 全局按键互动巡回控制状态
+    public enum InteractiveKeyState
+    {
+        Idle,
+        RunningOneByOne,
+        RunningTestAll,
+        Transitioning
+    }
+
+    private InteractiveKeyState _interactiveState = InteractiveKeyState.Idle;
+    private CancellationTokenSource? _interactiveCts;
+    private const string OneByOneSequenceFileName = "one_by_one_test.json";
+    private const string TestAllSequenceFileName = "test_all.json";
+
+    [ObservableProperty]
+    private bool _isKeyInteractiveEnabled = false;
+
+    [ObservableProperty]
+    private string _selectedInteractiveKey = "Space";
+
+    [ObservableProperty]
+    private string _interactiveStatusText = "待机 (1次:逐指 / 2次:全指)";
+
+    public IReadOnlyList<string> AvailableInteractiveKeys { get; } = new[]
+    {
+        "Space", "F8", "F9", "F10", "F11", "F12", "Pause", "ScrollLock", "Enter"
+    };
+
 
 
     public ObservableCollection<JointState> Joints { get; } = new();
@@ -996,7 +1025,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
                             {
 
-                                Joints[i].InPositionToleranceDeg = 1.5;
+                                Joints[i].InPositionToleranceDeg = 2.0;
 
                                 needResave = true;
 
@@ -1048,13 +1077,13 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
             joint.MaxAccelerationDegS2 = joint.IsWaveJoint ? 120.0 : 90.0;
 
-            joint.InPositionToleranceDeg = 1.5;
+            joint.InPositionToleranceDeg = 2.0;
 
         }
 
         SaveJointLimitsToFile();
 
-        AddLog("CMD", "运动限速", "已将所有 5 关节运动限速与到位门限重置为默认值 (弯曲±1.5°, 侧摆±1.5°)");
+        AddLog("CMD", "运动限速", "已将所有 5 关节运动限速与到位门限重置为默认值 (全手各关节±2.0°)");
 
     }
 
@@ -1068,15 +1097,15 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
         // 全手 5 关节到位门限统一定义为 ±1.5°
 
-        Joints.Add(new JointState { Index = 0, Name = "J1 弯曲手指 1", IsWaveJoint = false, TargetAngleDeg = 0, InPositionToleranceDeg = 1.5 });
+        Joints.Add(new JointState { Index = 0, Name = "J1 弯曲手指 1", IsWaveJoint = false, TargetAngleDeg = 0, InPositionToleranceDeg = 2.0 });
 
-        Joints.Add(new JointState { Index = 1, Name = "J2 弯曲手指 2", IsWaveJoint = false, TargetAngleDeg = 0, InPositionToleranceDeg = 1.5 });
+        Joints.Add(new JointState { Index = 1, Name = "J2 弯曲手指 2", IsWaveJoint = false, TargetAngleDeg = 0, InPositionToleranceDeg = 2.0 });
 
-        Joints.Add(new JointState { Index = 2, Name = "J3 弯曲手指 3", IsWaveJoint = false, TargetAngleDeg = 0, InPositionToleranceDeg = 1.5 });
+        Joints.Add(new JointState { Index = 2, Name = "J3 弯曲手指 3", IsWaveJoint = false, TargetAngleDeg = 0, InPositionToleranceDeg = 2.0 });
 
-        Joints.Add(new JointState { Index = 3, Name = "J4 侧摆手指 4", IsWaveJoint = true, TargetAngleDeg = 0, InPositionToleranceDeg = 1.5, MaxVelocityDegS = 60.0, MaxAccelerationDegS2 = 120.0 });
+        Joints.Add(new JointState { Index = 3, Name = "J4 侧摆手指 4", IsWaveJoint = true, TargetAngleDeg = 0, InPositionToleranceDeg = 2.0, MaxVelocityDegS = 60.0, MaxAccelerationDegS2 = 120.0 });
 
-        Joints.Add(new JointState { Index = 4, Name = "J5 侧摆手指 5", IsWaveJoint = true, TargetAngleDeg = 0, InPositionToleranceDeg = 1.5, MaxVelocityDegS = 60.0, MaxAccelerationDegS2 = 120.0 });
+        Joints.Add(new JointState { Index = 4, Name = "J5 侧摆手指 5", IsWaveJoint = true, TargetAngleDeg = 0, InPositionToleranceDeg = 2.0, MaxVelocityDegS = 60.0, MaxAccelerationDegS2 = 120.0 });
 
         ResetCartesianStraightPose();
         UpdateCartesianActualPositions();
@@ -1260,39 +1289,28 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
 
 
-        // 3. 初始化 8 步动作序列表格 (默认配置常用手势过渡，35° 适配当前 -45°~+45° 弯曲限位)
-
-        for (int i = 1; i <= 8; i++)
-
+        // 3. 初始化 8 步动作序列表格 (默认从 test_all.json 加载动作序列；若不存在则使用 test_all.json 对应的缺省动作参数)
+        bool loadedFromDefaultJson = false;
+        try
         {
-
-            double initAngle = (i % 2 == 1) ? 35.0 : 0.0;
-
-            SequenceSteps.Add(new ActionStep
-
+            string defaultJsonPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "test_all.json");
+            if (File.Exists(defaultJsonPath))
             {
+                string json = File.ReadAllText(defaultJsonPath, Encoding.UTF8);
+                var steps = JsonSerializer.Deserialize<ObservableCollection<ActionStep>>(json);
+                if (steps != null && steps.Count > 0)
+                {
+                    SequenceSteps.Clear();
+                    foreach (var st in steps) SequenceSteps.Add(st);
+                    loadedFromDefaultJson = true;
+                }
+            }
+        }
+        catch { }
 
-                StepIndex = i,
-
-                AngleJ1 = initAngle,
-
-                AngleJ2 = initAngle,
-
-                AngleJ3 = initAngle,
-
-                AngleJ4 = 0,
-
-                AngleJ5 = 0,
-                MidJ1 = (i % 2 == 1) ? 20.0 : 0.0,
-                MidJ2 = (i % 2 == 1) ? 20.0 : 0.0,
-                MidJ3 = (i % 2 == 1) ? 20.0 : 0.0,
-
-                Speed = 100,
-
-                DelayMs = 1200
-
-            });
-
+        if (!loadedFromDefaultJson)
+        {
+            GenerateTourSequenceSteps();
         }
 
 
@@ -1508,6 +1526,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 HasFault = false;
 
                 FaultDetail = "设备已断开";
+                ResetInteractiveStateExternal("设备已断开");
 
             }
 
@@ -1742,14 +1761,34 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
                             {
 
-                                // 关键：使用实测最小二乘法标定方程换算实际物理接触力 (N)
-                                // 指中 (S1): Force = -0.084891 * effS1 - 1.626216
-                                // 指尖 (S2): Force =  0.070141 * effS2 - 0.483548
+                                // 开机 20 帧均值自动去皮归零 (彻底避免单帧噪声锁偏零点，确保开机静态严格为 0.00N)
+                                if (i == 0 && !_hasInitedTareOffsets && fb.Strain1 != null && fb.Strain2 != null)
+                                {
+                                    _startupTareCount++;
+                                    for (int k = 0; k < 3; k++)
+                                    {
+                                        _startupTareSumS1[k] += fb.Strain1[k];
+                                        _startupTareSumS2[k] += fb.Strain2[k];
+                                        StrainTareOffsetsS1[k] = (int)Math.Round(_startupTareSumS1[k] / (double)_startupTareCount);
+                                        StrainTareOffsetsS2[k] = (int)Math.Round(_startupTareSumS2[k] / (double)_startupTareCount);
+                                    }
+                                    if (_startupTareCount >= StartupTareTargetFrames)
+                                    {
+                                        _hasInitedTareOffsets = true;
+                                        ResetStrainFilters();
+                                    }
+                                }
+
+                                // 硬件通道映射: 放大器3 -> S1 (指中, 受压ADC变小, k=-0.073214), 放大器2 -> S2 (指尖, 受压ADC变大, k=+0.067127)
                                 short effS1 = (short)(fb.Strain1[i] - StrainTareOffsetsS1[i]);
                                 short effS2 = (short)(fb.Strain2[i] - StrainTareOffsetsS2[i]);
-                                double fMid = Math.Max(0.0, -0.084891 * effS1 - 1.626216);
-                                double fTip = Math.Max(0.0,  0.070141 * effS2 - 0.483548);
-                                double fVal = Math.Round(Math.Max(fMid, fTip), 3);
+
+                                // 经三层高精密滤波 (7点中值 + EMA平滑 + 双向静止零点自愈 + 软死区) 解算物理接触力
+                                double f1 = _hasInitedTareOffsets ? _strainFiltersS1[i].Update(effS1) : 0.0;
+                                double f2 = _hasInitedTareOffsets ? _strainFiltersS2[i].Update(effS2) : 0.0;
+                                FilteredForceS1[i] = f1;
+                                FilteredForceS2[i] = f2;
+                                double fVal = Math.Round(Math.Max(f1, f2), 3);
 
                                 fb.ForcesN[i] = fVal;
                                 fb.Strain1[i] = effS1;
@@ -2985,6 +3024,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
         _worker.PostSysCtrl(ProtocolConstants.SysCtrlDisable, ProtocolConstants.JointMaskAll);
 
+        if (_interactiveState != InteractiveKeyState.Transitioning)
+        {
+            _interactiveState = InteractiveKeyState.Idle;
+            InteractiveStatusText = "待机 (1次:逐指 / 2次:全指)";
+        }
+
         AddLog("WARN", "控制指令", "下发【整机失能卸力 (All Disable)】命令 (SysState=0x00, 电机进入高阻态卸力，全部关节可被外力自由拨动)");
 
     }
@@ -3714,6 +3759,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         byte mode = (byte)(SelectedStopMode == 1 ? ProtocolConstants.StopModeFast : ProtocolConstants.StopModeSmooth);
 
         _worker.EmergencyStop(mode);
+        ResetInteractiveStateExternal("触发急停");
 
         string modeDesc = (mode == ProtocolConstants.StopModeFast) ? "快速停机" : "减速平稳停机";
 
@@ -4095,29 +4141,22 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
 
 
-                    _ = Application.Current?.Dispatcher?.InvokeAsync(() =>
-
+                    if (Application.Current?.Dispatcher != null)
                     {
-
-                        CurrentSequenceStepIndex = step.StepIndex;
-
-                        _currentStepSpeedFactor = Math.Clamp(step.Speed / 100.0, 0.1, 2.0);
-
-                        Joints[0].TargetAngleDeg = step.AngleJ1;
-
-                        Joints[1].TargetAngleDeg = step.AngleJ2;
-
-                        Joints[2].TargetAngleDeg = step.AngleJ3;
-
-                        Joints[3].TargetAngleDeg = step.AngleJ4;
-
-                        Joints[4].TargetAngleDeg = step.AngleJ5;
-
-                        Joints[0].MidTargetAngleDeg = step.MidJ1;
-                        Joints[1].MidTargetAngleDeg = step.MidJ2;
-                        Joints[2].MidTargetAngleDeg = step.MidJ3;
-
-                    });
+                        await Application.Current.Dispatcher.InvokeAsync(() =>
+                        {
+                            CurrentSequenceStepIndex = step.StepIndex;
+                            _currentStepSpeedFactor = Math.Clamp(step.Speed / 100.0, 0.1, 2.0);
+                            Joints[0].TargetAngleDeg = step.AngleJ1;
+                            Joints[1].TargetAngleDeg = step.AngleJ2;
+                            Joints[2].TargetAngleDeg = step.AngleJ3;
+                            Joints[3].TargetAngleDeg = step.AngleJ4;
+                            Joints[4].TargetAngleDeg = step.AngleJ5;
+                            Joints[0].MidTargetAngleDeg = step.MidJ1;
+                            Joints[1].MidTargetAngleDeg = step.MidJ2;
+                            Joints[2].MidTargetAngleDeg = step.MidJ3;
+                        });
+                    }
 
 
 
@@ -4409,6 +4448,360 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     [RelayCommand]
 
+    // =========================================================================
+    // 全局按键互动巡回控制（单击: one_by_one_test / 双击: test_all）
+    // =========================================================================
+
+    private void ResetInteractiveStateExternal(string reason)
+    {
+        try { _interactiveCts?.Cancel(); } catch { }
+        _interactiveState = InteractiveKeyState.Idle;
+        InteractiveStatusText = "待机 (1次:逐指 / 2次:全指)";
+        AddLog("INFO", "按键互动", $"互动状态已复位为待机 ({reason})");
+    }
+
+    public void HandleInteractiveSinglePress()
+    {
+        if (!IsKeyInteractiveEnabled) return;
+        HandleInteractivePressCore(isDoublePress: false);
+    }
+
+    public void HandleInteractiveDoublePress()
+    {
+        if (!IsKeyInteractiveEnabled) return;
+        HandleInteractivePressCore(isDoublePress: true);
+    }
+
+    private void HandleInteractivePressCore(bool isDoublePress)
+    {
+        string pressDesc = isDoublePress ? "双击" : "单击";
+
+        if (_interactiveState == InteractiveKeyState.Transitioning)
+        {
+            AddLog("INFO", "按键互动", $"检测到[{SelectedInteractiveKey}]{pressDesc}，当前正在回零/切换过渡中，已防重入忽略");
+            return;
+        }
+
+        if (!IsConnected || (SysStateRaw == 0xFF && !IsFaultMaskEnabled))
+        {
+            try { SystemSounds.Hand.Play(); } catch { }
+            AddLog("WARN", "按键互动", $"检测到[{SelectedInteractiveKey}]{pressDesc}，但灵巧手未连接或处于故障保护态，忽略执行");
+            LogStatusText = "按键互动未响应：设备未连接或处于故障态";
+            return;
+        }
+
+        // 若外部手动停止了序列但未失能，先修正同步状态
+        if ((_interactiveState == InteractiveKeyState.RunningOneByOne || _interactiveState == InteractiveKeyState.RunningTestAll)
+            && !IsRunningSequence)
+        {
+            _interactiveState = InteractiveKeyState.Idle;
+        }
+
+        switch (_interactiveState)
+        {
+            case InteractiveKeyState.Idle:
+                if (!isDoublePress)
+                {
+                    _ = StartInteractiveSequenceAsync(OneByOneSequenceFileName, InteractiveKeyState.RunningOneByOne);
+                }
+                else
+                {
+                    _ = StartInteractiveSequenceAsync(TestAllSequenceFileName, InteractiveKeyState.RunningTestAll);
+                }
+                break;
+
+            case InteractiveKeyState.RunningOneByOne:
+                if (!isDoublePress)
+                {
+                    _ = StopAndReleaseInteractiveAsync();
+                }
+                else
+                {
+                    _ = SwitchInteractiveSequenceAsync(TestAllSequenceFileName, InteractiveKeyState.RunningTestAll);
+                }
+                break;
+
+            case InteractiveKeyState.RunningTestAll:
+                if (isDoublePress)
+                {
+                    _ = StopAndReleaseInteractiveAsync();
+                }
+                else
+                {
+                    _ = SwitchInteractiveSequenceAsync(OneByOneSequenceFileName, InteractiveKeyState.RunningOneByOne);
+                }
+                break;
+        }
+    }
+
+    private static string? ResolveSequenceFilePath(string fileName)
+    {
+        string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+        string direct = Path.Combine(baseDir, fileName);
+        if (File.Exists(direct)) return direct;
+
+        string subPublish = Path.Combine(baseDir, "publish", fileName);
+        if (File.Exists(subPublish)) return subPublish;
+
+        DirectoryInfo? dir = new DirectoryInfo(baseDir);
+        for (int depth = 0; depth < 4 && dir?.Parent != null; depth++)
+        {
+            dir = dir.Parent;
+            string parentPublish = Path.Combine(dir.FullName, "publish", fileName);
+            if (File.Exists(parentPublish)) return parentPublish;
+
+            string parentDirect = Path.Combine(dir.FullName, fileName);
+            if (File.Exists(parentDirect)) return parentDirect;
+        }
+
+        return null;
+    }
+
+    private bool LoadSequenceFromFileSilent(string fileName)
+    {
+        try
+        {
+            string? path = ResolveSequenceFilePath(fileName);
+            if (string.IsNullOrEmpty(path))
+            {
+                AddLog("ERROR", "按键互动", $"未找到动作序列文件: {fileName}（请确认其位于程序目录或 publish 目录）");
+                LogStatusText = $"按键互动失败：未找到 {fileName}";
+                return false;
+            }
+
+            string json = File.ReadAllText(path, Encoding.UTF8);
+            var steps = JsonSerializer.Deserialize<ObservableCollection<ActionStep>>(json);
+            if (steps == null || steps.Count == 0)
+            {
+                AddLog("ERROR", "按键互动", $"动作序列文件为空或格式无效: {path}");
+                return false;
+            }
+
+            SequenceSteps.Clear();
+            foreach (var st in steps) SequenceSteps.Add(st);
+            LastProjectPath = path;
+            AddLog("INFO", "按键互动", $"已静默载入 {steps.Count} 步动作序列: {path}");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            AddLog("ERROR", "按键互动", $"静默载入动作序列 [{fileName}] 失败: {ex.Message}");
+            return false;
+        }
+    }
+
+    private async Task ReturnToZeroAsync(CancellationToken token)
+    {
+        if (Application.Current?.Dispatcher != null)
+        {
+            await Application.Current.Dispatcher.InvokeAsync(() =>
+            {
+                StopAutoBend();
+                StopSequence();
+                _currentStepSpeedFactor = 1.0;
+                for (int i = 0; i < Joints.Count; i++)
+                {
+                    Joints[i].TargetAngleDeg = 0.0;
+                    if (i < 3)
+                    {
+                        Joints[i].MidTargetAngleDeg = 0.0;
+                    }
+                }
+                if (!IsInterpolationEnabled)
+                {
+                    SyncTargetsToWorker();
+                }
+            });
+        }
+
+        var watch = Stopwatch.StartNew();
+        const double maxHomeTimeoutSec = 4.0;
+
+        if (IsInterpolationEnabled)
+        {
+            while (!_coordinatedPlanner.IsCompleted && !token.IsCancellationRequested && watch.Elapsed.TotalSeconds < maxHomeTimeoutSec)
+            {
+                await Task.Delay(20, token).ConfigureAwait(false);
+            }
+        }
+
+        while (!token.IsCancellationRequested && watch.Elapsed.TotalSeconds < maxHomeTimeoutSec)
+        {
+            bool allReached = true;
+            for (int i = 0; i < Joints.Count; i++)
+            {
+                if (Joints[i].IsJointEnabled && !Joints[i].IsReached)
+                {
+                    allReached = false;
+                    break;
+                }
+            }
+            if (allReached) break;
+            await Task.Delay(25, token).ConfigureAwait(false);
+        }
+
+        if (watch.Elapsed.TotalSeconds >= maxHomeTimeoutSec)
+        {
+            AddLog("WARN", "按键互动", "平滑回零等待超过 4s 安全超时，自动继续下一步");
+        }
+    }
+
+    private CancellationToken ResetInteractiveCts()
+    {
+        try { _interactiveCts?.Cancel(); } catch { }
+        _interactiveCts?.Dispose();
+        _interactiveCts = new CancellationTokenSource();
+        return _interactiveCts.Token;
+    }
+
+    private async Task StartInteractiveSequenceAsync(string fileName, InteractiveKeyState targetState)
+    {
+        var token = ResetInteractiveCts();
+        string taskName = targetState == InteractiveKeyState.RunningOneByOne ? "one_by_one_test" : "test_all";
+
+        _interactiveState = InteractiveKeyState.Transitioning;
+        InteractiveStatusText = $"正在启动: {taskName}...";
+
+        try
+        {
+            if (!LoadSequenceFromFileSilent(fileName))
+            {
+                try { SystemSounds.Hand.Play(); } catch { }
+                _interactiveState = InteractiveKeyState.Idle;
+                InteractiveStatusText = $"加载失败: {fileName}";
+                return;
+            }
+
+            Enable();
+            await Task.Delay(150, token);
+
+            if (!IsConnected || (SysStateRaw == 0xFF && !IsFaultMaskEnabled))
+            {
+                _interactiveState = InteractiveKeyState.Idle;
+                InteractiveStatusText = "待机 (设备状态异常)";
+                return;
+            }
+
+            RunSequence();
+            _interactiveState = targetState;
+            InteractiveStatusText = $"巡回中: {taskName}";
+            try { SystemSounds.Beep.Play(); } catch { }
+            AddLog("CMD", "按键互动", $"按键触发：已使能并启动 [{taskName}] 动作序列巡回");
+        }
+        catch (OperationCanceledException)
+        {
+            _interactiveState = InteractiveKeyState.Idle;
+            InteractiveStatusText = "待机 (1次:逐指 / 2次:全指)";
+        }
+        catch (Exception ex)
+        {
+            _interactiveState = InteractiveKeyState.Idle;
+            InteractiveStatusText = "待机 (启动异常)";
+            AddLog("ERROR", "按键互动", $"启动 [{taskName}] 异常: {ex.Message}");
+        }
+    }
+
+    private async Task StopAndReleaseInteractiveAsync()
+    {
+        var token = ResetInteractiveCts();
+        _interactiveState = InteractiveKeyState.Transitioning;
+        InteractiveStatusText = "正在平滑回零并卸力...";
+        AddLog("CMD", "按键互动", "按键触发：停止当前动作序列，正在平滑回零并准备卸力...");
+
+        try
+        {
+            await ReturnToZeroAsync(token);
+
+            if (Application.Current?.Dispatcher != null)
+            {
+                await Application.Current.Dispatcher.InvokeAsync(() =>
+                {
+                    Disable();
+                    _interactiveState = InteractiveKeyState.Idle;
+                    InteractiveStatusText = "待机 (1次:逐指 / 2次:全指)";
+                });
+            }
+
+            try { SystemSounds.Asterisk.Play(); } catch { }
+            AddLog("CMD", "按键互动", "已完成平滑回零并整机卸力，进入待机态");
+        }
+        catch (OperationCanceledException)
+        {
+            _interactiveState = InteractiveKeyState.Idle;
+            InteractiveStatusText = "待机 (1次:逐指 / 2次:全指)";
+        }
+        catch (Exception ex)
+        {
+            try { Disable(); } catch { }
+            _interactiveState = InteractiveKeyState.Idle;
+            InteractiveStatusText = "待机 (回零异常已卸力)";
+            AddLog("ERROR", "按键互动", $"回零卸力异常: {ex.Message}");
+        }
+    }
+
+    private async Task SwitchInteractiveSequenceAsync(string targetFileName, InteractiveKeyState targetState)
+    {
+        var token = ResetInteractiveCts();
+        string taskName = targetState == InteractiveKeyState.RunningOneByOne ? "one_by_one_test" : "test_all";
+
+        _interactiveState = InteractiveKeyState.Transitioning;
+        InteractiveStatusText = $"回零并切换至: {taskName}...";
+        AddLog("CMD", "按键互动", $"按键触发交叉切换：先平滑回零，再切换至 [{taskName}]");
+
+        try
+        {
+            await ReturnToZeroAsync(token);
+
+            if (Application.Current?.Dispatcher != null)
+            {
+                bool loaded = false;
+                await Application.Current.Dispatcher.InvokeAsync(() =>
+                {
+                    loaded = LoadSequenceFromFileSilent(targetFileName);
+                    if (!loaded)
+                    {
+                        Disable();
+                        _interactiveState = InteractiveKeyState.Idle;
+                        InteractiveStatusText = $"切换失败: 缺少 {targetFileName}";
+                        return;
+                    }
+
+                    if (!IsConnected || (SysStateRaw == 0xFF && !IsFaultMaskEnabled))
+                    {
+                        _interactiveState = InteractiveKeyState.Idle;
+                        InteractiveStatusText = "待机 (设备状态异常)";
+                        return;
+                    }
+
+                    RunSequence();
+                    _interactiveState = targetState;
+                    InteractiveStatusText = $"巡回中: {taskName}";
+                });
+
+                if (loaded && _interactiveState == targetState)
+                {
+                    try { SystemSounds.Beep.Play(); } catch { }
+                    AddLog("CMD", "按键互动", $"已完成回零并无缝切换至 [{taskName}] 巡回");
+                }
+                else
+                {
+                    try { SystemSounds.Hand.Play(); } catch { }
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            _interactiveState = InteractiveKeyState.Idle;
+            InteractiveStatusText = "待机 (1次:逐指 / 2次:全指)";
+        }
+        catch (Exception ex)
+        {
+            _interactiveState = InteractiveKeyState.Idle;
+            InteractiveStatusText = "待机 (切换异常)";
+            AddLog("ERROR", "按键互动", $"切换至 [{taskName}] 异常: {ex.Message}");
+        }
+    }
+
     private void OpenProjectFolder()
 
     {
@@ -4453,6 +4846,74 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
         }
 
+    }
+
+    [RelayCommand]
+    private void AddSequenceStep()
+    {
+        int newIndex = SequenceSteps.Count + 1;
+        SequenceSteps.Add(new ActionStep
+        {
+            StepIndex = newIndex,
+            AngleJ1 = 0,
+            AngleJ2 = 0,
+            AngleJ3 = 0,
+            AngleJ4 = 0,
+            AngleJ5 = 0,
+            MidJ1 = 0,
+            MidJ2 = 0,
+            MidJ3 = 0,
+            Speed = 100,
+            DelayMs = 1000
+        });
+        LogStatusText = $"已添加新动作步骤 (第 {newIndex} 步)，当前共 {SequenceSteps.Count} 步";
+    }
+
+    [RelayCommand]
+    private void RemoveSequenceStep()
+    {
+        if (SequenceSteps.Count > 1)
+        {
+            int removedIndex = SequenceSteps.Count;
+            SequenceSteps.RemoveAt(SequenceSteps.Count - 1);
+            LogStatusText = $"已移除第 {removedIndex} 步，当前共 {SequenceSteps.Count} 步";
+        }
+        else
+        {
+            LogStatusText = "动作序列至少需要保留 1 步，无法继续删除";
+        }
+    }
+
+    [RelayCommand]
+    private void ResetTourSequence()
+    {
+        GenerateTourSequenceSteps();
+        LogStatusText = "已重置为 10 步【巡回单手指展示】序列 (各关节依次动作并归零)";
+    }
+
+    public void GenerateTourSequenceSteps()
+    {
+        SequenceSteps.Clear();
+        // 5 个关节巡回单指展示：每个关节依次动作与归零，共 10 步 (J4侧摆 -> J1弯曲 -> J5侧摆 -> J2弯曲 -> J3弯曲)
+        // 步骤 1 & 2: J4 侧摆手指 4
+        SequenceSteps.Add(new ActionStep { StepIndex = 1, AngleJ1 = 0, AngleJ2 = 0, AngleJ3 = 0, AngleJ4 = 60.0, AngleJ5 = 0, MidJ1 = 20.0, MidJ2 = 0, MidJ3 = 0, Speed = 100, DelayMs = 1200 });
+        SequenceSteps.Add(new ActionStep { StepIndex = 2, AngleJ1 = 0, AngleJ2 = 0, AngleJ3 = 0, AngleJ4 = 0, AngleJ5 = 0, MidJ1 = 0, MidJ2 = 0, MidJ3 = 0, Speed = 100, DelayMs = 800 });
+
+        // 步骤 3 & 4: J1 弯曲手指 1
+        SequenceSteps.Add(new ActionStep { StepIndex = 3, AngleJ1 = -55.0, AngleJ2 = 0, AngleJ3 = 0, AngleJ4 = 0, AngleJ5 = 0, MidJ1 = 0, MidJ2 = 20.0, MidJ3 = 0, Speed = 100, DelayMs = 1200 });
+        SequenceSteps.Add(new ActionStep { StepIndex = 4, AngleJ1 = 0, AngleJ2 = 0, AngleJ3 = 0, AngleJ4 = 0, AngleJ5 = 0, MidJ1 = 0, MidJ2 = 0, MidJ3 = 0, Speed = 100, DelayMs = 800 });
+
+        // 步骤 5 & 6: J5 侧摆手指 5
+        SequenceSteps.Add(new ActionStep { StepIndex = 5, AngleJ1 = 0, AngleJ2 = 0, AngleJ3 = 0, AngleJ4 = 0, AngleJ5 = 60.0, MidJ1 = 0, MidJ2 = 0, MidJ3 = 20.0, Speed = 100, DelayMs = 1200 });
+        SequenceSteps.Add(new ActionStep { StepIndex = 6, AngleJ1 = 0, AngleJ2 = 0, AngleJ3 = 0, AngleJ4 = 0, AngleJ5 = 0, MidJ1 = 0, MidJ2 = 0, MidJ3 = 0, Speed = 100, DelayMs = 800 });
+
+        // 步骤 7 & 8: J2 弯曲手指 2
+        SequenceSteps.Add(new ActionStep { StepIndex = 7, AngleJ1 = 0, AngleJ2 = -55.0, AngleJ3 = 0, AngleJ4 = 0, AngleJ5 = 0, MidJ1 = 0, MidJ2 = 0, MidJ3 = 0, Speed = 100, DelayMs = 1200 });
+        SequenceSteps.Add(new ActionStep { StepIndex = 8, AngleJ1 = 0, AngleJ2 = 0, AngleJ3 = 0, AngleJ4 = 0, AngleJ5 = 0, MidJ1 = 0, MidJ2 = 0, MidJ3 = 0, Speed = 100, DelayMs = 800 });
+
+        // 步骤 9 & 10: J3 弯曲手指 3
+        SequenceSteps.Add(new ActionStep { StepIndex = 9, AngleJ1 = 0, AngleJ2 = 0, AngleJ3 = -55.0, AngleJ4 = 0, AngleJ5 = 0, MidJ1 = 0, MidJ2 = 0, MidJ3 = 0, Speed = 100, DelayMs = 1200 });
+        SequenceSteps.Add(new ActionStep { StepIndex = 10, AngleJ1 = 0, AngleJ2 = 0, AngleJ3 = 0, AngleJ4 = 0, AngleJ5 = 0, MidJ1 = 0, MidJ2 = 0, MidJ3 = 0, Speed = 100, DelayMs = 800 });
     }
 
 
@@ -4761,7 +5222,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     // 3. 应变片标定参数 (Strain Gauge Calibration: 上电 DAC 拉低补偿 + 100 次采样基准值只读显示 & 力标定系数 Scale)
     [ObservableProperty] private int _strainZeroOffset = 2048;   // 兼容旧字段: 应变片零点基线 (count)
-    [ObservableProperty] private int _strainScaleFactor = 701;   // 应变片力标定系数 (0.0001 N/ct, 对应实测指尖 0.070141 N/ct)
+    [ObservableProperty] private int _strainScaleFactor = 671;   // 应变片力标定系数 (0.0001 N/ct, 对应实测指尖 0.067127 N/ct)
     [ObservableProperty] private string _strainCalibJ1S1Text = "DAC: 2048 | 基准ADC: 2048 ct";
     [ObservableProperty] private string _strainCalibJ1S2Text = "DAC: 2048 | 基准ADC: 2048 ct";
     [ObservableProperty] private string _strainCalibJ2S1Text = "DAC: 2048 | 基准ADC: 2048 ct";
@@ -4783,6 +5244,51 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string _strainBaselineSummaryText = "去皮标定基准线: 2048 cts (硬件中点)";
 
     private bool _hasInitedBaselineFromRaw = false;
+    private bool _hasInitedTareOffsets = false;
+
+    // 上位机三层高精密降噪滤波器 (6通道: S1指中负向 k=-0.073214, S2指尖正向 k=+0.067127)
+    private const int StartupTareTargetFrames = 20;
+    private int _startupTareCount = 0;
+    private readonly long[] _startupTareSumS1 = new long[3];
+    private readonly long[] _startupTareSumS2 = new long[3];
+
+    private readonly StrainChannelFilter[] _strainFiltersS1 = new[]
+    {
+        new StrainChannelFilter(-0.073214, isNegativeActing: true),
+        new StrainChannelFilter(-0.073214, isNegativeActing: true),
+        new StrainChannelFilter(-0.073214, isNegativeActing: true)
+    };
+    private readonly StrainChannelFilter[] _strainFiltersS2 = new[]
+    {
+        new StrainChannelFilter( 0.067127, isNegativeActing: false),
+        new StrainChannelFilter( 0.067127, isNegativeActing: false),
+        new StrainChannelFilter( 0.067127, isNegativeActing: false)
+    };
+
+    // 经三层滤波后的各通道实时物理接触力 (N)，供示波器与 3D 视图统一读取
+    public double[] FilteredForceS1 { get; } = new double[3];
+    public double[] FilteredForceS2 { get; } = new double[3];
+
+    public void ResetStrainFilters(int jointIdx = -1)
+    {
+        if (jointIdx >= 0 && jointIdx < 3)
+        {
+            _strainFiltersS1[jointIdx].Reset();
+            _strainFiltersS2[jointIdx].Reset();
+            FilteredForceS1[jointIdx] = 0.0;
+            FilteredForceS2[jointIdx] = 0.0;
+        }
+        else
+        {
+            for (int k = 0; k < 3; k++)
+            {
+                _strainFiltersS1[k].Reset();
+                _strainFiltersS2[k].Reset();
+                FilteredForceS1[k] = 0.0;
+                FilteredForceS2[k] = 0.0;
+            }
+        }
+    }
 
     public void UpdateStrainBaselineStats()
     {
@@ -4815,7 +5321,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     public ObservableCollection<FaultItemModel> FaultHistory { get; } = new();
 
-    private readonly HashSet<ushort> _clearedNonFatalFaultCodes = new();
+    private readonly HashSet<ushort> _clearedNonFatalFaultCodes = new();
+
     private readonly HashSet<(ushort Code, byte JointId)> _clearedNonFatalFaultKeys = new();
 
     [ObservableProperty] private int _activeFaultCount = 0;
@@ -5087,6 +5594,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
         {
             if (SelectedCalibNode == 0)
             {
+                _hasInitedTareOffsets = true;
+                ResetStrainFilters();
                 for (int i = 0; i < 3; i++)
                 {
                     StrainTareOffsetsS1[i] = LatestFeedback?.Strain1[i] ?? 0;
@@ -5101,6 +5610,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
             else if (SelectedCalibNode >= 1 && SelectedCalibNode <= 3)
             {
                 int idx = SelectedCalibNode - 1;
+                _hasInitedTareOffsets = true;
+                ResetStrainFilters(idx);
                 StrainTareOffsetsS1[idx] = LatestFeedback?.Strain1[idx] ?? 0;
                 StrainTareOffsetsS2[idx] = LatestFeedback?.Strain2[idx] ?? 0;
                 if (LatestRawDebug != null && LatestRawDebug.RawStrain1 != null && idx < LatestRawDebug.RawStrain1.Length)
@@ -5864,6 +6375,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _motionCts?.Cancel();
 
         _motionCts?.Dispose();
+        _interactiveCts?.Cancel();
+        _interactiveCts?.Dispose();
 
         StopAutoBend();
 

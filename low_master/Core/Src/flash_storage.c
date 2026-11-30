@@ -15,7 +15,7 @@ uint32_t g_bend_max_velocity          = 1000000;
 uint16_t g_wave_pid_kp                = 120; /* 1.20 */
 
 int16_t  g_strain_zero_offset[6]      = {0, 0, 0, 0, 0, 0};
-uint16_t g_strain_scale_factor        = 701; /* 0.070141 N/ct (实测标定: 指尖0.070141, 指中0.084891) */
+uint16_t g_strain_scale_factor        = 671; /* 0.067127 N/ct (指尖物理标定) */ /* 0.070141 N/ct (实测标定: 指尖0.070141, 指中0.084891) */
 uint16_t g_hall_zero_offset[5]        = {0, 0, 0, 0, 0};
 
 uint8_t  g_filter_alpha_wave          = 35;   /* Alpha = 0.35 */

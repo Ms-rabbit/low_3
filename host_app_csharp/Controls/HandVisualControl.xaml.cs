@@ -255,9 +255,15 @@ public partial class HandVisualControl : UserControl
             bool c2 = isContacted != null && isContacted.Length >= 3 && isContacted[1];
             bool c3 = isContacted != null && isContacted.Length >= 3 && isContacted[2];
 
-            double f1 = forcesN != null && forcesN.Length >= 3 ? forcesN[0] : Math.Max(Math.Max(0.0, -0.084891 * strain1[0] - 1.626216), Math.Max(0.0, 0.070141 * strain2[0] - 0.483548));
-            double f2 = forcesN != null && forcesN.Length >= 3 ? forcesN[1] : Math.Max(Math.Max(0.0, -0.084891 * strain1[1] - 1.626216), Math.Max(0.0, 0.070141 * strain2[1] - 0.483548));
-            double f3 = forcesN != null && forcesN.Length >= 3 ? forcesN[2] : Math.Max(Math.Max(0.0, -0.084891 * strain1[2] - 1.626216), Math.Max(0.0, 0.070141 * strain2[2] - 0.483548));
+            static double CalcQuickForce(short s1, short s2) {
+                double f1 = s1 < 0 ? (-0.073214 * s1) : 0.0;
+                double f2 = s2 > 0 ? ( 0.067127 * s2) : 0.0;
+                double maxVal = Math.Max(f1, f2);
+                return Math.Max(0.0, maxVal - 0.15);
+            }
+            double f1 = forcesN != null && forcesN.Length >= 3 ? forcesN[0] : CalcQuickForce(strain1[0], strain2[0]);
+            double f2 = forcesN != null && forcesN.Length >= 3 ? forcesN[1] : CalcQuickForce(strain1[1], strain2[1]);
+            double f3 = forcesN != null && forcesN.Length >= 3 ? forcesN[2] : CalcQuickForce(strain1[2], strain2[2]);
 
             int b1s1 = (baselines != null && baselines.Length > 0) ? baselines[0] : 2048;
             int b1s2 = (baselines != null && baselines.Length > 1) ? baselines[1] : 2048;

@@ -8,6 +8,8 @@
 #include "sensor_conversion.h"
 #include "flash_storage.h"
 #include <string.h>
+#include <stdlib.h>
+#include <math.h>
 
 /* ============================================================
  * 内部动态滤波参数 (支持通讯动态调参与 Flash 掉电保存)
@@ -40,6 +42,46 @@ static uint8_t s_kth7823_inited[3] = {0, 0, 0};
 static float s_temp_filtered_01deg[5];
 static uint8_t s_temp_inited[5] = {0, 0, 0, 0, 0};
 
+/* ============================================================
+ * 应变片三层精密滤波数据结构定义
+ * 1. 5点移动窗口中值滤波 (Moving Median Filter)
+ * 2. 静止自适应零点自愈跟踪 (Auto-Zero Drift Tracking)
+ * 3. 连续平滑软死区模型 (Soft-Knee Deadband)
+ * ============================================================ */
+typedef struct {
+    int16_t  median_buf[STRAIN_MEDIAN_WINDOW_SIZE];
+    uint8_t  buf_idx;
+    uint8_t  buf_cnt;
+    int16_t  last_median_val;
+    float    drift_zero_offset;   /* 慢速跟踪吸收的温漂基准零偏 (counts) */
+    uint16_t quiet_ticks;         /* 静止态计时器 */
+} StrainFilterState_t;
+
+/* 3 个弯曲手指 (J1, J2, J3)，分别对应指尖 (S1) 与指中 (S2) 两路独立滤波器 */
+static StrainFilterState_t s_strain_tip_filters[3];
+static StrainFilterState_t s_strain_mid_filters[3];
+
+static int16_t Strain_CalcMedian(int16_t *buf, uint8_t cnt)
+{
+    if (cnt == 0) return 0;
+    if (cnt == 1) return buf[0];
+
+    int16_t tmp[STRAIN_MEDIAN_WINDOW_SIZE];
+    for (uint8_t i = 0; i < cnt; i++) tmp[i] = buf[i];
+
+    /* 5元素微型插入排序 (仅需数条指令，零开销) */
+    for (uint8_t i = 1; i < cnt; i++) {
+        int16_t key = tmp[i];
+        int8_t j = (int8_t)i - 1;
+        while (j >= 0 && tmp[j] > key) {
+            tmp[j + 1] = tmp[j];
+            j--;
+        }
+        tmp[j + 1] = key;
+    }
+    return tmp[cnt / 2];
+}
+
 /**
  * @brief  初始化数据转换与滤波上下文
  */
@@ -57,6 +99,10 @@ void SensorConv_Init(void)
     for (int i = 0; i < 5; i++) {
         s_temp_filtered_01deg[i] = 250.0f; /* 默认 25.0°C */
         s_temp_inited[i] = 0;
+    }
+    for (int i = 0; i < 3; i++) {
+        memset(&s_strain_tip_filters[i], 0, sizeof(StrainFilterState_t));
+        memset(&s_strain_mid_filters[i], 0, sizeof(StrainFilterState_t));
     }
 }
 
@@ -197,40 +243,157 @@ int16_t SensorConv_NtcAdcToDegC01(uint16_t adc_raw, uint8_t node_idx)
 }
 
 /**
- * @brief  指中 (Strain1) ADC 读数换算物理力 (N)
- *         标定拟合方程: Force = -0.084891 * ADC_new - 1.626216
- * @param  strain1: S1 通道读数 (去皮后 ADC 偏差计数值，受压时为负)
+ * @brief  Strain 1 (放大器3 - ADC1 - 指中) 三层高精密降噪换算
+ *         物理特性: 受压时 ADC 变小，去皮偏差 med_s1 < 0, 增益系数 k = -0.073214
+ * @param  strain1: S1 通道读数 (去皮后 ADC 偏差值，受压为负)
+ * @param  joint_idx: 关节索引 (0~2 对应 J1~J3)
  * @retval 物理力 (单位: 牛顿 N)
  */
+float SensorConv_ProcessStrain1Mid(int16_t strain1, uint8_t joint_idx)
+{
+    if (joint_idx >= 3) return 0.0f;
+    StrainFilterState_t *flt = &s_strain_mid_filters[joint_idx];
+
+    /* --- 第 1 层: 5 点移动窗口中值滤波 --- */
+    flt->median_buf[flt->buf_idx] = strain1;
+    flt->buf_idx = (flt->buf_idx + 1) % STRAIN_MEDIAN_WINDOW_SIZE;
+    if (flt->buf_cnt < STRAIN_MEDIAN_WINDOW_SIZE) flt->buf_cnt++;
+
+    int16_t med_s1 = Strain_CalcMedian(flt->median_buf, flt->buf_cnt);
+
+    /* --- 第 2 层: 静止自适应零点自愈跟踪 --- */
+    float s1_rel = (float)med_s1 - flt->drift_zero_offset;
+    float f_raw = fabsf(STRAIN1_MID_K_GAIN * s1_rel); /* 双向幅值判定，防止反向形变拉偏零点 */
+    int16_t delta_s = abs(med_s1 - flt->last_median_val);
+    flt->last_median_val = med_s1;
+
+    /* 静止状态判据: 作用力极小 (<0.60N) 且单采样周期变化量 <= 2 counts */
+    if (f_raw < STRAIN_DRIFT_ABS_FORCE_TH && delta_s <= STRAIN_DRIFT_DELTA_ADC_TH) {
+        if (flt->quiet_ticks < STRAIN_DRIFT_QUIET_TICKS) {
+            flt->quiet_ticks++;
+        } else {
+            /* 满足持续静止，慢速吸收温漂残余 */
+            flt->drift_zero_offset += STRAIN_DRIFT_LEARN_RATE * ((float)med_s1 - flt->drift_zero_offset);
+        }
+    } else {
+        /* 检测到快速按压或真实受力: 瞬间冻结零点跟踪 */
+        flt->quiet_ticks = 0;
+    }
+
+    /* 重新以最新自愈零点解算有效受压偏差 (受压为负) */
+    float s1_eff = (float)med_s1 - flt->drift_zero_offset;
+    if (s1_eff >= 0.0f) {
+        return 0.0f;
+    }
+    float f_linear = STRAIN1_MID_K_GAIN * s1_eff;
+
+    /* --- 第 3 层: 连续平滑软死区模型 (Soft-Knee) --- */
+    if (f_linear <= STRAIN_SOFT_DEADBAND_N) {
+        return 0.0f;
+    }
+    return f_linear - STRAIN_SOFT_DEADBAND_N;
+}
+
+/**
+ * @brief  Strain 2 (放大器2 - ADC2 - 指尖) 三层高精密降噪换算
+ *         物理特性: 受压时 ADC 变大，去皮偏差 med_s2 > 0, 增益系数 k = +0.067127
+ * @param  strain2: S2 通道读数 (去皮后 ADC 偏差值，受压为正)
+ * @param  joint_idx: 关节索引 (0~2 对应 J1~J3)
+ * @retval 物理力 (单位: 牛顿 N)
+ */
+float SensorConv_ProcessStrain2Tip(int16_t strain2, uint8_t joint_idx)
+{
+    if (joint_idx >= 3) return 0.0f;
+    StrainFilterState_t *flt = &s_strain_tip_filters[joint_idx];
+
+    /* --- 第 1 层: 5 点移动窗口中值滤波 --- */
+    flt->median_buf[flt->buf_idx] = strain2;
+    flt->buf_idx = (flt->buf_idx + 1) % STRAIN_MEDIAN_WINDOW_SIZE;
+    if (flt->buf_cnt < STRAIN_MEDIAN_WINDOW_SIZE) flt->buf_cnt++;
+
+    int16_t med_s2 = Strain_CalcMedian(flt->median_buf, flt->buf_cnt);
+
+    /* --- 第 2 层: 静止自适应零点自愈跟踪 --- */
+    float s2_rel = (float)med_s2 - flt->drift_zero_offset;
+    float f_raw = fabsf(STRAIN2_TIP_K_GAIN * s2_rel); /* 双向幅值判定，防止反向形变拉偏零点 */
+    int16_t delta_s = abs(med_s2 - flt->last_median_val);
+    flt->last_median_val = med_s2;
+
+    /* 静止状态判据: 作用力极小 (<0.60N) 且单采样周期变化量 <= 2 counts */
+    if (f_raw < STRAIN_DRIFT_ABS_FORCE_TH && delta_s <= STRAIN_DRIFT_DELTA_ADC_TH) {
+        if (flt->quiet_ticks < STRAIN_DRIFT_QUIET_TICKS) {
+            flt->quiet_ticks++;
+        } else {
+            flt->drift_zero_offset += STRAIN_DRIFT_LEARN_RATE * ((float)med_s2 - flt->drift_zero_offset);
+        }
+    } else {
+        flt->quiet_ticks = 0;
+    }
+
+    /* 重新以最新自愈零点解算有效受压偏差 (受压为正) */
+    float s2_eff = (float)med_s2 - flt->drift_zero_offset;
+    if (s2_eff <= 0.0f) {
+        return 0.0f;
+    }
+    float f_linear = STRAIN2_TIP_K_GAIN * s2_eff;
+
+    /* --- 第 3 层: 连续平滑软死区模型 (Soft-Knee) --- */
+    if (f_linear <= STRAIN_SOFT_DEADBAND_N) {
+        return 0.0f;
+    }
+    return f_linear - STRAIN_SOFT_DEADBAND_N;
+}
+
+float SensorConv_ProcessStrain1Tip(int16_t strain1, uint8_t joint_idx)
+{
+    return SensorConv_ProcessStrain1Mid(strain1, joint_idx);
+}
+
+float SensorConv_ProcessStrain2Mid(int16_t strain2, uint8_t joint_idx)
+{
+    return SensorConv_ProcessStrain2Tip(strain2, joint_idx);
+}
+
+/**
+ * @brief  单通道兼容接口 (默认指尖 J1)
+ */
+float SensorConv_Strain1TipToForceN(int16_t strain1)
+{
+    return SensorConv_ProcessStrain1Tip(strain1, 0);
+}
+
+/**
+ * @brief  单通道兼容接口 (默认指中 J1)
+ */
+float SensorConv_Strain2MidToForceN(int16_t strain2)
+{
+    return SensorConv_ProcessStrain2Mid(strain2, 0);
+}
+
+/* 兼容保留旧函数名称映射 */
 float SensorConv_Strain1MidToForceN(int16_t strain1)
 {
-    /* strain1 为 ADC_new (受力变小，为负值) */
-    float f = STRAIN1_MID_K_GAIN * (float)strain1 + STRAIN1_MID_B_OFFSET;
-    return (f > 0.0f) ? f : 0.0f;
+    return SensorConv_ProcessStrain1Tip(strain1, 0);
 }
 
-/**
- * @brief  指尖 (Strain2) ADC 读数换算物理力 (N)
- *         标定拟合方程: Force = 0.070141 * ADC_new - 0.483548
- * @param  strain2: S2 通道读数 (去皮后 ADC 偏差计数值，受压时为正)
- * @retval 物理力 (单位: 牛顿 N)
- */
 float SensorConv_Strain2TipToForceN(int16_t strain2)
 {
-    /* strain2 为 ADC_new (受力变大，为正值) */
-    float f = STRAIN2_TIP_K_GAIN * (float)strain2 + STRAIN2_TIP_B_OFFSET;
-    return (f > 0.0f) ? f : 0.0f;
+    return SensorConv_ProcessStrain2Mid(strain2, 0);
 }
 
 /**
- * @brief  应变片双通道采样值融合与物理力 (N) 换算 (含通道健康度隔离与指中/指尖独立标定换算)
- * @param  strain1: S1 通道读数 (指中)
- * @param  strain2: S2 通道读数 (指尖)
+ * @brief  应变片双通道采样值融合与物理力 (N) 换算 (含通道健康度隔离与指尖/指中独立标定换算)
+ * @param  strain1: S1 通道读数 (指尖 - 放大器3)
+ * @param  strain2: S2 通道读数 (指中 - 放大器2)
  * @param  joint_idx: 关节索引 (0~2 对应 J1~J3)
  * @retval 实际接触力 (单位: 牛顿 N)
  */
 float SensorConv_StrainToForceN(int16_t strain1, int16_t strain2, uint8_t joint_idx)
 {
+    if (joint_idx >= 3) {
+        return 0.0f;
+    }
+
     float diff1 = fabsf((float)strain1);
     float diff2 = fabsf((float)strain2);
 
@@ -238,8 +401,8 @@ float SensorConv_StrainToForceN(int16_t strain1, int16_t strain2, uint8_t joint_
     bool s1_valid = (diff1 < 3800.0f);
     bool s2_valid = (diff2 < 3800.0f);
 
-    float f1 = s1_valid ? SensorConv_Strain1MidToForceN(strain1) : 0.0f;
-    float f2 = s2_valid ? SensorConv_Strain2TipToForceN(strain2) : 0.0f;
+    float f1 = s1_valid ? SensorConv_ProcessStrain1Mid(strain1, joint_idx) : 0.0f;
+    float f2 = s2_valid ? SensorConv_ProcessStrain2Tip(strain2, joint_idx) : 0.0f;
 
     if (s1_valid && s2_valid) {
         return (f1 > f2) ? f1 : f2;

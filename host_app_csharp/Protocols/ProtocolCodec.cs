@@ -352,12 +352,13 @@ public static class ProtocolCodec
                 short s2 = BinaryPrimitives.ReadInt16LittleEndian(payload.Slice(39 + i * 2, 2));
                 strain1[i] = s1;
                 strain2[i] = s2;
-                // 实际物理力换算 (实测最小二乘法标定参数):
-                // 指中 (s1): Force = -0.084891 * s1 - 1.626216
-                // 指尖 (s2): Force =  0.070141 * s2 - 0.483548
-                double fMid = Math.Max(0.0, -0.084891 * s1 - 1.626216);
-                double fTip = Math.Max(0.0,  0.070141 * s2 - 0.483548);
-                double fMax = Math.Max(fMid, fTip);
+                // 实际物理力换算 (物理过原点无截距线性模型，带连续平滑软死区模型):
+                // 硬件通道映射: 放大器3 -> s1 (指中, 受压ADC变小, k=-0.073214), 放大器2 -> s2 (指尖, 受压ADC变大, k=+0.067127)
+                double f1Raw = s1 < 0 ? (-0.073214 * s1) : 0.0;
+                double f2Raw = s2 > 0 ? ( 0.067127 * s2) : 0.0;
+                double f1 = Math.Max(0.0, f1Raw - 0.15);
+                double f2 = Math.Max(0.0, f2Raw - 0.15);
+                double fMax = Math.Max(f1, f2);
 
                 contactForcesMn[i] = (ushort)Math.Clamp((int)Math.Round(fMax * 1000.0), 0, 65535);
                 forcesN[i] = Math.Round(fMax, 3);

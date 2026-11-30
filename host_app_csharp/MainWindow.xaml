@@ -1,4 +1,4 @@
-﻿<Window x:Class="HandHostApp.MainWindow"
+<Window x:Class="HandHostApp.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
@@ -415,6 +415,26 @@
 
                 <!-- 底部：急停与连接状态 -->
                 <StackPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+                    <!-- 全局按键互动控制卡片 (后台/最小化可用) -->
+                    <Border Background="#F8FAFC" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="8" Padding="8,7" Margin="0,0,0,8">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,5">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <CheckBox Content="⌨️ 全局按键互动" IsChecked="{Binding IsKeyInteractiveEnabled, Mode=TwoWay}"
+                                          FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center"/>
+                                <ComboBox Grid.Column="1" Width="70" Height="22" FontSize="10"
+                                          ItemsSource="{Binding AvailableInteractiveKeys}"
+                                          SelectedItem="{Binding SelectedInteractiveKey, Mode=TwoWay}"
+                                          ToolTip="选择全局触发按键（自动保存，后台生效）"/>
+                            </Grid>
+                            <TextBlock Text="{Binding InteractiveStatusText}" FontSize="10" Foreground="{StaticResource TextSecondary}"
+                                       TextTrimming="CharacterEllipsis" ToolTip="{Binding InteractiveStatusText}"/>
+                        </StackPanel>
+                    </Border>
+
                     <!-- 急停停止模式配置 (FR007: 减速平稳停机 / 快速停机) -->
                     <Grid Margin="0,0,0,8">
                         <Grid.ColumnDefinitions>
@@ -1920,7 +1940,10 @@
                                 </Grid.RowDefinitions>
 
                                 <Grid Grid.Row="0" Margin="0,0,0,10">
-                                    <TextBlock Text="动作序列编排器 (支持 8 步分解动作参数)" FontSize="14" FontWeight="Bold" Foreground="{StaticResource TextPrimary}"/>
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="动作序列编排器 (巡回单手指展示 / 多步自定义)" FontSize="14" FontWeight="Bold" Foreground="{StaticResource TextPrimary}"/>
+                                        <TextBlock Text="{Binding SequenceSteps.Count, StringFormat=' (共 {0} 步)'}" FontSize="12" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                                    </StackPanel>
                                     <TextBlock HorizontalAlignment="Right" Text="{Binding CurrentSequenceStepIndex, StringFormat='正在执行步骤: {0}'}" Foreground="{StaticResource PrimaryBlue}" FontWeight="Bold" FontSize="12"/>
                                 </Grid>
 
@@ -1949,6 +1972,15 @@
                                             ToolTip="执行动作序列：上位机实时闭环判断各关节实际角度到达目标位置后再进入下一步驻留延时"/>
                                     <Button Style="{StaticResource SecondaryBtn}" Content="⏹️ 停止序列" 
                                             Command="{Binding StopSequenceCommand}" Margin="0,0,8,4"/>
+                                    <Button Style="{StaticResource SecondaryBtn}" Content="➕ 添加步骤" 
+                                            Command="{Binding AddSequenceStepCommand}" Margin="0,0,8,4"
+                                            ToolTip="在动作序列末尾增加一个新动作步骤"/>
+                                    <Button Style="{StaticResource SecondaryBtn}" Content="➖ 删除步骤" 
+                                            Command="{Binding RemoveSequenceStepCommand}" Margin="0,0,8,4"
+                                            ToolTip="删除序列最后一个动作步骤"/>
+                                    <Button Style="{StaticResource SecondaryBtn}" Content="🔄 10步巡回展示" 
+                                            Command="{Binding ResetTourSequenceCommand}" Margin="0,0,8,4"
+                                            ToolTip="一键恢复为标准的10步巡回单手指展示序列 (J1~J5 依次动作并归零)"/>
                                     <Button Style="{StaticResource SecondaryBtn}" Content="💾 保存工程" 
                                             Command="{Binding SaveSequenceCommand}" Margin="0,0,8,4"/>
                                     <Button Style="{StaticResource SecondaryBtn}" Content="📂 打开工程" 
