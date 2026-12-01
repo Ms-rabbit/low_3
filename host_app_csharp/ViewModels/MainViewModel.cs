@@ -3260,8 +3260,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private void ClearFault()
     {
         _worker.PostSysCtrl(ProtocolConstants.SysCtrlClearFault);
-        _worker.PostFaultListQuery();
+        // 延迟 80ms 再查询 0x13 多故障列表，确保主控任务已完成 FaultError_ManualReset，避免旧列表刷回 UI
+        _ = Task.Delay(80).ContinueWith(_ => _worker.PostFaultListQuery());
         _clearedNonFatalFaultCodes.Clear();
+        _clearedNonFatalFaultKeys.Clear();
         ActiveFaults.Clear();
         HasFault = false;
         ErrCodeHex = "0x0000";
@@ -3300,6 +3302,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         {
             // 针对致命级故障执行全量系统复位重新自检放行
             _worker.PostSysCtrl(ProtocolConstants.SysCtrlClearFault);
+            _ = Task.Delay(80).ContinueWith(_ => _worker.PostFaultListQuery());
             item.IsCleared = true;
             item.StatusText = "🟡 已下发系统复位重测指令";
             item.StatusColor = "#D97706";
@@ -3550,6 +3553,19 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 }
                 break;
 
+            case ProtocolConstants.ErrForceLimitLatch:
+                item.RequirementId = "FR-FC-006";
+                item.Name = $"J{jointNum} 应变片力控超限锁存";
+                item.Category = "力控保护";
+                item.Level = "保护锁存 (P2)";
+                item.LevelBadgeBg = "#FEF3C7";
+                item.LevelBadgeFg = "#B45309";
+                item.IsFatal = false;
+                item.IsClearable = true;
+                item.ActionTaken = "已锁存当前接触角度防止过压，撤回目标/切位置模式/开启故障屏蔽可解除";
+                item.Description = $"关节 J{jointNum} 应变片实测力达到或超过最大夹持力上限，已触发位置锁存保护";
+                break;
+
             case ProtocolConstants.ErrFanNoSpeed:
                 item.RequirementId = "FRSAF006";
                 item.Name = "散热风扇异常 (无转速反馈/堵转)";
@@ -3600,9 +3616,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 item.LevelBadgeBg = "#FEE2E2";
                 item.LevelBadgeFg = "#DC2626";
                 item.IsFatal = true;
-                item.IsClearable = false;
-                item.ActionTaken = "硬件过流切断PWM输出，系统故障保护锁死";
-                item.Description = "过流保护瞬时停机，必须排查堵转卡死后全量复位";
+                item.IsClearable = true;
+                item.ActionTaken = $"已切断 J{jointId} 输出保护，故障源恢复后自动放行或点击复位重检";
+                item.Description = "检测到堵转/过流瞬时停机保护，解除受阻恢复后自动放行或支持手动复位重检";
                 break;
 
             case ProtocolConstants.FaultMotorTempCutoff:
@@ -5178,7 +5194,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     // 1. 运动参数 (Motion Parameters)
     [ObservableProperty] private int _bendLimitMin = -10000;      // 弯曲关节最小限位 (-100.00°)
     [ObservableProperty] private int _bendLimitMax = 3000;        // 弯曲关节最大限位 (30.00°)
-    [ObservableProperty] private int _waveLimitMin = -4000;       // 侧摆关节最小限位 (-40.00°)
+    [ObservableProperty] private int _waveLimitMin = -500;       // 侧摆关节最小限位 (-5.00°)
     [ObservableProperty] private int _waveLimitMax = 9000;        // 侧摆关节最大限位 (90.00°)
     [ObservableProperty] private int _bendMaxVelocity = 1000000;  // 弯曲关节最大速度 (pulse/s)
     [ObservableProperty] private int _wavePidKp = 120;            // 侧摆电机位置 PID Kp (0.01)

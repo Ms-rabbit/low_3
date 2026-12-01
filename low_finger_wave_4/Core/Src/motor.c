@@ -12,6 +12,7 @@ volatile float motor_current_angle = 0.0f; // 当前的绝对角度 (度)
 // 堵转与外力干涉自保护变量
 static uint32_t s_wave_stall_start_tick = 0;
 static uint8_t  s_wave_derate_active = 0;
+static uint8_t  s_wave_stall_fault_latched = 0;
 
 // 死区锁存状态机参数与变量 (策略 B: 进入 ±1.5° 死区即停，被外力掰偏超过 ±5.0° 才拉回)
 #define WAVE_DEADBAND_ENTER_DEG  1.5f
@@ -140,23 +141,44 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 // 6. 实时堵转、过载与外力干涉监测 (由 main.c 10ms 时间片轮询调用)
 void motor_check_timeout(void)
 {
-    if (!can_motor_enable || s_wave_in_deadband) {
-        s_wave_stall_start_tick = 0;
-        s_wave_derate_active = 0;
-        return;
-    }
-
-    float abs_error = fabsf(can_motor_target_angle - motor_current_angle);
-    float abs_rpm   = fabsf(motor_real_rpm);
-    uint32_t now    = HAL_GetTick();
+    uint32_t now = HAL_GetTick();
 
     static float s_last_mon_angle = 0.0f;
     static uint32_t s_last_mon_tick = 0;
     static uint32_t s_last_progress_tick = 0;
 
+    if (!can_motor_enable || s_wave_in_deadband) {
+        s_wave_stall_start_tick = 0;
+        s_wave_derate_active = 0;
+        s_last_mon_angle = motor_current_angle;
+        s_last_mon_tick = now;
+        s_last_progress_tick = now;
+        if (s_wave_stall_fault_latched && s_wave_in_deadband) {
+            s_wave_stall_fault_latched = 0;
+            CAN_Send_Fault_Code(0x0000U, 0U, 0U);
+            CAN_Send_Error_Code(0x0000U, 0U, 0U);
+        }
+        return;
+    }
+
+    float abs_error = fabsf(can_motor_target_angle - motor_current_angle);
+    float abs_rpm   = fabsf(motor_real_rpm);
+
+    if (s_last_progress_tick == 0) {
+        s_last_mon_angle = motor_current_angle;
+        s_last_mon_tick = now;
+        s_last_progress_tick = now;
+    }
+
     if (now - s_last_mon_tick >= 100) {
         if (fabsf(motor_current_angle - s_last_mon_angle) >= 0.15f) {
             s_last_progress_tick = now;
+            if (s_wave_stall_fault_latched) {
+                // 检测到电机恢复正常转动，主动上报 0x0000 通知主控解除堵转锁死
+                s_wave_stall_fault_latched = 0;
+                CAN_Send_Fault_Code(0x0000U, 0U, 0U);
+                CAN_Send_Error_Code(0x0000U, 0U, 0U);
+            }
         }
         s_last_mon_angle = motor_current_angle;
         s_last_mon_tick = now;
@@ -177,7 +199,9 @@ void motor_check_timeout(void)
             // 阶段 2 (持续严重卡死 5000ms): 停止驱动，上报故障
             else if (duration >= 5000) {
                 can_motor_enable = 0;
+                s_wave_stall_start_tick = 0;
                 s_wave_derate_active = 0;
+                s_wave_stall_fault_latched = 1;
                 motor_disable();
                 PIDController_Init(&pos_pid);
                 PIDController_Init(&speed_pid);
@@ -186,10 +210,15 @@ void motor_check_timeout(void)
                 CAN_Send_Error_Code(0x0301U, 2U, 0x01U);
             }
         }
-    } else if (abs_error <= WAVE_DEADBAND_ENTER_DEG) {
-        // 到位自愈复位
+    } else {
+        // 只要脱离受阻条件立即清零计时器，防止历史时间戳残留导致瞬间误报
         s_wave_stall_start_tick = 0;
         s_wave_derate_active = 0;
+        if (s_wave_stall_fault_latched && abs_error <= WAVE_DEADBAND_ENTER_DEG) {
+            s_wave_stall_fault_latched = 0;
+            CAN_Send_Fault_Code(0x0000U, 0U, 0U);
+            CAN_Send_Error_Code(0x0000U, 0U, 0U);
+        }
     }
 }
 
@@ -228,8 +257,8 @@ void motor_cascade_pid_init(void)
 
 void Wave_Test_Direct_Position(float target_angle_deg)
 {
-    // 固件内置侧摆关节软件限位：[-40.0°, 90.0°]，超限拒绝执行运动指令
-    if (target_angle_deg < -40.0f || target_angle_deg > 90.0f) {
+    // 固件内置侧摆关节软件限位：[-5.0°, 90.0°]，超限拒绝执行运动指令
+    if (target_angle_deg < -5.0f || target_angle_deg > 90.0f) {
         return;
     }
     wave_test_mode = 1;
@@ -357,8 +386,8 @@ void motor_can_ctrl_handler(void)
         return;
     }
 
-    // 固件内置侧摆关节软件限位：[-40.0°, 90.0°]，超限拒绝执行运动指令
-    if (can_motor_target_angle < -40.0f || can_motor_target_angle > 90.0f) {
+    // 固件内置侧摆关节软件限位：[-5.0°, 90.0°]，超限拒绝执行运动指令
+    if (can_motor_target_angle < -5.0f || can_motor_target_angle > 90.0f) {
         motor_set_pwm(0);
         motor_disable();
         return;

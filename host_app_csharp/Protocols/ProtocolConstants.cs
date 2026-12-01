@@ -194,6 +194,7 @@ public static class ProtocolConstants
     public const ushort ErrHallDisconnect       = 0x0401; // [FAULT] 霍尔传感器断线/采样异常 (FRSAF004)
     public const ushort ErrStrainDisconnect     = 0x0402; // [FAULT] 应变片传感器断线 (FRSAF005)
     public const ushort ErrStrainSaturate       = 0x0403; // [WARN]  应变片信号溢出饱和 (FRSAF005)
+    public const ushort ErrForceLimitLatch      = 0x0407; // [WARN]  应变片力控超限触发位置锁存 (FR-FC-006)
     public const ushort ErrFanNoSpeed           = 0x0501; // [WARN]  风扇无转速反馈 (FRSAF006)
     public const ushort ErrCoolingSysFault      = 0x0502; // [FAULT] 水冷散热异常限矩 (FRSAF006)
     public const ushort ErrCanBusOff            = 0x0601;

@@ -58,6 +58,7 @@ typedef enum {
     ERR_TEMP_SENSOR_ERR         = 0x0404U, /* [WARN]  温度传感器异常 */
     ERR_TACTILE_CH_ERR          = 0x0405U, /* [WARN]  【20DoF绳驱】电子皮肤通道故障 */
     ERR_TENSION_SENSOR_ERR      = 0x0406U, /* [FAULT] 【20DoF绳驱】张力传感器故障 */
+    ERR_FORCE_LIMIT_LATCH       = 0x0407U, /* [WARN]  应变片力控超限触发位置锁存 */
 
     /* 0x05XX 散热系统故障 */
     ERR_FAN_NO_SPEED            = 0x0501U, /* [WARN]  【水冷机型】风扇无转速反馈 */

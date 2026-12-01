@@ -20,7 +20,7 @@ public partial class JointState : ObservableObject
     [NotifyPropertyChangedFor(nameof(MaxAngle))]
     private double _customMaxAngle = double.NaN;
 
-    public double MinAngle => !double.IsNaN(CustomMinAngle) ? CustomMinAngle : (IsWaveJoint ? -40.0 : -100.0);
+    public double MinAngle => !double.IsNaN(CustomMinAngle) ? CustomMinAngle : (IsWaveJoint ? -5.0 : -100.0);
     public double MaxAngle => !double.IsNaN(CustomMaxAngle) ? CustomMaxAngle : (IsWaveJoint ? 90.0 : 30.0);
 
     [ObservableProperty]

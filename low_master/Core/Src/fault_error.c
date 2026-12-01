@@ -37,6 +37,10 @@ void FaultError_Init(void)
         g_BendNodes[i].LatestFaultCode = FAULT_CODE_NONE;
         g_BendNodes[i].LatestErrorCode = ERR_OK;
     }
+    for (int i = 0; i < 2; i++) {
+        g_WaveNodes[i].LatestFaultCode = FAULT_CODE_NONE;
+        g_WaveNodes[i].LatestErrorCode = ERR_OK;
+    }
     for (int i = 0; i < MAX_WAVE_NODES; i++) {
         g_WaveNodes[i].LatestFaultCode = FAULT_CODE_NONE;
         g_WaveNodes[i].LatestErrorCode = ERR_OK;
@@ -57,6 +61,7 @@ Fault_Level_t FaultError_GetErrorLevel(uint16_t error_code)
         case ERR_CALIB_DATA_INVALID:
         case ERR_MOTOR_TEMP_WARN:
         case ERR_STRAIN_SATURATE:
+        case ERR_FORCE_LIMIT_LATCH:
         case ERR_TEMP_SENSOR_ERR:
         case ERR_TACTILE_CH_ERR:
         case ERR_FAN_NO_SPEED:
@@ -463,8 +468,8 @@ static uint8_t Is_EntryAutoClearable(uint16_t error_code, uint16_t fault_code, F
         fault_code == FAULT_MOTOR_TEMP_WARN ||
         fault_code == FAULT_BUS_VOLTAGE_ABNORMAL ||
         fault_code == FAULT_JOINT_POS_OVERLIMIT ||
-
-
+        fault_code == FAULT_MOTOR_STALL_OVERLOAD ||
+        error_code == ERR_MOTOR_OVER_CURRENT ||
         error_code == ERR_STRAIN_SATURATE ||
         error_code == ERR_JOINT_OUT_LIMIT) {
         return 1U;
@@ -748,6 +753,10 @@ uint16_t FaultError_ManualReset(uint8_t fault_source_present)
         g_FaultErrMgr.fault_cat_sensor.strain_sub_reason[i] = 0U;
         g_BendNodes[i].LatestFaultCode = FAULT_CODE_NONE;
         g_BendNodes[i].LatestErrorCode = ERR_OK;
+    }
+    for (int i = 0; i < 2; i++) {
+        g_WaveNodes[i].LatestFaultCode = FAULT_CODE_NONE;
+        g_WaveNodes[i].LatestErrorCode = ERR_OK;
     }
     memset(&g_FaultErrMgr.fault_cat_comm,    0, sizeof(FaultCat_02_Comm_t));
     memset(&g_FaultErrMgr.fault_cat_thermal, 0, sizeof(FaultCat_03_ThermalPower_t));
@@ -1295,7 +1304,9 @@ uint8_t FaultError_CheckStrainSensors(uint32_t current_tick)
             FaultError_AutoClearIfRecovered(ERR_STRAIN_SATURATE, 0U, ch_s2);
         }
 
-        /* 4. 双通道健康度融合：双片全坏才阻断力控；单片损坏自动降额隔离单片工作 */
+        /* 4. 双通道健康度融合：双片全坏才阻断力控；单片损坏记录掩码以便力解算屏蔽坏片 */
+        if (s1_disconnect) sub_reason |= 0x01U;
+        if (s2_disconnect) sub_reason |= 0x10U;
         g_FaultErrMgr.fault_cat_sensor.strain_data_valid[i] = (s1_disconnect && s2_disconnect) ? 0U : 1U;
         g_FaultErrMgr.fault_cat_sensor.strain_sub_reason[i] = sub_reason;
     }

@@ -15,7 +15,7 @@ public static class FingerKinematics
     // URDF 软件限位常量
     public const double BendLimitMinDeg = -50.0;
     public const double BendLimitMaxDeg = 90.0;
-    public const double WaveLimitMinDeg = -40.0;
+    public const double WaveLimitMinDeg = -5.0;
     public const double WaveLimitMaxDeg = 90.0;
 
     public const double PlatformContactDeg = 20.0; // 红色平台硬限位碰撞接触角
