@@ -11,7 +11,7 @@
             <Grid>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/> <!-- 标题与图例 -->
-                    <RowDefinition Height="260"/>  <!-- 真实 CAD 3D 手部姿态视窗 -->
+                    <RowDefinition Height="*" MinHeight="260"/>  <!-- 真实 CAD 3D 手部姿态视窗 -->
                     <RowDefinition Height="Auto"/> <!-- 3指触觉传感分布读数区 -->
                     <RowDefinition Height="Auto"/> <!-- 状态底栏 -->
                 </Grid.RowDefinitions>
@@ -63,9 +63,43 @@
                                     <Model3DGroup x:Name="HandModelGroup"/>
                                 </ModelVisual3D.Content>
                             </ModelVisual3D>
+                            <!-- 基座三维坐标系 XYZ -->
+                            <ModelVisual3D x:Name="BaseAxesVisual">
+                                <ModelVisual3D.Content>
+                                    <Model3DGroup x:Name="BaseAxesGroup"/>
+                                </ModelVisual3D.Content>
+                            </ModelVisual3D>
+                            <!-- 可达工作空间 3D 曲面/曲线 -->
+                            <ModelVisual3D x:Name="WorkspaceVisual">
+                                <ModelVisual3D.Content>
+                                    <Model3DGroup x:Name="WorkspaceGroup"/>
+                                </ModelVisual3D.Content>
+                            </ModelVisual3D>
+                            <!-- 笛卡尔目标/解算/实际三球对比标注 -->
+                            <ModelVisual3D x:Name="CartesianMarkersVisual">
+                                <ModelVisual3D.Content>
+                                    <Model3DGroup x:Name="CartesianMarkersGroup"/>
+                                </ModelVisual3D.Content>
+                            </ModelVisual3D>
+                            <!-- 目标->解算 / 解算->实际 误差连线 -->
+                            <helix:LinesVisual3D x:Name="LinesTargetToSolved" Color="#EF4444" Thickness="2.2"/>
+                            <helix:LinesVisual3D x:Name="LinesSolvedToActual" Color="#06B6D4" Thickness="2.0"/>
                         </helix:HelixViewport3D>
 
                         <!-- 左上角操作指引 -->
+                        <!-- 左下角笛卡尔三球对比与坐标系图例 -->
+                        <Border x:Name="CartesianLegendOverlay" Visibility="Collapsed" Background="#C80F172A" BorderBrush="#334155" BorderThickness="1" CornerRadius="4" Padding="7,3" Margin="8,8" HorizontalAlignment="Left" VerticalAlignment="Bottom" IsHitTestVisible="False">
+                            <StackPanel Orientation="Horizontal">
+                                <Ellipse Width="7" Height="7" Fill="#EF4444" Margin="0,0,3,0" VerticalAlignment="Center"/>
+                                <TextBlock Text="目标" Foreground="#FCA5A5" FontSize="9.5" Margin="0,0,7,0"/>
+                                <Ellipse Width="7" Height="7" Fill="#FACC15" Margin="0,0,3,0" VerticalAlignment="Center"/>
+                                <TextBlock Text="解算" Foreground="#FDE047" FontSize="9.5" Margin="0,0,7,0"/>
+                                <Ellipse Width="7" Height="7" Fill="#06B6D4" Margin="0,0,3,0" VerticalAlignment="Center"/>
+                                <TextBlock Text="实际" Foreground="#67E8F9" FontSize="9.5" Margin="0,0,8,0"/>
+                                <TextBlock Text="| 轴: X红 Y绿 Z蓝" Foreground="#CBD5E1" FontSize="9.5"/>
+                            </StackPanel>
+                        </Border>
+
                         <Border Background="#900F172A" CornerRadius="4" Padding="6,3" Margin="8,8" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False">
                             <TextBlock Text="🖐️ 3D CAD 实体模型 · 鼠标左键旋转 滚轮缩放" Foreground="#94A3B8" FontSize="10"/>
                         </Border>

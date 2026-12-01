@@ -839,7 +839,9 @@ public partial class MainWindow : Window
                     if (midDeg > 0.5)
                     {
                         // 下位机 TMC6460 内部电机脉冲已解算出第二阶段展开角度 (0°~60° midDeg 对应电机行程 -40° ~ -110°)
-                        cadAngles[i] = -40.0 - (midDeg * (70.0 / 60.0));
+                        cadAngles[i] = FingerKinematics.GetEffectiveBendDeg(baseDeg, midDeg, interpolated, vm.IsCartesianMode,
+                            i < vm.Joints.Count ? vm.Joints[i].MinAngle : -100.0,
+                            i < vm.Joints.Count ? vm.Joints[i].MaxAngle : 30.0);
                     }
                     else if ((baseDeg <= -35.0 || vm.IsCartesianMode) && interpolated < -40.0)
                     {
@@ -866,6 +868,40 @@ public partial class MainWindow : Window
             if (HandVisualGrasp != null) HandVisualGrasp.IsRawMode = vm.IsViewRawData;
             if (HandVisualCartesian != null) HandVisualCartesian.IsRawMode = vm.IsViewRawData;
         }
+        else if (vm.Joints.Count >= 5)
+        {
+            // 未连机离线仿真模式下，同步将 3D URDF 模型刷新到当前 Joints 角度
+            double[] simAngles = new double[5];
+            for (int i = 0; i < 5; i++)
+            {
+                simAngles[i] = i < 3
+                    ? FingerKinematics.GetEffectiveBendDeg(vm.Joints[i].CurrentAngleDeg, 0.0, vm.Joints[i].InterpolatedAngleDeg, vm.IsCartesianMode, vm.Joints[i].MinAngle, vm.Joints[i].MaxAngle)
+                    : vm.Joints[i].CurrentAngleDeg;
+            }
+            HandVisualCartesian?.UpdatePosture(simAngles, null, null);
+        }
+
+        // 实时同步笛卡尔 3D 视窗叠加层：目标红球 / 解算黄球 / 实际青球 / 可达曲面 / 基座 XYZ 轴
+        if (HandVisualCartesian != null)
+        {
+            HandVisualCartesian.ShowCartesianMarkers = vm.ShowCartesianMarkers3D;
+            HandVisualCartesian.ShowWorkspaceSurface = vm.ShowWorkspaceSurface3D;
+            HandVisualCartesian.ShowBaseAxes = vm.ShowBaseAxes3D;
+            HandVisualCartesian.ShowErrorLines = vm.ShowCartesianErrorLines3D;
+
+            if (vm.Joints.Count >= 5)
+            {
+                double bMin = Math.Min(vm.Joints[0].MinAngle, vm.Joints[0].MaxAngle);
+                double bMax = Math.Max(vm.Joints[0].MinAngle, vm.Joints[0].MaxAngle);
+                double wMin = Math.Min(vm.Joints[3].MinAngle, vm.Joints[3].MaxAngle);
+                double wMax = Math.Max(vm.Joints[3].MinAngle, vm.Joints[3].MaxAngle);
+                HandVisualCartesian.SetWorkspaceLimits(bMin, bMax, wMin, wMax);
+            }
+
+            var (mTargets, mSolved, mActual, mEnabled) = vm.GetCartesian3DMarkersData();
+            HandVisualCartesian.UpdateCartesianMarkers(mTargets, mSolved, mActual, mEnabled);
+        }
+
 
         // 动态跟随更新图表上的传感器基准线 (随着去皮基准改变而实时改变)
         double targetBaseline = vm.AverageStrainBaseline;
@@ -2236,6 +2272,16 @@ public partial class MainWindow : Window
     }
 
 
+
+    private void OnCartesianCoordKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key == System.Windows.Input.Key.Enter && sender is TextBox tb)
+        {
+            var binding = tb.GetBindingExpression(TextBox.TextProperty);
+            binding?.UpdateSource();
+            e.Handled = true;
+        }
+    }
 
     protected override void OnClosed(EventArgs e)
 

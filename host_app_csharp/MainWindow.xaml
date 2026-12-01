@@ -2765,55 +2765,97 @@
             
                 <!-- ============================== PAGE 8: 笛卡尔运动学与指尖空间闭环控制 ============================== -->
                 <TabItem>
-                    <Grid Margin="16,12">
+                    <Grid Margin="14,10">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="460"/>
+                            <ColumnDefinition Width="480"/>
                         </Grid.ColumnDefinitions>
 
-                        <!-- 左侧：笛卡尔空间闭环控制面板 -->
-                        <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="0,0,16,0">
+                        <!-- 左侧：笛卡尔空间输入、全局逆解三值对比与可达范围 -->
+                        <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="0,0,14,0">
                             <StackPanel>
                                 <!-- 1. 顶部全局控制工具栏 -->
-                                <Border Background="#FFFFFF" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="8" Padding="16,12" Margin="0,0,0,12">
-                                    <DockPanel>
-                                        <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
-                                            <CheckBox IsChecked="{Binding IsCartesianMode, Mode=TwoWay}" Content="🎯 激活笛卡尔指尖闭环" FontSize="12" FontWeight="Bold" Foreground="#2563EB" VerticalAlignment="Center" Margin="0,0,16,0"/>
-                                            <Button Style="{StaticResource PrimaryBtn}" Content="📍 捕捉当前指尖 (Sync Tip)" Command="{Binding SyncCartesianTargetsToCurrentCommand}" Margin="0,0,8,0" Padding="10,5" ToolTip="以当前实际指尖坐标对齐目标，确保零跳变平滑无缝切换"/>
-                                            <Button Style="{StaticResource SecondaryBtn}" Content="🔄 复位平直姿态" Command="{Binding ResetCartesianStraightPoseCommand}" Margin="0,0,16,0" Padding="10,5"/>
-                                        </StackPanel>
+                                <Border Background="#FFFFFF" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="8" Padding="14,10" Margin="0,0,0,10">
+                                    <StackPanel>
+                                        <WrapPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,8">
+                                            <CheckBox IsChecked="{Binding IsCartesianMode, Mode=TwoWay}" Content="🎯 激活笛卡尔指尖闭环" FontSize="12" FontWeight="Bold" Foreground="#2563EB" VerticalAlignment="Center" Margin="0,0,12,4"/>
+                                            <Button Style="{StaticResource PrimaryBtn}" Content="📍 捕捉当前指尖" Command="{Binding SyncCartesianTargetsToCurrentCommand}" Margin="0,0,6,4" Padding="9,4" ToolTip="以当前实际指尖坐标对齐目标，确保零跳变平滑无缝切换"/>
+                                            <Button Style="{StaticResource SecondaryBtn}" Content="🧲 全部投影可达面" Command="{Binding SnapTargetToWorkspaceCommand}" CommandParameter="ALL" Margin="0,0,6,4" Padding="9,4" ToolTip="将三指输入目标全部投影吸附至工作空间曲面的最近可达点"/>
+                                            <Button Style="{StaticResource SuccessBtn}" Content="▶ 全部定位 / 离线预览" Command="{Binding ExecuteCartesianTargetOnceCommand}" CommandParameter="ALL" Margin="0,0,6,4" Padding="9,4" ToolTip="立即按全局逆解角度驱动定位；未连机时可直接在右侧 3D URDF 预览"/>
+                                            <Button Style="{StaticResource SecondaryBtn}" Content="🔄 复位平直姿态" Command="{Binding ResetCartesianStraightPoseCommand}" Margin="0,0,0,4" Padding="9,4"/>
+                                        </WrapPanel>
 
-                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right">
-                                            <TextBlock Text="闭环刚度 Kp:" Foreground="{StaticResource TextSecondary}" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                                            <Slider Minimum="5" Maximum="40" Value="{Binding CartesianKp, Mode=TwoWay}" Width="90" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                                            <TextBlock Text="{Binding CartesianKp, StringFormat='{}{0:F0} 1/s'}" Width="45" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" FontSize="11" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                                        <DockPanel>
+                                            <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                                                <TextBlock Text="跟踪增益 Kp:" Foreground="{StaticResource TextSecondary}" FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                                <Slider Minimum="5" Maximum="40" Value="{Binding CartesianKp, Mode=TwoWay}" Width="90" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                                <TextBlock Text="{Binding CartesianKp, StringFormat='{}{0:F0} 1/s'}" Width="42" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" FontSize="11" VerticalAlignment="Center" Margin="0,0,14,0"/>
 
-                                            <TextBlock Text="限速:" Foreground="{StaticResource TextSecondary}" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                                            <Slider Minimum="20" Maximum="120" Value="{Binding CartesianMaxVelDegS, Mode=TwoWay}" Width="80" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                                            <TextBlock Text="{Binding CartesianMaxVelDegS, StringFormat='{}{0:F0}°/s'}" Width="48" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" FontSize="11" VerticalAlignment="Center"/>
-                                        </StackPanel>
-                                    </DockPanel>
+                                                <TextBlock Text="最大角速度:" Foreground="{StaticResource TextSecondary}" FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                                <Slider Minimum="20" Maximum="120" Value="{Binding CartesianMaxVelDegS, Mode=TwoWay}" Width="85" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                                <TextBlock Text="{Binding CartesianMaxVelDegS, StringFormat='{}{0:F0}°/s'}" Width="46" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" FontSize="11" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                            <TextBlock DockPanel.Dock="Right" Text="算法: 全局网格 + Levenberg-Marquardt 精确逆解" Foreground="#059669" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" HorizontalAlignment="Right"/>
+                                        </DockPanel>
+                                    </StackPanel>
                                 </Border>
 
-                                <!-- 2. 三指独立笛卡尔坐标控制卡片 -->
-                                <!-- 卡片 1: F1 右指 (Bend J1 + Wave J4) -->
-                                <Border Background="#FFFFFF" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="8" Padding="16,12" Margin="0,0,0,12">
+                                <!-- 2. 手掌基座三维坐标系与可达空间范围概览 -->
+                                <Border Background="#F8FAFC" BorderBrush="#CBD5E1" BorderThickness="1" CornerRadius="8" Padding="12,9" Margin="0,0,0,10">
                                     <StackPanel>
-                                        <DockPanel Margin="0,0,0,10">
+                                        <DockPanel Margin="0,0,0,5">
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <TextBlock Text="📐 基座坐标系 (base_link) 可达空间范围" FontWeight="Bold" Foreground="#0F172A" FontSize="12" Margin="0,0,10,0"/>
+                                                <TextBlock Text="轴向: +X左指(红)  +Y双指侧(绿)  +Z向上(蓝)" Foreground="#475569" FontSize="10.5" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                            <Button DockPanel.Dock="Right" Style="{StaticResource SecondaryBtn}" Content="刷新范围" Command="{Binding RefreshCartesianWorkspaceBoundsCommand}" Padding="8,2" FontSize="10.5"/>
+                                        </DockPanel>
+
+                                        <Grid>
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto"/>
+                                                <RowDefinition Height="Auto"/>
+                                                <RowDefinition Height="Auto"/>
+                                            </Grid.RowDefinitions>
+                                            <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,1">
+                                                <TextBlock Text="F1 右指 (2D曲面): " FontWeight="SemiBold" Foreground="#15803D" FontSize="10.5" Width="105"/>
+                                                <TextBlock Text="{Binding F1WorkspaceSummary}" Foreground="#334155" FontSize="10.5" FontFamily="Consolas"/>
+                                            </StackPanel>
+                                            <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,1">
+                                                <TextBlock Text="F2 左指 (2D曲面): " FontWeight="SemiBold" Foreground="#1E40AF" FontSize="10.5" Width="105"/>
+                                                <TextBlock Text="{Binding F2WorkspaceSummary}" Foreground="#334155" FontSize="10.5" FontFamily="Consolas"/>
+                                            </StackPanel>
+                                            <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="0,1">
+                                                <TextBlock Text="F3 中指 (1D弧线): " FontWeight="SemiBold" Foreground="#B45309" FontSize="10.5" Width="105"/>
+                                                <TextBlock Text="{Binding F3WorkspaceSummary}" Foreground="#334155" FontSize="10.5" FontFamily="Consolas"/>
+                                            </StackPanel>
+                                        </Grid>
+                                        <TextBlock Text="提示：欠驱动单指为 2-DOF 曲面 / 1-DOF 弧线，仅曲面/弧线上的点可实现 0mm 误差到达；右侧 3D 视窗红球=输入目标、黄球=逆解最近可达点、青球=当前实际指尖。" Foreground="#64748B" FontSize="10" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- 3. 卡片 1: F1 右指 (Bend J1 + Wave J4) -->
+                                <Border Background="#FFFFFF" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="8" Padding="14,10" Margin="0,0,0,10">
+                                    <StackPanel>
+                                        <DockPanel Margin="0,0,0,8">
                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                 <Border Background="#DCFCE7" CornerRadius="4" Padding="6,2" Margin="0,0,8,0">
                                                     <TextBlock Text="F1 右指" FontWeight="Bold" Foreground="#15803D" FontSize="12"/>
                                                 </Border>
-                                                <TextBlock Text="2-DOF 协同 (弯曲 J1 + 侧摆 J4)" Foreground="{StaticResource TextSecondary}" FontSize="12" VerticalAlignment="Center"/>
+                                                <TextBlock Text="2-DOF (J1弯曲 + J4侧摆)" Foreground="{StaticResource TextSecondary}" FontSize="11" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                                <Border Background="#F1F5F9" BorderBrush="#CBD5E1" BorderThickness="1" CornerRadius="4" Padding="6,1" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding F1ReachStatusText}" FontSize="10.5" FontWeight="SemiBold" Foreground="#0F172A"/>
+                                                </Border>
                                             </StackPanel>
                                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                                                <TextBlock Text="跟踪误差: " Foreground="{StaticResource TextSecondary}" FontSize="11"/>
-                                                <TextBlock Text="{Binding F1ErrorMm, StringFormat='{}{0:F1} mm'}" FontWeight="Bold" Foreground="#2563EB" FontSize="12" Margin="0,0,12,0"/>
-                                                <CheckBox IsChecked="{Binding F1CartesianEnabled, Mode=TwoWay}" Content="启用该指闭环" VerticalAlignment="Center" FontSize="11"/>
+                                                <Button Style="{StaticResource SecondaryBtn}" Content="🧲 投影可达" Command="{Binding SnapTargetToWorkspaceCommand}" CommandParameter="F1" Padding="7,2" FontSize="10.5" Margin="0,0,6,0"/>
+                                                <Button Style="{StaticResource PrimaryBtn}" Content="▶ 定位" Command="{Binding ExecuteCartesianTargetOnceCommand}" CommandParameter="F1" Padding="8,2" FontSize="10.5" Margin="0,0,10,0"/>
+                                                <CheckBox IsChecked="{Binding F1CartesianEnabled, Mode=TwoWay}" Content="启用闭环" VerticalAlignment="Center" FontSize="11"/>
                                             </StackPanel>
                                         </DockPanel>
 
-                                        <Grid Margin="0,0,0,6">
+                                        <!-- 直接坐标输入 + 真实范围滑块 -->
+                                        <Grid Margin="0,0,0,8">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*"/>
                                                 <ColumnDefinition Width="*"/>
@@ -2821,74 +2863,147 @@
                                             </Grid.ColumnDefinitions>
 
                                             <!-- X 轴 -->
-                                            <Border Grid.Column="0" Background="#F8FAFC" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="0,0,6,0">
+                                            <Border Grid.Column="0" Background="#F8FAFC" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="6" Padding="9,6" Margin="0,0,5,0">
                                                 <StackPanel>
-                                                    <DockPanel Margin="0,0,0,4">
-                                                        <TextBlock Text="X (侧向):" FontWeight="SemiBold" FontSize="11" Foreground="{StaticResource TextPrimary}"/>
-                                                        <TextBlock Text="{Binding F1ActualX, StringFormat='当前: {0:F1}'}" FontSize="10" Foreground="{StaticResource TextSecondary}" HorizontalAlignment="Right"/>
+                                                    <DockPanel Margin="0,0,0,3">
+                                                        <TextBlock Text="X (mm):" FontWeight="SemiBold" FontSize="11" Foreground="#DC2626" VerticalAlignment="Center"/>
+                                                        <TextBox DockPanel.Dock="Right" Width="62" Height="22" Padding="4,1" FontSize="11" FontWeight="Bold" HorizontalContentAlignment="Right" VerticalContentAlignment="Center"
+                                                                 Text="{Binding F1TargetX, Mode=TwoWay, UpdateSourceTrigger=LostFocus, StringFormat='{}{0:F1}'}"
+                                                                 KeyDown="OnCartesianCoordKeyDown" ToolTip="直接输入目标 X 坐标 (mm)，按 Enter 生效"/>
                                                     </DockPanel>
-                                                    <Slider Minimum="-65" Maximum="-5" Value="{Binding F1TargetX, Mode=TwoWay}" Margin="0,4"/>
+                                                    <Slider Minimum="{Binding F1WsMinX}" Maximum="{Binding F1WsMaxX}" Value="{Binding F1TargetX, Mode=TwoWay}" Margin="0,2"/>
                                                     <DockPanel>
-                                                        <TextBlock Text="-65" FontSize="9" Foreground="{StaticResource TextSecondary}"/>
-                                                        <TextBlock Text="{Binding F1TargetX, StringFormat='目标: {0:F1} mm'}" FontWeight="Bold" Foreground="#0284C7" FontSize="11" HorizontalAlignment="Center"/>
-                                                        <TextBlock Text="-5" FontSize="9" Foreground="{StaticResource TextSecondary}" HorizontalAlignment="Right"/>
+                                                        <TextBlock Text="{Binding F1WsMinX, StringFormat='{}{0:F0}'}" FontSize="9" Foreground="{StaticResource TextSecondary}"/>
+                                                        <TextBlock Text="{Binding F1WsMaxX, StringFormat='{}{0:F0}'}" FontSize="9" Foreground="{StaticResource TextSecondary}" HorizontalAlignment="Right"/>
                                                     </DockPanel>
                                                 </StackPanel>
                                             </Border>
 
                                             <!-- Y 轴 -->
-                                            <Border Grid.Column="1" Background="#F8FAFC" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="3,0,3,0">
+                                            <Border Grid.Column="1" Background="#F8FAFC" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="6" Padding="9,6" Margin="3,0,3,0">
                                                 <StackPanel>
-                                                    <DockPanel Margin="0,0,0,4">
-                                                        <TextBlock Text="Y (进退):" FontWeight="SemiBold" FontSize="11" Foreground="{StaticResource TextPrimary}"/>
-                                                        <TextBlock Text="{Binding F1ActualY, StringFormat='当前: {0:F1}'}" FontSize="10" Foreground="{StaticResource TextSecondary}" HorizontalAlignment="Right"/>
+                                                    <DockPanel Margin="0,0,0,3">
+                                                        <TextBlock Text="Y (mm):" FontWeight="SemiBold" FontSize="11" Foreground="#16A34A" VerticalAlignment="Center"/>
+                                                        <TextBox DockPanel.Dock="Right" Width="62" Height="22" Padding="4,1" FontSize="11" FontWeight="Bold" HorizontalContentAlignment="Right" VerticalContentAlignment="Center"
+                                                                 Text="{Binding F1TargetY, Mode=TwoWay, UpdateSourceTrigger=LostFocus, StringFormat='{}{0:F1}'}"
+                                                                 KeyDown="OnCartesianCoordKeyDown" ToolTip="直接输入目标 Y 坐标 (mm)，按 Enter 生效"/>
                                                     </DockPanel>
-                                                    <Slider Minimum="-60" Maximum="65" Value="{Binding F1TargetY, Mode=TwoWay}" Margin="0,4"/>
+                                                    <Slider Minimum="{Binding F1WsMinY}" Maximum="{Binding F1WsMaxY}" Value="{Binding F1TargetY, Mode=TwoWay}" Margin="0,2"/>
                                                     <DockPanel>
-                                                        <TextBlock Text="-60" FontSize="9" Foreground="{StaticResource TextSecondary}"/>
-                                                        <TextBlock Text="{Binding F1TargetY, StringFormat='目标: {0:F1} mm'}" FontWeight="Bold" Foreground="#0284C7" FontSize="11" HorizontalAlignment="Center"/>
-                                                        <TextBlock Text="+65" FontSize="9" Foreground="{StaticResource TextSecondary}" HorizontalAlignment="Right"/>
+                                                        <TextBlock Text="{Binding F1WsMinY, StringFormat='{}{0:F0}'}" FontSize="9" Foreground="{StaticResource TextSecondary}"/>
+                                                        <TextBlock Text="{Binding F1WsMaxY, StringFormat='{}{0:F0}'}" FontSize="9" Foreground="{StaticResource TextSecondary}" HorizontalAlignment="Right"/>
                                                     </DockPanel>
                                                 </StackPanel>
                                             </Border>
 
                                             <!-- Z 轴 -->
-                                            <Border Grid.Column="2" Background="#F8FAFC" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="6,0,0,0">
+                                            <Border Grid.Column="2" Background="#F8FAFC" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="6" Padding="9,6" Margin="5,0,0,0">
                                                 <StackPanel>
-                                                    <DockPanel Margin="0,0,0,4">
-                                                        <TextBlock Text="Z (高度):" FontWeight="SemiBold" FontSize="11" Foreground="{StaticResource TextPrimary}"/>
-                                                        <TextBlock Text="{Binding F1ActualZ, StringFormat='当前: {0:F1}'}" FontSize="10" Foreground="{StaticResource TextSecondary}" HorizontalAlignment="Right"/>
+                                                    <DockPanel Margin="0,0,0,3">
+                                                        <TextBlock Text="Z (mm):" FontWeight="SemiBold" FontSize="11" Foreground="#2563EB" VerticalAlignment="Center"/>
+                                                        <TextBox DockPanel.Dock="Right" Width="62" Height="22" Padding="4,1" FontSize="11" FontWeight="Bold" HorizontalContentAlignment="Right" VerticalContentAlignment="Center"
+                                                                 Text="{Binding F1TargetZ, Mode=TwoWay, UpdateSourceTrigger=LostFocus, StringFormat='{}{0:F1}'}"
+                                                                 KeyDown="OnCartesianCoordKeyDown" ToolTip="直接输入目标 Z 坐标 (mm)，按 Enter 生效"/>
                                                     </DockPanel>
-                                                    <Slider Minimum="120" Maximum="230" Value="{Binding F1TargetZ, Mode=TwoWay}" Margin="0,4"/>
+                                                    <Slider Minimum="{Binding F1WsMinZ}" Maximum="{Binding F1WsMaxZ}" Value="{Binding F1TargetZ, Mode=TwoWay}" Margin="0,2"/>
                                                     <DockPanel>
-                                                        <TextBlock Text="120" FontSize="9" Foreground="{StaticResource TextSecondary}"/>
-                                                        <TextBlock Text="{Binding F1TargetZ, StringFormat='目标: {0:F1} mm'}" FontWeight="Bold" Foreground="#0284C7" FontSize="11" HorizontalAlignment="Center"/>
-                                                        <TextBlock Text="230" FontSize="9" Foreground="{StaticResource TextSecondary}" HorizontalAlignment="Right"/>
+                                                        <TextBlock Text="{Binding F1WsMinZ, StringFormat='{}{0:F0}'}" FontSize="9" Foreground="{StaticResource TextSecondary}"/>
+                                                        <TextBlock Text="{Binding F1WsMaxZ, StringFormat='{}{0:F0}'}" FontSize="9" Foreground="{StaticResource TextSecondary}" HorizontalAlignment="Right"/>
                                                     </DockPanel>
                                                 </StackPanel>
                                             </Border>
                                         </Grid>
+
+                                        <!-- 三值对比区 (目标 🔴 vs 解算 🟡 vs 实际 🔵) -->
+                                        <Border Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="6" Padding="10,6">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="95"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="155"/>
+                                                    <ColumnDefinition Width="135"/>
+                                                </Grid.ColumnDefinitions>
+                                                <Grid.RowDefinitions>
+                                                    <RowDefinition Height="Auto"/>
+                                                    <RowDefinition Height="Auto"/>
+                                                    <RowDefinition Height="Auto"/>
+                                                </Grid.RowDefinitions>
+
+                                                <!-- 行 1: 目标位置 -->
+                                                <StackPanel Grid.Row="0" Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <Ellipse Width="7" Height="7" Fill="#EF4444" Margin="0,0,5,0"/>
+                                                    <TextBlock Text="目标位置" FontWeight="Bold" Foreground="#B91C1C" FontSize="10.5"/>
+                                                </StackPanel>
+                                                <TextBlock Grid.Row="0" Grid.Column="1" FontFamily="Consolas" FontSize="10.5" Foreground="#0F172A">
+                                                    <Run Text="X:"/><Run Text="{Binding F1TargetX, StringFormat='{}{0:F1}'}"/>
+                                                    <Run Text="  Y:"/><Run Text="{Binding F1TargetY, StringFormat='{}{0:F1}'}"/>
+                                                    <Run Text="  Z:"/><Run Text="{Binding F1TargetZ, StringFormat='{}{0:F1}'}"/><Run Text=" mm"/>
+                                                </TextBlock>
+                                                <TextBlock Grid.Row="0" Grid.Column="2" Text="输入空间坐标" FontSize="10" Foreground="#64748B" VerticalAlignment="Center"/>
+                                                <TextBlock Grid.Row="0" Grid.Column="3" FontSize="10.5" FontWeight="Bold" Foreground="#DC2626" HorizontalAlignment="Right">
+                                                    <Run Text="总误差: "/><Run Text="{Binding F1ErrorMm, StringFormat='{}{0:F1}'}"/><Run Text=" mm"/>
+                                                </TextBlock>
+
+                                                <!-- 行 2: 解算位置 -->
+                                                <StackPanel Grid.Row="1" Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,3,0,0">
+                                                    <Ellipse Width="7" Height="7" Fill="#EAB308" Margin="0,0,5,0"/>
+                                                    <TextBlock Text="解算位置" FontWeight="Bold" Foreground="#A16207" FontSize="10.5"/>
+                                                </StackPanel>
+                                                <TextBlock Grid.Row="1" Grid.Column="1" FontFamily="Consolas" FontSize="10.5" Foreground="#0F172A" Margin="0,3,0,0">
+                                                    <Run Text="X:"/><Run Text="{Binding F1SolvedX, StringFormat='{}{0:F1}'}"/>
+                                                    <Run Text="  Y:"/><Run Text="{Binding F1SolvedY, StringFormat='{}{0:F1}'}"/>
+                                                    <Run Text="  Z:"/><Run Text="{Binding F1SolvedZ, StringFormat='{}{0:F1}'}"/><Run Text=" mm"/>
+                                                </TextBlock>
+                                                <TextBlock Grid.Row="1" Grid.Column="2" FontFamily="Consolas" FontSize="10" Foreground="#92400E" Margin="0,3,0,0">
+                                                    <Run Text="J1:"/><Run Text="{Binding F1SolvedBendDeg, StringFormat='{}{0:F1}'}"/><Run Text="°  J4:"/><Run Text="{Binding F1SolvedWaveDeg, StringFormat='{}{0:F1}'}"/><Run Text="°"/>
+                                                </TextBlock>
+                                                <TextBlock Grid.Row="1" Grid.Column="3" FontSize="10.5" FontWeight="SemiBold" Foreground="#D97706" HorizontalAlignment="Right" Margin="0,3,0,0">
+                                                    <Run Text="不可达残差: "/><Run Text="{Binding F1IkResidualMm, StringFormat='{}{0:F1}'}"/><Run Text=" mm"/>
+                                                </TextBlock>
+
+                                                <!-- 行 3: 实际位置 -->
+                                                <StackPanel Grid.Row="2" Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,3,0,0">
+                                                    <Ellipse Width="7" Height="7" Fill="#06B6D4" Margin="0,0,5,0"/>
+                                                    <TextBlock Text="实际位置" FontWeight="Bold" Foreground="#0E7490" FontSize="10.5"/>
+                                                </StackPanel>
+                                                <TextBlock Grid.Row="2" Grid.Column="1" FontFamily="Consolas" FontSize="10.5" Foreground="#0F172A" Margin="0,3,0,0">
+                                                    <Run Text="X:"/><Run Text="{Binding F1ActualX, StringFormat='{}{0:F1}'}"/>
+                                                    <Run Text="  Y:"/><Run Text="{Binding F1ActualY, StringFormat='{}{0:F1}'}"/>
+                                                    <Run Text="  Z:"/><Run Text="{Binding F1ActualZ, StringFormat='{}{0:F1}'}"/><Run Text=" mm"/>
+                                                </TextBlock>
+                                                <TextBlock Grid.Row="2" Grid.Column="2" FontFamily="Consolas" FontSize="10" Foreground="#0369A1" Margin="0,3,0,0">
+                                                    <Run Text="J1:"/><Run Text="{Binding F1ActualBendDeg, StringFormat='{}{0:F1}'}"/><Run Text="°  J4:"/><Run Text="{Binding F1ActualWaveDeg, StringFormat='{}{0:F1}'}"/><Run Text="°"/>
+                                                </TextBlock>
+                                                <TextBlock Grid.Row="2" Grid.Column="3" FontSize="10.5" FontWeight="SemiBold" Foreground="#0284C7" HorizontalAlignment="Right" Margin="0,3,0,0">
+                                                    <Run Text="跟踪误差: "/><Run Text="{Binding F1TrackErrorMm, StringFormat='{}{0:F1}'}"/><Run Text=" mm"/>
+                                                </TextBlock>
+                                            </Grid>
+                                        </Border>
                                     </StackPanel>
                                 </Border>
 
-                                <!-- 卡片 2: F2 左指 (Bend J2 + Wave J5) -->
-                                <Border Background="#FFFFFF" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="8" Padding="16,12" Margin="0,0,0,12">
+                                <!-- 4. 卡片 2: F2 左指 (Bend J2 + Wave J5) -->
+                                <Border Background="#FFFFFF" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="8" Padding="14,10" Margin="0,0,0,10">
                                     <StackPanel>
-                                        <DockPanel Margin="0,0,0,10">
+                                        <DockPanel Margin="0,0,0,8">
                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                 <Border Background="#DBEAFE" CornerRadius="4" Padding="6,2" Margin="0,0,8,0">
                                                     <TextBlock Text="F2 左指" FontWeight="Bold" Foreground="#1E40AF" FontSize="12"/>
                                                 </Border>
-                                                <TextBlock Text="2-DOF 协同 (弯曲 J2 + 侧摆 J5)" Foreground="{StaticResource TextSecondary}" FontSize="12" VerticalAlignment="Center"/>
+                                                <TextBlock Text="2-DOF (J2弯曲 + J5侧摆)" Foreground="{StaticResource TextSecondary}" FontSize="11" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                                <Border Background="#F1F5F9" BorderBrush="#CBD5E1" BorderThickness="1" CornerRadius="4" Padding="6,1" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding F2ReachStatusText}" FontSize="10.5" FontWeight="SemiBold" Foreground="#0F172A"/>
+                                                </Border>
                                             </StackPanel>
                                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                                                <TextBlock Text="跟踪误差: " Foreground="{StaticResource TextSecondary}" FontSize="11"/>
-                                                <TextBlock Text="{Binding F2ErrorMm, StringFormat='{}{0:F1} mm'}" FontWeight="Bold" Foreground="#2563EB" FontSize="12" Margin="0,0,12,0"/>
-                                                <CheckBox IsChecked="{Binding F2CartesianEnabled, Mode=TwoWay}" Content="启用该指闭环" VerticalAlignment="Center" FontSize="11"/>
+                                                <Button Style="{StaticResource SecondaryBtn}" Content="🧲 投影可达" Command="{Binding SnapTargetToWorkspaceCommand}" CommandParameter="F2" Padding="7,2" FontSize="10.5" Margin="0,0,6,0"/>
+                                                <Button Style="{StaticResource PrimaryBtn}" Content="▶ 定位" Command="{Binding ExecuteCartesianTargetOnceCommand}" CommandParameter="F2" Padding="8,2" FontSize="10.5" Margin="0,0,10,0"/>
+                                                <CheckBox IsChecked="{Binding F2CartesianEnabled, Mode=TwoWay}" Content="启用闭环" VerticalAlignment="Center" FontSize="11"/>
                                             </StackPanel>
                                         </DockPanel>
 
-                                        <Grid Margin="0,0,0,6">
+                                        <!-- 直接坐标输入 + 真实范围滑块 -->
+                                        <Grid Margin="0,0,0,8">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*"/>
                                                 <ColumnDefinition Width="*"/>
@@ -2896,128 +3011,286 @@
                                             </Grid.ColumnDefinitions>
 
                                             <!-- X 轴 -->
-                                            <Border Grid.Column="0" Background="#F8FAFC" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="0,0,6,0">
+                                            <Border Grid.Column="0" Background="#F8FAFC" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="6" Padding="9,6" Margin="0,0,5,0">
                                                 <StackPanel>
-                                                    <DockPanel Margin="0,0,0,4">
-                                                        <TextBlock Text="X (侧向):" FontWeight="SemiBold" FontSize="11" Foreground="{StaticResource TextPrimary}"/>
-                                                        <TextBlock Text="{Binding F2ActualX, StringFormat='当前: {0:F1}'}" FontSize="10" Foreground="{StaticResource TextSecondary}" HorizontalAlignment="Right"/>
+                                                    <DockPanel Margin="0,0,0,3">
+                                                        <TextBlock Text="X (mm):" FontWeight="SemiBold" FontSize="11" Foreground="#DC2626" VerticalAlignment="Center"/>
+                                                        <TextBox DockPanel.Dock="Right" Width="62" Height="22" Padding="4,1" FontSize="11" FontWeight="Bold" HorizontalContentAlignment="Right" VerticalContentAlignment="Center"
+                                                                 Text="{Binding F2TargetX, Mode=TwoWay, UpdateSourceTrigger=LostFocus, StringFormat='{}{0:F1}'}"
+                                                                 KeyDown="OnCartesianCoordKeyDown" ToolTip="直接输入目标 X 坐标 (mm)，按 Enter 生效"/>
                                                     </DockPanel>
-                                                    <Slider Minimum="5" Maximum="65" Value="{Binding F2TargetX, Mode=TwoWay}" Margin="0,4"/>
+                                                    <Slider Minimum="{Binding F2WsMinX}" Maximum="{Binding F2WsMaxX}" Value="{Binding F2TargetX, Mode=TwoWay}" Margin="0,2"/>
                                                     <DockPanel>
-                                                        <TextBlock Text="+5" FontSize="9" Foreground="{StaticResource TextSecondary}"/>
-                                                        <TextBlock Text="{Binding F2TargetX, StringFormat='目标: {0:F1} mm'}" FontWeight="Bold" Foreground="#0284C7" FontSize="11" HorizontalAlignment="Center"/>
-                                                        <TextBlock Text="+65" FontSize="9" Foreground="{StaticResource TextSecondary}" HorizontalAlignment="Right"/>
+                                                        <TextBlock Text="{Binding F2WsMinX, StringFormat='{}{0:F0}'}" FontSize="9" Foreground="{StaticResource TextSecondary}"/>
+                                                        <TextBlock Text="{Binding F2WsMaxX, StringFormat='{}{0:F0}'}" FontSize="9" Foreground="{StaticResource TextSecondary}" HorizontalAlignment="Right"/>
                                                     </DockPanel>
                                                 </StackPanel>
                                             </Border>
 
                                             <!-- Y 轴 -->
-                                            <Border Grid.Column="1" Background="#F8FAFC" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="3,0,3,0">
+                                            <Border Grid.Column="1" Background="#F8FAFC" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="6" Padding="9,6" Margin="3,0,3,0">
                                                 <StackPanel>
-                                                    <DockPanel Margin="0,0,0,4">
-                                                        <TextBlock Text="Y (进退):" FontWeight="SemiBold" FontSize="11" Foreground="{StaticResource TextPrimary}"/>
-                                                        <TextBlock Text="{Binding F2ActualY, StringFormat='当前: {0:F1}'}" FontSize="10" Foreground="{StaticResource TextSecondary}" HorizontalAlignment="Right"/>
+                                                    <DockPanel Margin="0,0,0,3">
+                                                        <TextBlock Text="Y (mm):" FontWeight="SemiBold" FontSize="11" Foreground="#16A34A" VerticalAlignment="Center"/>
+                                                        <TextBox DockPanel.Dock="Right" Width="62" Height="22" Padding="4,1" FontSize="11" FontWeight="Bold" HorizontalContentAlignment="Right" VerticalContentAlignment="Center"
+                                                                 Text="{Binding F2TargetY, Mode=TwoWay, UpdateSourceTrigger=LostFocus, StringFormat='{}{0:F1}'}"
+                                                                 KeyDown="OnCartesianCoordKeyDown" ToolTip="直接输入目标 Y 坐标 (mm)，按 Enter 生效"/>
                                                     </DockPanel>
-                                                    <Slider Minimum="-60" Maximum="65" Value="{Binding F2TargetY, Mode=TwoWay}" Margin="0,4"/>
+                                                    <Slider Minimum="{Binding F2WsMinY}" Maximum="{Binding F2WsMaxY}" Value="{Binding F2TargetY, Mode=TwoWay}" Margin="0,2"/>
                                                     <DockPanel>
-                                                        <TextBlock Text="-60" FontSize="9" Foreground="{StaticResource TextSecondary}"/>
-                                                        <TextBlock Text="{Binding F2TargetY, StringFormat='目标: {0:F1} mm'}" FontWeight="Bold" Foreground="#0284C7" FontSize="11" HorizontalAlignment="Center"/>
-                                                        <TextBlock Text="+65" FontSize="9" Foreground="{StaticResource TextSecondary}" HorizontalAlignment="Right"/>
+                                                        <TextBlock Text="{Binding F2WsMinY, StringFormat='{}{0:F0}'}" FontSize="9" Foreground="{StaticResource TextSecondary}"/>
+                                                        <TextBlock Text="{Binding F2WsMaxY, StringFormat='{}{0:F0}'}" FontSize="9" Foreground="{StaticResource TextSecondary}" HorizontalAlignment="Right"/>
                                                     </DockPanel>
                                                 </StackPanel>
                                             </Border>
 
                                             <!-- Z 轴 -->
-                                            <Border Grid.Column="2" Background="#F8FAFC" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="6,0,0,0">
+                                            <Border Grid.Column="2" Background="#F8FAFC" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="6" Padding="9,6" Margin="5,0,0,0">
                                                 <StackPanel>
-                                                    <DockPanel Margin="0,0,0,4">
-                                                        <TextBlock Text="Z (高度):" FontWeight="SemiBold" FontSize="11" Foreground="{StaticResource TextPrimary}"/>
-                                                        <TextBlock Text="{Binding F2ActualZ, StringFormat='当前: {0:F1}'}" FontSize="10" Foreground="{StaticResource TextSecondary}" HorizontalAlignment="Right"/>
+                                                    <DockPanel Margin="0,0,0,3">
+                                                        <TextBlock Text="Z (mm):" FontWeight="SemiBold" FontSize="11" Foreground="#2563EB" VerticalAlignment="Center"/>
+                                                        <TextBox DockPanel.Dock="Right" Width="62" Height="22" Padding="4,1" FontSize="11" FontWeight="Bold" HorizontalContentAlignment="Right" VerticalContentAlignment="Center"
+                                                                 Text="{Binding F2TargetZ, Mode=TwoWay, UpdateSourceTrigger=LostFocus, StringFormat='{}{0:F1}'}"
+                                                                 KeyDown="OnCartesianCoordKeyDown" ToolTip="直接输入目标 Z 坐标 (mm)，按 Enter 生效"/>
                                                     </DockPanel>
-                                                    <Slider Minimum="120" Maximum="230" Value="{Binding F2TargetZ, Mode=TwoWay}" Margin="0,4"/>
+                                                    <Slider Minimum="{Binding F2WsMinZ}" Maximum="{Binding F2WsMaxZ}" Value="{Binding F2TargetZ, Mode=TwoWay}" Margin="0,2"/>
                                                     <DockPanel>
-                                                        <TextBlock Text="120" FontSize="9" Foreground="{StaticResource TextSecondary}"/>
-                                                        <TextBlock Text="{Binding F2TargetZ, StringFormat='目标: {0:F1} mm'}" FontWeight="Bold" Foreground="#0284C7" FontSize="11" HorizontalAlignment="Center"/>
-                                                        <TextBlock Text="230" FontSize="9" Foreground="{StaticResource TextSecondary}" HorizontalAlignment="Right"/>
+                                                        <TextBlock Text="{Binding F2WsMinZ, StringFormat='{}{0:F0}'}" FontSize="9" Foreground="{StaticResource TextSecondary}"/>
+                                                        <TextBlock Text="{Binding F2WsMaxZ, StringFormat='{}{0:F0}'}" FontSize="9" Foreground="{StaticResource TextSecondary}" HorizontalAlignment="Right"/>
                                                     </DockPanel>
                                                 </StackPanel>
                                             </Border>
                                         </Grid>
+
+                                        <!-- 三值对比区 -->
+                                        <Border Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="6" Padding="10,6">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="95"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="155"/>
+                                                    <ColumnDefinition Width="135"/>
+                                                </Grid.ColumnDefinitions>
+                                                <Grid.RowDefinitions>
+                                                    <RowDefinition Height="Auto"/>
+                                                    <RowDefinition Height="Auto"/>
+                                                    <RowDefinition Height="Auto"/>
+                                                </Grid.RowDefinitions>
+
+                                                <StackPanel Grid.Row="0" Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <Ellipse Width="7" Height="7" Fill="#EF4444" Margin="0,0,5,0"/>
+                                                    <TextBlock Text="目标位置" FontWeight="Bold" Foreground="#B91C1C" FontSize="10.5"/>
+                                                </StackPanel>
+                                                <TextBlock Grid.Row="0" Grid.Column="1" FontFamily="Consolas" FontSize="10.5" Foreground="#0F172A">
+                                                    <Run Text="X:"/><Run Text="{Binding F2TargetX, StringFormat='{}{0:F1}'}"/>
+                                                    <Run Text="  Y:"/><Run Text="{Binding F2TargetY, StringFormat='{}{0:F1}'}"/>
+                                                    <Run Text="  Z:"/><Run Text="{Binding F2TargetZ, StringFormat='{}{0:F1}'}"/><Run Text=" mm"/>
+                                                </TextBlock>
+                                                <TextBlock Grid.Row="0" Grid.Column="2" Text="输入空间坐标" FontSize="10" Foreground="#64748B" VerticalAlignment="Center"/>
+                                                <TextBlock Grid.Row="0" Grid.Column="3" FontSize="10.5" FontWeight="Bold" Foreground="#DC2626" HorizontalAlignment="Right">
+                                                    <Run Text="总误差: "/><Run Text="{Binding F2ErrorMm, StringFormat='{}{0:F1}'}"/><Run Text=" mm"/>
+                                                </TextBlock>
+
+                                                <StackPanel Grid.Row="1" Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,3,0,0">
+                                                    <Ellipse Width="7" Height="7" Fill="#EAB308" Margin="0,0,5,0"/>
+                                                    <TextBlock Text="解算位置" FontWeight="Bold" Foreground="#A16207" FontSize="10.5"/>
+                                                </StackPanel>
+                                                <TextBlock Grid.Row="1" Grid.Column="1" FontFamily="Consolas" FontSize="10.5" Foreground="#0F172A" Margin="0,3,0,0">
+                                                    <Run Text="X:"/><Run Text="{Binding F2SolvedX, StringFormat='{}{0:F1}'}"/>
+                                                    <Run Text="  Y:"/><Run Text="{Binding F2SolvedY, StringFormat='{}{0:F1}'}"/>
+                                                    <Run Text="  Z:"/><Run Text="{Binding F2SolvedZ, StringFormat='{}{0:F1}'}"/><Run Text=" mm"/>
+                                                </TextBlock>
+                                                <TextBlock Grid.Row="1" Grid.Column="2" FontFamily="Consolas" FontSize="10" Foreground="#92400E" Margin="0,3,0,0">
+                                                    <Run Text="J2:"/><Run Text="{Binding F2SolvedBendDeg, StringFormat='{}{0:F1}'}"/><Run Text="°  J5:"/><Run Text="{Binding F2SolvedWaveDeg, StringFormat='{}{0:F1}'}"/><Run Text="°"/>
+                                                </TextBlock>
+                                                <TextBlock Grid.Row="1" Grid.Column="3" FontSize="10.5" FontWeight="SemiBold" Foreground="#D97706" HorizontalAlignment="Right" Margin="0,3,0,0">
+                                                    <Run Text="不可达残差: "/><Run Text="{Binding F2IkResidualMm, StringFormat='{}{0:F1}'}"/><Run Text=" mm"/>
+                                                </TextBlock>
+
+                                                <StackPanel Grid.Row="2" Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,3,0,0">
+                                                    <Ellipse Width="7" Height="7" Fill="#06B6D4" Margin="0,0,5,0"/>
+                                                    <TextBlock Text="实际位置" FontWeight="Bold" Foreground="#0E7490" FontSize="10.5"/>
+                                                </StackPanel>
+                                                <TextBlock Grid.Row="2" Grid.Column="1" FontFamily="Consolas" FontSize="10.5" Foreground="#0F172A" Margin="0,3,0,0">
+                                                    <Run Text="X:"/><Run Text="{Binding F2ActualX, StringFormat='{}{0:F1}'}"/>
+                                                    <Run Text="  Y:"/><Run Text="{Binding F2ActualY, StringFormat='{}{0:F1}'}"/>
+                                                    <Run Text="  Z:"/><Run Text="{Binding F2ActualZ, StringFormat='{}{0:F1}'}"/><Run Text=" mm"/>
+                                                </TextBlock>
+                                                <TextBlock Grid.Row="2" Grid.Column="2" FontFamily="Consolas" FontSize="10" Foreground="#0369A1" Margin="0,3,0,0">
+                                                    <Run Text="J2:"/><Run Text="{Binding F2ActualBendDeg, StringFormat='{}{0:F1}'}"/><Run Text="°  J5:"/><Run Text="{Binding F2ActualWaveDeg, StringFormat='{}{0:F1}'}"/><Run Text="°"/>
+                                                </TextBlock>
+                                                <TextBlock Grid.Row="2" Grid.Column="3" FontSize="10.5" FontWeight="SemiBold" Foreground="#0284C7" HorizontalAlignment="Right" Margin="0,3,0,0">
+                                                    <Run Text="跟踪误差: "/><Run Text="{Binding F2TrackErrorMm, StringFormat='{}{0:F1}'}"/><Run Text=" mm"/>
+                                                </TextBlock>
+                                            </Grid>
+                                        </Border>
                                     </StackPanel>
                                 </Border>
 
-                                <!-- 卡片 3: F3 中指 (Bend J3) -->
-                                <Border Background="#FFFFFF" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="8" Padding="16,12" Margin="0,0,0,12">
+                                <!-- 5. 卡片 3: F3 中指 (Bend J3, 1-DOF 矢状面) -->
+                                <Border Background="#FFFFFF" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="8" Padding="14,10" Margin="0,0,0,10">
                                     <StackPanel>
-                                        <DockPanel Margin="0,0,0,10">
+                                        <DockPanel Margin="0,0,0,8">
                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                 <Border Background="#FEF3C7" CornerRadius="4" Padding="6,2" Margin="0,0,8,0">
                                                     <TextBlock Text="F3 中指" FontWeight="Bold" Foreground="#B45309" FontSize="12"/>
                                                 </Border>
-                                                <TextBlock Text="1-DOF 矢状面纵向弯曲 (弯曲 J3)" Foreground="{StaticResource TextSecondary}" FontSize="12" VerticalAlignment="Center"/>
+                                                <TextBlock Text="1-DOF 矢状面弯曲 (J3)" Foreground="{StaticResource TextSecondary}" FontSize="11" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                                <Border Background="#F1F5F9" BorderBrush="#CBD5E1" BorderThickness="1" CornerRadius="4" Padding="6,1" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding F3ReachStatusText}" FontSize="10.5" FontWeight="SemiBold" Foreground="#0F172A"/>
+                                                </Border>
                                             </StackPanel>
                                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                                                <TextBlock Text="跟踪误差: " Foreground="{StaticResource TextSecondary}" FontSize="11"/>
-                                                <TextBlock Text="{Binding F3ErrorMm, StringFormat='{}{0:F1} mm'}" FontWeight="Bold" Foreground="#2563EB" FontSize="12" Margin="0,0,12,0"/>
-                                                <CheckBox IsChecked="{Binding F3CartesianEnabled, Mode=TwoWay}" Content="启用该指闭环" VerticalAlignment="Center" FontSize="11"/>
+                                                <Button Style="{StaticResource SecondaryBtn}" Content="🧲 投影可达" Command="{Binding SnapTargetToWorkspaceCommand}" CommandParameter="F3" Padding="7,2" FontSize="10.5" Margin="0,0,6,0"/>
+                                                <Button Style="{StaticResource PrimaryBtn}" Content="▶ 定位" Command="{Binding ExecuteCartesianTargetOnceCommand}" CommandParameter="F3" Padding="8,2" FontSize="10.5" Margin="0,0,10,0"/>
+                                                <CheckBox IsChecked="{Binding F3CartesianEnabled, Mode=TwoWay}" Content="启用闭环" VerticalAlignment="Center" FontSize="11"/>
                                             </StackPanel>
                                         </DockPanel>
 
-                                        <Grid Margin="0,0,0,6">
+                                        <Grid Margin="0,0,0,8">
                                             <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="0.75*"/>
                                                 <ColumnDefinition Width="*"/>
                                                 <ColumnDefinition Width="*"/>
                                             </Grid.ColumnDefinitions>
 
-                                            <!-- Y 轴 -->
-                                            <Border Grid.Column="0" Background="#F8FAFC" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="0,0,6,0">
+                                            <!-- X 轴 (支持输入对比，固定矢状面 X=0.5mm) -->
+                                            <Border Grid.Column="0" Background="#F8FAFC" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="6" Padding="9,6" Margin="0,0,5,0">
                                                 <StackPanel>
-                                                    <DockPanel Margin="0,0,0,4">
-                                                        <TextBlock Text="Y (矢状面进退):" FontWeight="SemiBold" FontSize="11" Foreground="{StaticResource TextPrimary}"/>
-                                                        <TextBlock Text="{Binding F3ActualY, StringFormat='当前: {0:F1}'}" FontSize="10" Foreground="{StaticResource TextSecondary}" HorizontalAlignment="Right"/>
+                                                    <DockPanel Margin="0,0,0,3">
+                                                        <TextBlock Text="X (固定):" FontWeight="SemiBold" FontSize="11" Foreground="#DC2626" VerticalAlignment="Center"/>
+                                                        <TextBox DockPanel.Dock="Right" Width="56" Height="22" Padding="4,1" FontSize="11" FontWeight="Bold" HorizontalContentAlignment="Right" VerticalContentAlignment="Center"
+                                                                 Text="{Binding F3TargetX, Mode=TwoWay, UpdateSourceTrigger=LostFocus, StringFormat='{}{0:F1}'}"
+                                                                 KeyDown="OnCartesianCoordKeyDown" ToolTip="中指无侧摆，可达平面固定在 X=0.5mm"/>
                                                     </DockPanel>
-                                                    <Slider Minimum="-65" Maximum="55" Value="{Binding F3TargetY, Mode=TwoWay}" Margin="0,4"/>
+                                                    <TextBlock Text="矢状面 X=0.5 mm" FontSize="9.5" Foreground="#64748B" Margin="0,6,0,0" HorizontalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Border>
+
+                                            <!-- Y 轴 -->
+                                            <Border Grid.Column="1" Background="#F8FAFC" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="6" Padding="9,6" Margin="3,0,3,0">
+                                                <StackPanel>
+                                                    <DockPanel Margin="0,0,0,3">
+                                                        <TextBlock Text="Y (mm):" FontWeight="SemiBold" FontSize="11" Foreground="#16A34A" VerticalAlignment="Center"/>
+                                                        <TextBox DockPanel.Dock="Right" Width="62" Height="22" Padding="4,1" FontSize="11" FontWeight="Bold" HorizontalContentAlignment="Right" VerticalContentAlignment="Center"
+                                                                 Text="{Binding F3TargetY, Mode=TwoWay, UpdateSourceTrigger=LostFocus, StringFormat='{}{0:F1}'}"
+                                                                 KeyDown="OnCartesianCoordKeyDown" ToolTip="直接输入目标 Y 坐标 (mm)，按 Enter 生效"/>
+                                                    </DockPanel>
+                                                    <Slider Minimum="{Binding F3WsMinY}" Maximum="{Binding F3WsMaxY}" Value="{Binding F3TargetY, Mode=TwoWay}" Margin="0,2"/>
                                                     <DockPanel>
-                                                        <TextBlock Text="-65" FontSize="9" Foreground="{StaticResource TextSecondary}"/>
-                                                        <TextBlock Text="{Binding F3TargetY, StringFormat='目标: {0:F1} mm'}" FontWeight="Bold" Foreground="#0284C7" FontSize="11" HorizontalAlignment="Center"/>
-                                                        <TextBlock Text="+55" FontSize="9" Foreground="{StaticResource TextSecondary}" HorizontalAlignment="Right"/>
+                                                        <TextBlock Text="{Binding F3WsMinY, StringFormat='{}{0:F0}'}" FontSize="9" Foreground="{StaticResource TextSecondary}"/>
+                                                        <TextBlock Text="{Binding F3WsMaxY, StringFormat='{}{0:F0}'}" FontSize="9" Foreground="{StaticResource TextSecondary}" HorizontalAlignment="Right"/>
                                                     </DockPanel>
                                                 </StackPanel>
                                             </Border>
 
                                             <!-- Z 轴 -->
-                                            <Border Grid.Column="1" Background="#F8FAFC" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="6,0,0,0">
+                                            <Border Grid.Column="2" Background="#F8FAFC" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="6" Padding="9,6" Margin="5,0,0,0">
                                                 <StackPanel>
-                                                    <DockPanel Margin="0,0,0,4">
-                                                        <TextBlock Text="Z (高度):" FontWeight="SemiBold" FontSize="11" Foreground="{StaticResource TextPrimary}"/>
-                                                        <TextBlock Text="{Binding F3ActualZ, StringFormat='当前: {0:F1}'}" FontSize="10" Foreground="{StaticResource TextSecondary}" HorizontalAlignment="Right"/>
+                                                    <DockPanel Margin="0,0,0,3">
+                                                        <TextBlock Text="Z (mm):" FontWeight="SemiBold" FontSize="11" Foreground="#2563EB" VerticalAlignment="Center"/>
+                                                        <TextBox DockPanel.Dock="Right" Width="62" Height="22" Padding="4,1" FontSize="11" FontWeight="Bold" HorizontalContentAlignment="Right" VerticalContentAlignment="Center"
+                                                                 Text="{Binding F3TargetZ, Mode=TwoWay, UpdateSourceTrigger=LostFocus, StringFormat='{}{0:F1}'}"
+                                                                 KeyDown="OnCartesianCoordKeyDown" ToolTip="直接输入目标 Z 坐标 (mm)，按 Enter 生效"/>
                                                     </DockPanel>
-                                                    <Slider Minimum="120" Maximum="230" Value="{Binding F3TargetZ, Mode=TwoWay}" Margin="0,4"/>
+                                                    <Slider Minimum="{Binding F3WsMinZ}" Maximum="{Binding F3WsMaxZ}" Value="{Binding F3TargetZ, Mode=TwoWay}" Margin="0,2"/>
                                                     <DockPanel>
-                                                        <TextBlock Text="120" FontSize="9" Foreground="{StaticResource TextSecondary}"/>
-                                                        <TextBlock Text="{Binding F3TargetZ, StringFormat='目标: {0:F1} mm'}" FontWeight="Bold" Foreground="#0284C7" FontSize="11" HorizontalAlignment="Center"/>
-                                                        <TextBlock Text="230" FontSize="9" Foreground="{StaticResource TextSecondary}" HorizontalAlignment="Right"/>
+                                                        <TextBlock Text="{Binding F3WsMinZ, StringFormat='{}{0:F0}'}" FontSize="9" Foreground="{StaticResource TextSecondary}"/>
+                                                        <TextBlock Text="{Binding F3WsMaxZ, StringFormat='{}{0:F0}'}" FontSize="9" Foreground="{StaticResource TextSecondary}" HorizontalAlignment="Right"/>
                                                     </DockPanel>
                                                 </StackPanel>
                                             </Border>
                                         </Grid>
+
+                                        <!-- 三值对比区 -->
+                                        <Border Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="6" Padding="10,6">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="95"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="155"/>
+                                                    <ColumnDefinition Width="135"/>
+                                                </Grid.ColumnDefinitions>
+                                                <Grid.RowDefinitions>
+                                                    <RowDefinition Height="Auto"/>
+                                                    <RowDefinition Height="Auto"/>
+                                                    <RowDefinition Height="Auto"/>
+                                                </Grid.RowDefinitions>
+
+                                                <StackPanel Grid.Row="0" Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <Ellipse Width="7" Height="7" Fill="#EF4444" Margin="0,0,5,0"/>
+                                                    <TextBlock Text="目标位置" FontWeight="Bold" Foreground="#B91C1C" FontSize="10.5"/>
+                                                </StackPanel>
+                                                <TextBlock Grid.Row="0" Grid.Column="1" FontFamily="Consolas" FontSize="10.5" Foreground="#0F172A">
+                                                    <Run Text="X:"/><Run Text="{Binding F3TargetX, StringFormat='{}{0:F1}'}"/>
+                                                    <Run Text="  Y:"/><Run Text="{Binding F3TargetY, StringFormat='{}{0:F1}'}"/>
+                                                    <Run Text="  Z:"/><Run Text="{Binding F3TargetZ, StringFormat='{}{0:F1}'}"/><Run Text=" mm"/>
+                                                </TextBlock>
+                                                <TextBlock Grid.Row="0" Grid.Column="2" Text="输入空间坐标" FontSize="10" Foreground="#64748B" VerticalAlignment="Center"/>
+                                                <TextBlock Grid.Row="0" Grid.Column="3" FontSize="10.5" FontWeight="Bold" Foreground="#DC2626" HorizontalAlignment="Right">
+                                                    <Run Text="总误差: "/><Run Text="{Binding F3ErrorMm, StringFormat='{}{0:F1}'}"/><Run Text=" mm"/>
+                                                </TextBlock>
+
+                                                <StackPanel Grid.Row="1" Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,3,0,0">
+                                                    <Ellipse Width="7" Height="7" Fill="#EAB308" Margin="0,0,5,0"/>
+                                                    <TextBlock Text="解算位置" FontWeight="Bold" Foreground="#A16207" FontSize="10.5"/>
+                                                </StackPanel>
+                                                <TextBlock Grid.Row="1" Grid.Column="1" FontFamily="Consolas" FontSize="10.5" Foreground="#0F172A" Margin="0,3,0,0">
+                                                    <Run Text="X:"/><Run Text="{Binding F3SolvedX, StringFormat='{}{0:F1}'}"/>
+                                                    <Run Text="  Y:"/><Run Text="{Binding F3SolvedY, StringFormat='{}{0:F1}'}"/>
+                                                    <Run Text="  Z:"/><Run Text="{Binding F3SolvedZ, StringFormat='{}{0:F1}'}"/><Run Text=" mm"/>
+                                                </TextBlock>
+                                                <TextBlock Grid.Row="1" Grid.Column="2" FontFamily="Consolas" FontSize="10" Foreground="#92400E" Margin="0,3,0,0">
+                                                    <Run Text="J3:"/><Run Text="{Binding F3SolvedBendDeg, StringFormat='{}{0:F1}'}"/><Run Text="° (1-DOF)"/>
+                                                </TextBlock>
+                                                <TextBlock Grid.Row="1" Grid.Column="3" FontSize="10.5" FontWeight="SemiBold" Foreground="#D97706" HorizontalAlignment="Right" Margin="0,3,0,0">
+                                                    <Run Text="不可达残差: "/><Run Text="{Binding F3IkResidualMm, StringFormat='{}{0:F1}'}"/><Run Text=" mm"/>
+                                                </TextBlock>
+
+                                                <StackPanel Grid.Row="2" Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,3,0,0">
+                                                    <Ellipse Width="7" Height="7" Fill="#06B6D4" Margin="0,0,5,0"/>
+                                                    <TextBlock Text="实际位置" FontWeight="Bold" Foreground="#0E7490" FontSize="10.5"/>
+                                                </StackPanel>
+                                                <TextBlock Grid.Row="2" Grid.Column="1" FontFamily="Consolas" FontSize="10.5" Foreground="#0F172A" Margin="0,3,0,0">
+                                                    <Run Text="X:"/><Run Text="{Binding F3ActualX, StringFormat='{}{0:F1}'}"/>
+                                                    <Run Text="  Y:"/><Run Text="{Binding F3ActualY, StringFormat='{}{0:F1}'}"/>
+                                                    <Run Text="  Z:"/><Run Text="{Binding F3ActualZ, StringFormat='{}{0:F1}'}"/><Run Text=" mm"/>
+                                                </TextBlock>
+                                                <TextBlock Grid.Row="2" Grid.Column="2" FontFamily="Consolas" FontSize="10" Foreground="#0369A1" Margin="0,3,0,0">
+                                                    <Run Text="J3:"/><Run Text="{Binding F3ActualBendDeg, StringFormat='{}{0:F1}'}"/><Run Text="°"/>
+                                                </TextBlock>
+                                                <TextBlock Grid.Row="2" Grid.Column="3" FontSize="10.5" FontWeight="SemiBold" Foreground="#0284C7" HorizontalAlignment="Right" Margin="0,3,0,0">
+                                                    <Run Text="跟踪误差: "/><Run Text="{Binding F3TrackErrorMm, StringFormat='{}{0:F1}'}"/><Run Text=" mm"/>
+                                                </TextBlock>
+                                            </Grid>
+                                        </Border>
                                     </StackPanel>
                                 </Border>
                             </StackPanel>
                         </ScrollViewer>
 
-                        <!-- 右侧：3D 手势姿态与指尖轨迹监控 -->
+                        <!-- 右侧：3D URDF 手势姿态 + 目标/解算/实际三球对比 + 可达曲面可视化 -->
                         <Border Grid.Column="1" Background="#FFFFFF" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="8" Padding="12">
                             <Grid>
                                 <Grid.RowDefinitions>
                                     <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
                                     <RowDefinition Height="*"/>
                                 </Grid.RowDefinitions>
-                                <DockPanel Grid.Row="0" Margin="0,0,0,8">
-                                    <TextBlock Text="3D 指尖空间姿态监控" FontWeight="Bold" Foreground="{StaticResource TextPrimary}" FontSize="13"/>
-                                    <TextBlock Text="手掌绝对基坐标系" Foreground="{StaticResource TextSecondary}" FontSize="11" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                <DockPanel Grid.Row="0" Margin="0,0,0,6">
+                                    <TextBlock Text="3D URDF 指尖空间三球对比监控" FontWeight="Bold" Foreground="{StaticResource TextPrimary}" FontSize="13"/>
+                                    <TextBlock Text="手掌基座坐标系 (base_link)" Foreground="{StaticResource TextSecondary}" FontSize="10.5" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                                 </DockPanel>
-                                <ctrl:HandVisualControl x:Name="HandVisualCartesian" Grid.Row="1"/>
+
+                                <!-- 3D 叠加图层开关 -->
+                                <WrapPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,8">
+                                    <CheckBox IsChecked="{Binding ShowCartesianMarkers3D, Mode=TwoWay}" Content="对比三球" FontSize="11" Foreground="#334155" Margin="0,0,10,0" VerticalAlignment="Center"/>
+                                    <CheckBox IsChecked="{Binding ShowCartesianErrorLines3D, Mode=TwoWay}" Content="误差连线" FontSize="11" Foreground="#334155" Margin="0,0,10,0" VerticalAlignment="Center"/>
+                                    <CheckBox IsChecked="{Binding ShowWorkspaceSurface3D, Mode=TwoWay}" Content="可达工作空间" FontSize="11" Foreground="#334155" Margin="0,0,10,0" VerticalAlignment="Center"/>
+                                    <CheckBox IsChecked="{Binding ShowBaseAxes3D, Mode=TwoWay}" Content="基座XYZ轴" FontSize="11" Foreground="#334155" VerticalAlignment="Center"/>
+                                </WrapPanel>
+
+                                <ctrl:HandVisualControl x:Name="HandVisualCartesian" Grid.Row="2"/>
                             </Grid>
                         </Border>
                     </Grid>

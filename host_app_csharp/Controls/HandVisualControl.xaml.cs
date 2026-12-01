@@ -37,6 +37,65 @@ public partial class HandVisualControl : UserControl
 
     private bool _is3DInitialized = false;
 
+    // 笛卡尔 3D 可视化叠加状态 (仅在笛卡尔监控页开启)
+    private bool _showCartesianMarkers = false;
+    private bool _showWorkspaceSurface = false;
+    private bool _showBaseAxes = false;
+    private bool _showErrorLines = true;
+
+    // 每个手指 3 颗对比小球 (0:F1右指, 1:F2左指, 2:F3中指)
+    private readonly TranslateTransform3D[] _targetSphereOffsets = new TranslateTransform3D[3];
+    private readonly TranslateTransform3D[] _solvedSphereOffsets = new TranslateTransform3D[3];
+    private readonly TranslateTransform3D[] _actualSphereOffsets = new TranslateTransform3D[3];
+    private readonly ScaleTransform3D[] _fingerMarkerScales = new ScaleTransform3D[3];
+    private bool _markersBuilt = false;
+
+    private double _wsBendMin = -100.0, _wsBendMax = 30.0, _wsWaveMin = -5.0, _wsWaveMax = 90.0;
+    private FingerKinematics.Cartesian3D[]? _lastTargets;
+    private FingerKinematics.Cartesian3D[]? _lastSolved;
+    private FingerKinematics.Cartesian3D[]? _lastActual;
+    private bool[]? _lastEnabled;
+
+    public bool ShowCartesianMarkers
+    {
+        get => _showCartesianMarkers;
+        set
+        {
+            _showCartesianMarkers = value;
+            RefreshCartesianOverlayVisibility();
+        }
+    }
+
+    public bool ShowWorkspaceSurface
+    {
+        get => _showWorkspaceSurface;
+        set
+        {
+            _showWorkspaceSurface = value;
+            RefreshCartesianOverlayVisibility();
+        }
+    }
+
+    public bool ShowBaseAxes
+    {
+        get => _showBaseAxes;
+        set
+        {
+            _showBaseAxes = value;
+            RefreshCartesianOverlayVisibility();
+        }
+    }
+
+    public bool ShowErrorLines
+    {
+        get => _showErrorLines;
+        set
+        {
+            _showErrorLines = value;
+            RefreshCartesianOverlayVisibility();
+        }
+    }
+
     // 严格从 3f-URDF_fixed.urdf 导出的 11 组核心活动指骨装配拓扑结构 (子节点, 父节点, STL零件, 偏移xyz, 旋转轴axis)
     // 过滤掉内部 27 根微型从动闭环推拉杆，保证主骨架在无多体物理约束求解器下 100% 紧密刚性连结、不产生浮动和破面
     private static readonly (string child, string parent, string mesh, double x, double y, double z, double ax, double ay, double az)[] UrdfJointDefs =
@@ -159,6 +218,9 @@ public partial class HandVisualControl : UserControl
 
             // 刷新初始姿态为 0° 平直自然位
             UpdatePosture(new double[] { 0, 0, 0, 0, 0 }, null, null);
+
+            // 初始化笛卡尔 3D 叠加层 (坐标系 / 可达工作空间 / 对比小球)
+            RefreshCartesianOverlayVisibility();
         }
         catch (Exception ex)
         {
@@ -278,6 +340,291 @@ public partial class HandVisualControl : UserControl
         }
 
         TxtSummary.Text = $"J1:{j1:F1}° | J2:{j2:F1}° | J3:{j3:F1}° | J4:{j4:F1}° | J5:{j5:F1}°";
+    }
+
+    /// <summary>
+    /// 更新工作空间采样限位范围并重建 3D 可达曲面
+    /// </summary>
+    public void SetWorkspaceLimits(double bendMinDeg, double bendMaxDeg, double waveMinDeg, double waveMaxDeg)
+    {
+        if (Math.Abs(_wsBendMin - bendMinDeg) < 0.1 &&
+            Math.Abs(_wsBendMax - bendMaxDeg) < 0.1 &&
+            Math.Abs(_wsWaveMin - waveMinDeg) < 0.1 &&
+            Math.Abs(_wsWaveMax - waveMaxDeg) < 0.1)
+        {
+            return;
+        }
+        _wsBendMin = bendMinDeg;
+        _wsBendMax = bendMaxDeg;
+        _wsWaveMin = waveMinDeg;
+        _wsWaveMax = waveMaxDeg;
+
+        if (_showWorkspaceSurface && _is3DInitialized)
+        {
+            BuildWorkspace3D();
+        }
+    }
+
+    /// <summary>
+    /// 更新 3D URDF 场景中的目标位置(红球)、解算位置(黄球)、实际位置(青球)及误差连线
+    /// 所有坐标单位为米 (m)，严格位于手掌基座坐标系 (base_link)
+    /// </summary>
+    public void UpdateCartesianMarkers(
+        FingerKinematics.Cartesian3D[] targets,
+        FingerKinematics.Cartesian3D[] solved,
+        FingerKinematics.Cartesian3D[] actual,
+        bool[] enabled)
+    {
+        if (targets.Length < 3 || solved.Length < 3 || actual.Length < 3 || enabled.Length < 3) return;
+        _lastTargets = (FingerKinematics.Cartesian3D[])targets.Clone();
+        _lastSolved = (FingerKinematics.Cartesian3D[])solved.Clone();
+        _lastActual = (FingerKinematics.Cartesian3D[])actual.Clone();
+        _lastEnabled = (bool[])enabled.Clone();
+
+        if (!_is3DInitialized || !_showCartesianMarkers) return;
+        if (!_markersBuilt) BuildCartesianMarkerSpheres();
+
+        var ptsTargetToSolved = new Point3DCollection();
+        var ptsSolvedToActual = new Point3DCollection();
+
+        for (int i = 0; i < 3; i++)
+        {
+            double s = enabled[i] ? 1.0 : 0.0;
+            _fingerMarkerScales[i].ScaleX = s;
+            _fingerMarkerScales[i].ScaleY = s;
+            _fingerMarkerScales[i].ScaleZ = s;
+
+            _targetSphereOffsets[i].OffsetX = targets[i].X;
+            _targetSphereOffsets[i].OffsetY = targets[i].Y;
+            _targetSphereOffsets[i].OffsetZ = targets[i].Z;
+
+            _solvedSphereOffsets[i].OffsetX = solved[i].X;
+            _solvedSphereOffsets[i].OffsetY = solved[i].Y;
+            _solvedSphereOffsets[i].OffsetZ = solved[i].Z;
+
+            _actualSphereOffsets[i].OffsetX = actual[i].X;
+            _actualSphereOffsets[i].OffsetY = actual[i].Y;
+            _actualSphereOffsets[i].OffsetZ = actual[i].Z;
+
+            if (enabled[i] && _showErrorLines)
+            {
+                var pT = new Point3D(targets[i].X, targets[i].Y, targets[i].Z);
+                var pS = new Point3D(solved[i].X, solved[i].Y, solved[i].Z);
+                var pA = new Point3D(actual[i].X, actual[i].Y, actual[i].Z);
+
+                if ((targets[i] - solved[i]).Length > 0.0005)
+                {
+                    ptsTargetToSolved.Add(pT);
+                    ptsTargetToSolved.Add(pS);
+                }
+                if ((solved[i] - actual[i]).Length > 0.0005)
+                {
+                    ptsSolvedToActual.Add(pS);
+                    ptsSolvedToActual.Add(pA);
+                }
+            }
+        }
+
+        LinesTargetToSolved.Points = ptsTargetToSolved;
+        LinesSolvedToActual.Points = ptsSolvedToActual;
+    }
+
+    private void RefreshCartesianOverlayVisibility()
+    {
+        if (!_is3DInitialized) return;
+
+        // 1. 基座三维坐标系 XYZ
+        if (_showBaseAxes)
+        {
+            if (BaseAxesGroup.Children.Count == 0) BuildBaseAxes3D();
+        }
+        else
+        {
+            BaseAxesGroup.Children.Clear();
+        }
+
+        // 2. 可达工作空间 3D 曲面/曲线
+        if (_showWorkspaceSurface)
+        {
+            if (WorkspaceGroup.Children.Count == 0) BuildWorkspace3D();
+        }
+        else
+        {
+            WorkspaceGroup.Children.Clear();
+        }
+
+        // 3. 目标/解算/实际三球对比标注 + 误差连线
+        if (_showCartesianMarkers)
+        {
+            if (!_markersBuilt) BuildCartesianMarkerSpheres();
+            if (_lastTargets != null && _lastSolved != null && _lastActual != null && _lastEnabled != null)
+            {
+                UpdateCartesianMarkers(_lastTargets, _lastSolved, _lastActual, _lastEnabled);
+            }
+        }
+        else
+        {
+            CartesianMarkersGroup.Children.Clear();
+            _markersBuilt = false;
+            LinesTargetToSolved.Points = null;
+            LinesSolvedToActual.Points = null;
+        }
+
+        CartesianLegendOverlay.Visibility = (_showCartesianMarkers || _showBaseAxes || _showWorkspaceSurface)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    }
+
+    private void BuildBaseAxes3D()
+    {
+        BaseAxesGroup.Children.Clear();
+        var origin = new Point3D(0, 0, 0);
+
+        // 原点白球
+        var mbOrigin = new MeshBuilder(false, false);
+        mbOrigin.AddSphere(origin, 0.0035, 16, 12);
+        var matOrigin = new DiffuseMaterial(new SolidColorBrush(Colors.White));
+        BaseAxesGroup.Children.Add(new GeometryModel3D(mbOrigin.ToMesh(), matOrigin));
+
+        // +X 轴 (红, 指向左指 F2 侧)
+        var mbX = new MeshBuilder(false, false);
+        mbX.AddArrow(origin, new Point3D(0.068, 0, 0), 0.0022, 3.0, 14);
+        var matX = new MaterialGroup();
+        matX.Children.Add(new DiffuseMaterial(new SolidColorBrush(Color.FromRgb(0xEF, 0x44, 0x44))));
+        matX.Children.Add(new EmissiveMaterial(new SolidColorBrush(Color.FromArgb(0x66, 0xEF, 0x44, 0x44))));
+        BaseAxesGroup.Children.Add(new GeometryModel3D(mbX.ToMesh(), matX));
+
+        // +Y 轴 (绿, 指向 F1/F2 双指侧)
+        var mbY = new MeshBuilder(false, false);
+        mbY.AddArrow(origin, new Point3D(0, 0.068, 0), 0.0022, 3.0, 14);
+        var matY = new MaterialGroup();
+        matY.Children.Add(new DiffuseMaterial(new SolidColorBrush(Color.FromRgb(0x22, 0xC5, 0x5E))));
+        matY.Children.Add(new EmissiveMaterial(new SolidColorBrush(Color.FromArgb(0x66, 0x22, 0xC5, 0x5E))));
+        BaseAxesGroup.Children.Add(new GeometryModel3D(mbY.ToMesh(), matY));
+
+        // +Z 轴 (蓝, 竖直向上)
+        var mbZ = new MeshBuilder(false, false);
+        mbZ.AddArrow(origin, new Point3D(0, 0, 0.088), 0.0022, 3.0, 14);
+        var matZ = new MaterialGroup();
+        matZ.Children.Add(new DiffuseMaterial(new SolidColorBrush(Color.FromRgb(0x3B, 0x82, 0xF6))));
+        matZ.Children.Add(new EmissiveMaterial(new SolidColorBrush(Color.FromArgb(0x66, 0x3B, 0x82, 0xF6))));
+        BaseAxesGroup.Children.Add(new GeometryModel3D(mbZ.ToMesh(), matZ));
+    }
+
+    private void BuildWorkspace3D()
+    {
+        WorkspaceGroup.Children.Clear();
+
+        // 1. F1 右指可达 2D 曲面 (半透明翡翠绿)
+        AddSurfaceWorkspaceMesh(
+            FingerKinematics.FingerId.F1_Right,
+            Color.FromArgb(0x4A, 0x10, 0xB9, 0x81));
+
+        // 2. F2 左指可达 2D 曲面 (半透明天蓝)
+        AddSurfaceWorkspaceMesh(
+            FingerKinematics.FingerId.F2_Left,
+            Color.FromArgb(0x4A, 0x3B, 0x82, 0xF6));
+
+        // 3. F3 中指可达 1D 空间弧线 (半透明琥珀橙管状轨迹)
+        var ws3 = FingerKinematics.ComputeFingerWorkspace(
+            FingerKinematics.FingerId.F3_Mid, _wsBendMin, _wsBendMax, 0.0, 0.0, bendSteps: 36, waveSteps: 1);
+        var path3 = new List<Point3D>(ws3.BendSteps);
+        for (int ib = 0; ib < ws3.BendSteps; ib++)
+        {
+            var p = ws3.SamplePoints[ib, 0];
+            path3.Add(new Point3D(p.X, p.Y, p.Z));
+        }
+        var mb3 = new MeshBuilder(false, false);
+        mb3.AddTube(path3, 0.0026, 10, false);
+        var mat3 = new DiffuseMaterial(new SolidColorBrush(Color.FromArgb(0xB8, 0xF5, 0x9E, 0x0B)));
+        var gm3 = new GeometryModel3D(mb3.ToMesh(), mat3) { BackMaterial = mat3 };
+        WorkspaceGroup.Children.Add(gm3);
+    }
+
+    private void AddSurfaceWorkspaceMesh(FingerKinematics.FingerId finger, Color surfaceColor)
+    {
+        var ws = FingerKinematics.ComputeFingerWorkspace(
+            finger, _wsBendMin, _wsBendMax, _wsWaveMin, _wsWaveMax, bendSteps: 22, waveSteps: 16);
+
+        var mb = new MeshBuilder(false, false);
+        for (int ib = 0; ib < ws.BendSteps - 1; ib++)
+        {
+            for (int iw = 0; iw < ws.WaveSteps - 1; iw++)
+            {
+                var p00 = ws.SamplePoints[ib, iw];
+                var p10 = ws.SamplePoints[ib + 1, iw];
+                var p11 = ws.SamplePoints[ib + 1, iw + 1];
+                var p01 = ws.SamplePoints[ib, iw + 1];
+
+                mb.AddQuad(
+                    new Point3D(p00.X, p00.Y, p00.Z),
+                    new Point3D(p10.X, p10.Y, p10.Z),
+                    new Point3D(p11.X, p11.Y, p11.Z),
+                    new Point3D(p01.X, p01.Y, p01.Z));
+            }
+        }
+
+        var mat = new DiffuseMaterial(new SolidColorBrush(surfaceColor));
+        var gm = new GeometryModel3D(mb.ToMesh(), mat) { BackMaterial = mat };
+        WorkspaceGroup.Children.Add(gm);
+    }
+
+    private void BuildCartesianMarkerSpheres()
+    {
+        CartesianMarkersGroup.Children.Clear();
+
+        var targetMesh = CreateSphereMesh(0.0040); // 目标红球 (r=4.0mm)
+        var solvedMesh = CreateSphereMesh(0.0033); // 解算黄球 (r=3.3mm)
+        var actualMesh = CreateSphereMesh(0.0028); // 实际青球 (r=2.8mm)
+
+        var matTarget = CreateGlowingMaterial(Color.FromRgb(0xEF, 0x44, 0x44));
+        var matSolved = CreateGlowingMaterial(Color.FromRgb(0xFA, 0xCC, 0x15));
+        var matActual = CreateGlowingMaterial(Color.FromRgb(0x06, 0xB6, 0xD4));
+
+        for (int i = 0; i < 3; i++)
+        {
+            var scale = new ScaleTransform3D(1, 1, 1);
+            _fingerMarkerScales[i] = scale;
+
+            _targetSphereOffsets[i] = new TranslateTransform3D();
+            _solvedSphereOffsets[i] = new TranslateTransform3D();
+            _actualSphereOffsets[i] = new TranslateTransform3D();
+
+            CartesianMarkersGroup.Children.Add(CreateMarkerModel(targetMesh, matTarget, scale, _targetSphereOffsets[i]));
+            CartesianMarkersGroup.Children.Add(CreateMarkerModel(solvedMesh, matSolved, scale, _solvedSphereOffsets[i]));
+            CartesianMarkersGroup.Children.Add(CreateMarkerModel(actualMesh, matActual, scale, _actualSphereOffsets[i]));
+        }
+
+        _markersBuilt = true;
+    }
+
+    private static MeshGeometry3D CreateSphereMesh(double radius)
+    {
+        var mb = new MeshBuilder(false, false);
+        mb.AddSphere(new Point3D(0, 0, 0), radius, 18, 12);
+        var mesh = mb.ToMesh();
+        mesh.Freeze();
+        return mesh;
+    }
+
+    private static Material CreateGlowingMaterial(Color c)
+    {
+        var mg = new MaterialGroup();
+        mg.Children.Add(new DiffuseMaterial(new SolidColorBrush(c)));
+        mg.Children.Add(new EmissiveMaterial(new SolidColorBrush(Color.FromArgb(0x70, c.R, c.G, c.B))));
+        return mg;
+    }
+
+    private static GeometryModel3D CreateMarkerModel(MeshGeometry3D mesh, Material mat, ScaleTransform3D scale, TranslateTransform3D offset)
+    {
+        var tg = new Transform3DGroup();
+        tg.Children.Add(scale);
+        tg.Children.Add(offset);
+        return new GeometryModel3D(mesh, mat)
+        {
+            BackMaterial = mat,
+            Transform = tg
+        };
     }
 
     private void ApplyForceVisual(double forceN, bool isContact, short s1, short s2, int base1, int base2,
