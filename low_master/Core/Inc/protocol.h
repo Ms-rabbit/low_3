@@ -81,6 +81,26 @@ extern "C" {
 #define PARAM_ID_FILTER_EKF_Q       0x53 /* TinyEKF 过程噪声协方差 Q (0.001, 默认 50) */
 #define PARAM_ID_FILTER_EKF_R       0x54 /* TinyEKF 测量噪声协方差 R (0.01, 默认 1012) */
 
+/* 统一单固件弯指 BoardParam 透传配置 (0x60 ~ 0x6C) */
+#define PARAM_ID_BEND_CFG_TARGET_NODE  0x60 /* 选择目标弯指节点 (1/2/3)，写入时自动触发 CAN subcmd=0x05 查询 */
+#define PARAM_ID_BEND_CFG_NEW_CAN_ID   0x61 /* 写入目标弯指的新 CAN ID (1~31) */
+#define PARAM_ID_BEND_CFG_PHI_E_OFFSET 0x62 /* 读写目标弯指 TMC6460 PHI_E_OFFSET */
+#define PARAM_ID_BEND_CFG_FLUX_P       0x63 /* 读写目标弯指 FLUX_P */
+#define PARAM_ID_BEND_CFG_FLUX_I       0x64 /* 读写目标弯指 FLUX_I */
+#define PARAM_ID_BEND_CFG_TORQUE_P     0x65 /* 读写目标弯指 TORQUE_P */
+#define PARAM_ID_BEND_CFG_TORQUE_I     0x66 /* 读写目标弯指 TORQUE_I */
+#define PARAM_ID_BEND_CFG_STRAIN_R     0x67 /* 读写目标弯指应变片 tune_r (IEEE-754 float bits) */
+#define PARAM_ID_BEND_CFG_STRAIN_R1    0x68 /* 读写目标弯指应变片 tune_r1 (IEEE-754 float bits) */
+#define PARAM_ID_BEND_CFG_STRAIN_R2    0x69 /* 读写目标弯指应变片 tune_r2 (IEEE-754 float bits) */
+#define PARAM_ID_BEND_CFG_LOAD_PRESET  0x6A /* 向目标弯指一键载入内置 b0-2 预设 (1/2/3) */
+#define PARAM_ID_BEND_CFG_SAVE_REBOOT  0x6B /* 向目标弯指发送固化到 Flash 第 63 页并可选重启 (val=1强制重启) */
+#define PARAM_ID_BEND_CFG_STATUS       0x6C /* 只读：Bit0=cache_valid, Bit1=from_flash, Bit2=dirty_reboot, Bits8..15=can_id */
+#define PARAM_ID_BEND_UID_SCAN         0x6D /* 写: 清空并扫描未配置(ID=31)芯片UID; 读: 返回已发现数量 (0~6) */
+#define PARAM_ID_BEND_UID_SELECT_IDX   0x6E /* 写: Bit7=1仅切换读索引(0x80|idx); Bit7=0下发CAN 0x07锁定该UID芯片 */
+#define PARAM_ID_BEND_UID_WORD0        0x6F /* 只读: 当前索引芯片的 96-bit UID Word0 */
+#define PARAM_ID_BEND_UID_WORD1        0x70 /* 只读: 当前索引芯片的 96-bit UID Word1 */
+#define PARAM_ID_BEND_UID_WORD2        0x71 /* 只读: 当前索引芯片的 96-bit UID Word2 */
+
 #define PARAM_ID_RESTORE_DEFAULT    0xF0 /* 恢复出厂设置 */
 #define PARAM_ID_SAVE_TO_FLASH      0xFF /* 参数固化保存至片上 Flash */
 #define PARAM_ID_SAVE_TO_FLASH      0xFF /* 参数固化保存 */

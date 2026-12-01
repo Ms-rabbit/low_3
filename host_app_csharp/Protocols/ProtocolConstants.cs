@@ -104,6 +104,25 @@ public static class ProtocolConstants
     public const byte ParamIdFilterAlphaTemp   = 0x52; // 温度滤波系数 Alpha (0.01, 默认 15)
     public const byte ParamIdFilterEkfQ        = 0x53; // TinyEKF 过程噪声协方差 Q (0.001, 默认 50)
     public const byte ParamIdFilterEkfR        = 0x54; // TinyEKF 测量噪声协方差 R (0.01, 默认 1012)
+    // 统一单固件弯指 BoardParam 透传配置 (0x60 ~ 0x6C)
+    public const byte ParamIdBendCfgTargetNode = 0x60; // 选择目标弯指节点 (1/2/3)，写入时触发 CAN 查询
+    public const byte ParamIdBendCfgNewCanId   = 0x61; // 目标弯指新 CAN ID (1~31)
+    public const byte ParamIdBendCfgPhiEOffset = 0x62; // 目标弯指 TMC6460 PHI_E_OFFSET
+    public const byte ParamIdBendCfgFluxP      = 0x63; // 目标弯指 FLUX_P
+    public const byte ParamIdBendCfgFluxI      = 0x64; // 目标弯指 FLUX_I
+    public const byte ParamIdBendCfgTorqueP    = 0x65; // 目标弯指 TORQUE_P
+    public const byte ParamIdBendCfgTorqueI    = 0x66; // 目标弯指 TORQUE_I
+    public const byte ParamIdBendCfgStrainR    = 0x67; // 目标弯指应变片 tune_r (float bits)
+    public const byte ParamIdBendCfgStrainR1   = 0x68; // 目标弯指应变片 tune_r1 (float bits)
+    public const byte ParamIdBendCfgStrainR2   = 0x69; // 目标弯指应变片 tune_r2 (float bits)
+    public const byte ParamIdBendCfgLoadPreset = 0x6A; // 一键载入内置 b0-2 预设 (1/2/3)
+    public const byte ParamIdBendCfgSaveReboot = 0x6B; // 固化至弯指 Flash 第63页并重启
+    public const byte ParamIdBendCfgStatus     = 0x6C; // 回读状态 (Bit0:valid, Bit1:flash, Bit2:dirty, Bits8..15:canId)
+    public const byte ParamIdBendUidScan       = 0x6D; // 写: 扫描未配置(ID=31)芯片UID; 读: 返回发现数量
+    public const byte ParamIdBendUidSelectIdx  = 0x6E; // 写: Bit7=1仅读索引; Bit7=0下发CAN 0x07按UID锁定该芯片
+    public const byte ParamIdBendUidWord0      = 0x6F; // 只读: 当前索引芯片 96-bit UID Word0
+    public const byte ParamIdBendUidWord1      = 0x70; // 只读: 当前索引芯片 96-bit UID Word1
+    public const byte ParamIdBendUidWord2      = 0x71; // 只读: 当前索引芯片 96-bit UID Word2
     public const byte ParamIdRestoreDefault    = 0xF0; // 恢复出厂设置
     public const byte ParamIdSaveToFlash       = 0xFF; // 将当前所有配置与标定参数固化至 Flash
 

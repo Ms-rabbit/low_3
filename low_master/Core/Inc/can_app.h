@@ -127,6 +127,38 @@ typedef struct {
 #define MAX_WAVE_NODES 5
 #define MAX_BEND_NODES 5
 
+/* 弯指统一单固件 BoardParam 节点缓存 (对应 CAN subcmd=0x05 回报) */
+typedef struct {
+    uint8_t  valid;
+    uint8_t  can_device_id;
+    uint8_t  loaded_from_flash;
+    uint8_t  dirty_reboot;
+    uint16_t kth7823_offset;
+    uint16_t flux_p;
+    uint16_t flux_i;
+    uint16_t torque_p;
+    uint16_t torque_i;
+    int32_t  phi_e_offset;
+    float    strain_r;
+    float    strain_r1;
+    float    strain_r2;
+    uint32_t crc32;
+} BendBoardParamCache_t;
+
+#define BEND_UNCONFIGURED_NODE_ID  31U  /* 0x1F: 未配置空白新板默认临时 ID */
+/* 索引 0/1/2 对应 J1/J2/J3，索引 3 对应未配置新板 (ID=31) */
+extern BendBoardParamCache_t g_bend_board_params[4];
+
+/* 未配置新板 (ID=31) 96-bit UID 发现列表 (支持同板多颗空白芯片并存) */
+#define MAX_DISCOVERED_UIDS 6U
+typedef struct {
+    uint32_t uid[3];
+    uint8_t  can_id;
+    uint8_t  loaded_from_flash;
+} DiscoveredUidEntry_t;
+
+extern DiscoveredUidEntry_t g_discovered_uids[MAX_DISCOVERED_UIDS];
+extern volatile uint8_t     g_discovered_uid_count;
 extern WaveNode_t g_WaveNodes[MAX_WAVE_NODES];
 extern BendNode_t g_BendNodes[MAX_BEND_NODES];
 extern FDCAN_HandleTypeDef hfdcan2; // 假设使用 hfdcan2 与下位机通信
@@ -149,6 +181,13 @@ void CAN_Send_Error_Code(uint8_t node_id, uint16_t error_code, uint8_t fault_lev
 void CAN_Send_Fault_Snapshot(uint8_t node_id, const Fault_Snapshot_Log_t *snap);
 void CAN_Send_MultiFault_List(uint8_t node_id);
 void CAN_Query_Node_Fault(uint8_t node_id, uint8_t msg_type);
+
+/* --- 新增: 弯指统一单固件 BoardParam 点对点 CAN 透传读写接口 --- */
+void CAN_SendNodeParamSync(uint8_t target_node, uint8_t param_id, int32_t param_val);
+void CAN_SendNodeSaveToFlash(uint8_t target_node, uint8_t force_reboot);
+void CAN_SendBoardParamQuery(uint8_t target_node);
+void CAN_SendUidScan(void);
+void CAN_SendUidSelect(const uint32_t uid[3]);
 #ifdef __cplusplus
 }
 #endif

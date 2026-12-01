@@ -8,6 +8,9 @@
 extern uint16_t g_hall_zero_offset[5];
 
 // 存储节点的全局数组
+BendBoardParamCache_t g_bend_board_params[4] = {0};
+DiscoveredUidEntry_t  g_discovered_uids[MAX_DISCOVERED_UIDS] = {0};
+volatile uint8_t      g_discovered_uid_count = 0U;
 WaveNode_t g_WaveNodes[MAX_WAVE_NODES];
 BendNode_t g_BendNodes[MAX_BEND_NODES];
 NodeVersionInfo_t g_node_version_table[6] = {0};
@@ -103,6 +106,50 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
 
                         /* 关键修复：主动向上位机推送最新的真实版本与 UID */
                         g_version_push_pending_mask |= (1U << node_id);
+                    }
+                    else if (subcmd == 0x05 && ((node_id >= 1 && node_id <= 3) || node_id == BEND_UNCONFIGURED_NODE_ID))
+                    {
+                        uint8_t cache_idx = (node_id == BEND_UNCONFIGURED_NODE_ID) ? 3U : (uint8_t)(node_id - 1U);
+                        BendBoardParamCache_t *c = &g_bend_board_params[cache_idx];
+                        c->valid             = 1U;
+                        c->can_device_id     = RxData[1];
+                        c->loaded_from_flash = RxData[2];
+                        c->dirty_reboot      = RxData[3];
+                        memcpy(&c->kth7823_offset, &RxData[4],  2);
+                        memcpy(&c->flux_p,         &RxData[6],  2);
+                        memcpy(&c->flux_i,         &RxData[8],  2);
+                        memcpy(&c->torque_p,       &RxData[10], 2);
+                        memcpy(&c->torque_i,       &RxData[12], 2);
+                        memcpy(&c->phi_e_offset,   &RxData[14], 4);
+                        memcpy(&c->strain_r,       &RxData[18], 4);
+                        memcpy(&c->strain_r1,      &RxData[22], 4);
+                        memcpy(&c->strain_r2,      &RxData[26], 4);
+                        memcpy(&c->crc32,          &RxData[30], 4);
+                    }
+                    else if (subcmd == 0x06 && ((node_id >= 1 && node_id <= 3) || node_id == BEND_UNCONFIGURED_NODE_ID))
+                    {
+                        uint32_t u0 = 0U, u1 = 0U, u2 = 0U;
+                        memcpy(&u0, &RxData[4],  4);
+                        memcpy(&u1, &RxData[8],  4);
+                        memcpy(&u2, &RxData[12], 4);
+                        uint8_t exists = 0U;
+                        for (uint8_t k = 0U; k < g_discovered_uid_count && k < MAX_DISCOVERED_UIDS; k++) {
+                            if (g_discovered_uids[k].uid[0] == u0 &&
+                                g_discovered_uids[k].uid[1] == u1 &&
+                                g_discovered_uids[k].uid[2] == u2) {
+                                exists = 1U;
+                                break;
+                            }
+                        }
+                        if (!exists && g_discovered_uid_count < MAX_DISCOVERED_UIDS) {
+                            uint8_t idx = g_discovered_uid_count;
+                            g_discovered_uids[idx].uid[0] = u0;
+                            g_discovered_uids[idx].uid[1] = u1;
+                            g_discovered_uids[idx].uid[2] = u2;
+                            g_discovered_uids[idx].can_id = RxData[1];
+                            g_discovered_uids[idx].loaded_from_flash = RxData[2];
+                            g_discovered_uid_count = idx + 1U;
+                        }
                     }
                 }
                 // =================================================================
@@ -786,6 +833,118 @@ void CAN_BroadcastSaveToFlash(void)
     TxHeader.IdType = FDCAN_STANDARD_ID;
     TxHeader.TxFrameType = FDCAN_DATA_FRAME;
     TxHeader.DataLength = FDCAN_DLC_BYTES_1;
+    TxHeader.ErrorStateIndicator = FDCAN_ESI_ACTIVE;
+    TxHeader.BitRateSwitch = FDCAN_BRS_ON;
+    TxHeader.FDFormat = FDCAN_FD_CAN;
+    TxHeader.TxEventFifoControl = FDCAN_NO_TX_EVENTS;
+    TxHeader.MessageMarker = 0;
+
+    uint32_t wait_count = FDCAN_TX_WAIT_TIMEOUT;
+    while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan2) == 0) && (--wait_count > 0)) { __NOP(); }
+    HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan2, &TxHeader, TxData);
+}
+
+void CAN_SendNodeParamSync(uint8_t target_node, uint8_t param_id, int32_t param_val)
+{
+    FDCAN_TxHeaderTypeDef TxHeader;
+    uint8_t TxData[6];
+    TxData[0] = 0x02; /* SUBCMD_PARAM_WRITE */
+    TxData[1] = param_id;
+    TxData[2] = (uint8_t)(param_val & 0xFF);
+    TxData[3] = (uint8_t)((param_val >> 8) & 0xFF);
+    TxData[4] = (uint8_t)((param_val >> 16) & 0xFF);
+    TxData[5] = (uint8_t)((param_val >> 24) & 0xFF);
+
+    TxHeader.Identifier = MAKE_CAN_ID(CAN_DIR_HOST_TO_BOARD, MSG_TYPE_VERSION_PARAM, 0, 0, target_node);
+    TxHeader.IdType = FDCAN_STANDARD_ID;
+    TxHeader.TxFrameType = FDCAN_DATA_FRAME;
+    TxHeader.DataLength = FDCAN_DLC_BYTES_6;
+    TxHeader.ErrorStateIndicator = FDCAN_ESI_ACTIVE;
+    TxHeader.BitRateSwitch = FDCAN_BRS_ON;
+    TxHeader.FDFormat = FDCAN_FD_CAN;
+    TxHeader.TxEventFifoControl = FDCAN_NO_TX_EVENTS;
+    TxHeader.MessageMarker = 0;
+
+    uint32_t wait_count = FDCAN_TX_WAIT_TIMEOUT;
+    while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan2) == 0) && (--wait_count > 0)) { __NOP(); }
+    HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan2, &TxHeader, TxData);
+}
+
+void CAN_SendNodeSaveToFlash(uint8_t target_node, uint8_t force_reboot)
+{
+    FDCAN_TxHeaderTypeDef TxHeader;
+    uint8_t TxData[2];
+    TxData[0] = 0x03; /* SUBCMD_SAVE_FLASH */
+    TxData[1] = force_reboot ? 0x01U : 0x00U;
+
+    TxHeader.Identifier = MAKE_CAN_ID(CAN_DIR_HOST_TO_BOARD, MSG_TYPE_VERSION_PARAM, 0, 0, target_node);
+    TxHeader.IdType = FDCAN_STANDARD_ID;
+    TxHeader.TxFrameType = FDCAN_DATA_FRAME;
+    TxHeader.DataLength = FDCAN_DLC_BYTES_2;
+    TxHeader.ErrorStateIndicator = FDCAN_ESI_ACTIVE;
+    TxHeader.BitRateSwitch = FDCAN_BRS_ON;
+    TxHeader.FDFormat = FDCAN_FD_CAN;
+    TxHeader.TxEventFifoControl = FDCAN_NO_TX_EVENTS;
+    TxHeader.MessageMarker = 0;
+
+    uint32_t wait_count = FDCAN_TX_WAIT_TIMEOUT;
+    while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan2) == 0) && (--wait_count > 0)) { __NOP(); }
+    HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan2, &TxHeader, TxData);
+}
+
+void CAN_SendBoardParamQuery(uint8_t target_node)
+{
+    FDCAN_TxHeaderTypeDef TxHeader;
+    uint8_t TxData[1] = {0x05}; /* SUBCMD_BOARD_PARAM_QUERY */
+
+    TxHeader.Identifier = MAKE_CAN_ID(CAN_DIR_HOST_TO_BOARD, MSG_TYPE_VERSION_PARAM, 0, 0, target_node);
+    TxHeader.IdType = FDCAN_STANDARD_ID;
+    TxHeader.TxFrameType = FDCAN_DATA_FRAME;
+    TxHeader.DataLength = FDCAN_DLC_BYTES_1;
+    TxHeader.ErrorStateIndicator = FDCAN_ESI_ACTIVE;
+    TxHeader.BitRateSwitch = FDCAN_BRS_ON;
+    TxHeader.FDFormat = FDCAN_FD_CAN;
+    TxHeader.TxEventFifoControl = FDCAN_NO_TX_EVENTS;
+    TxHeader.MessageMarker = 0;
+
+    uint32_t wait_count = FDCAN_TX_WAIT_TIMEOUT;
+    while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan2) == 0) && (--wait_count > 0)) { __NOP(); }
+    HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan2, &TxHeader, TxData);
+}
+
+void CAN_SendUidScan(void)
+{
+    FDCAN_TxHeaderTypeDef TxHeader;
+    uint8_t TxData[1] = {0x06}; /* SUBCMD_UID_SCAN (广播至 DevID=0，扫描所有弯指芯片含已配置/撞号/ID=31) */
+
+    TxHeader.Identifier = MAKE_CAN_ID(CAN_DIR_HOST_TO_BOARD, MSG_TYPE_VERSION_PARAM, 0, 0, 0);
+    TxHeader.IdType = FDCAN_STANDARD_ID;
+    TxHeader.TxFrameType = FDCAN_DATA_FRAME;
+    TxHeader.DataLength = FDCAN_DLC_BYTES_1;
+    TxHeader.ErrorStateIndicator = FDCAN_ESI_ACTIVE;
+    TxHeader.BitRateSwitch = FDCAN_BRS_ON;
+    TxHeader.FDFormat = FDCAN_FD_CAN;
+    TxHeader.TxEventFifoControl = FDCAN_NO_TX_EVENTS;
+    TxHeader.MessageMarker = 0;
+
+    uint32_t wait_count = FDCAN_TX_WAIT_TIMEOUT;
+    while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan2) == 0) && (--wait_count > 0)) { __NOP(); }
+    HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan2, &TxHeader, TxData);
+}
+
+void CAN_SendUidSelect(const uint32_t uid[3])
+{
+    FDCAN_TxHeaderTypeDef TxHeader;
+    uint8_t TxData[16] = {0};
+    TxData[0] = 0x07U; /* SUBCMD_UID_SELECT (广播至 DevID=0，按 96-bit UID 精确锁定唯一芯片) */
+    memcpy(&TxData[4],  &uid[0], 4);
+    memcpy(&TxData[8],  &uid[1], 4);
+    memcpy(&TxData[12], &uid[2], 4);
+
+    TxHeader.Identifier = MAKE_CAN_ID(CAN_DIR_HOST_TO_BOARD, MSG_TYPE_VERSION_PARAM, 0, 0, 0);
+    TxHeader.IdType = FDCAN_STANDARD_ID;
+    TxHeader.TxFrameType = FDCAN_DATA_FRAME;
+    TxHeader.DataLength = FDCAN_DLC_BYTES_16;
     TxHeader.ErrorStateIndicator = FDCAN_ESI_ACTIVE;
     TxHeader.BitRateSwitch = FDCAN_BRS_ON;
     TxHeader.FDFormat = FDCAN_FD_CAN;

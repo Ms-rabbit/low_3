@@ -1,4 +1,6 @@
 #include "protocol.h"
+uint8_t g_bend_cfg_target_node = 1U;
+static uint8_t g_selected_uid_idx = 0U;
 #include "admittance.h"
 #include "string.h"
 #include "main.h"
@@ -801,6 +803,61 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
                     case PARAM_ID_FILTER_EKF_R:
                         /* 应变片 EKF Q/R 固定使用下位机固件实测常量，无需上位机写入 */
                         break;
+                    /* ===== 弯指统一单固件 BoardParam 点对点透传写 (0x60 ~ 0x6B) ===== */
+                    case PARAM_ID_BEND_CFG_TARGET_NODE: {
+                        if ((p->param_val >= 1 && p->param_val <= 3) || p->param_val == BEND_UNCONFIGURED_NODE_ID) {
+                            g_bend_cfg_target_node = (uint8_t)p->param_val;
+                            uint8_t cache_idx = (g_bend_cfg_target_node == BEND_UNCONFIGURED_NODE_ID) ? 3U : (uint8_t)(g_bend_cfg_target_node - 1U);
+                            g_bend_board_params[cache_idx].valid = 0U;
+                            CAN_SendBoardParamQuery(g_bend_cfg_target_node);
+                        } else {
+                            ack.status = 2; /* 参数超限 */
+                        }
+                        break;
+                    }
+                    case PARAM_ID_BEND_CFG_NEW_CAN_ID:
+                    case PARAM_ID_BEND_CFG_PHI_E_OFFSET:
+                    case PARAM_ID_BEND_CFG_FLUX_P:
+                    case PARAM_ID_BEND_CFG_FLUX_I:
+                    case PARAM_ID_BEND_CFG_TORQUE_P:
+                    case PARAM_ID_BEND_CFG_TORQUE_I:
+                    case PARAM_ID_BEND_CFG_STRAIN_R:
+                    case PARAM_ID_BEND_CFG_STRAIN_R1:
+                    case PARAM_ID_BEND_CFG_STRAIN_R2:
+                    case PARAM_ID_BEND_CFG_LOAD_PRESET: {
+                        uint8_t can_pid = (uint8_t)(0x60U + (p->param_id - PARAM_ID_BEND_CFG_NEW_CAN_ID));
+                        CAN_SendNodeParamSync(g_bend_cfg_target_node, can_pid, p->param_val);
+                        break;
+                    }
+                    case PARAM_ID_BEND_CFG_SAVE_REBOOT: {
+                        CAN_SendNodeSaveToFlash(g_bend_cfg_target_node, (p->param_val != 0) ? 1U : 0U);
+                        break;
+                    }
+                    case PARAM_ID_BEND_UID_SCAN: {
+                        g_discovered_uid_count = 0U;
+                        memset(g_discovered_uids, 0, sizeof(g_discovered_uids));
+                        CAN_SendUidScan();
+                        break;
+                    }
+                    case PARAM_ID_BEND_UID_SELECT_IDX: {
+                        uint8_t read_only = ((uint32_t)p->param_val & 0x80U) ? 1U : 0U;
+                        uint8_t idx = (uint8_t)((uint32_t)p->param_val & 0x7FU);
+                        if (idx < g_discovered_uid_count && idx < MAX_DISCOVERED_UIDS) {
+                            g_selected_uid_idx = idx;
+                            if (!read_only) {
+                                uint8_t cid = g_discovered_uids[idx].can_id;
+                                if ((cid >= 1 && cid <= 3) || cid == BEND_UNCONFIGURED_NODE_ID) {
+                                    g_bend_cfg_target_node = cid;
+                                    uint8_t cidx = (cid == BEND_UNCONFIGURED_NODE_ID) ? 3U : (uint8_t)(cid - 1U);
+                                    g_bend_board_params[cidx].valid = 0U;
+                                }
+                                CAN_SendUidSelect(g_discovered_uids[idx].uid);
+                            }
+                        } else {
+                            ack.status = 2;
+                        }
+                        break;
+                    }
                     case PARAM_ID_RESTORE_DEFAULT:
                         FlashStorage_RestoreDefault();
                         SensorConv_UpdateConfig();
@@ -935,6 +992,66 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
                         break;
                     case PARAM_ID_FILTER_EKF_R:
                         ack.param_val = g_filter_ekf_r;
+                        break;
+                    /* ===== 弯指统一单固件 BoardParam 缓存回读 (0x60 ~ 0x6C) ===== */
+                    case PARAM_ID_BEND_CFG_TARGET_NODE:
+                        ack.param_val = g_bend_cfg_target_node;
+                        break;
+                    case PARAM_ID_BEND_CFG_NEW_CAN_ID:
+                    case PARAM_ID_BEND_CFG_PHI_E_OFFSET:
+                    case PARAM_ID_BEND_CFG_FLUX_P:
+                    case PARAM_ID_BEND_CFG_FLUX_I:
+                    case PARAM_ID_BEND_CFG_TORQUE_P:
+                    case PARAM_ID_BEND_CFG_TORQUE_I:
+                    case PARAM_ID_BEND_CFG_STRAIN_R:
+                    case PARAM_ID_BEND_CFG_STRAIN_R1:
+                    case PARAM_ID_BEND_CFG_STRAIN_R2:
+                    case PARAM_ID_BEND_CFG_STATUS: {
+                        uint8_t idx = (g_bend_cfg_target_node == BEND_UNCONFIGURED_NODE_ID) ? 3U
+                                      : ((g_bend_cfg_target_node >= 1 && g_bend_cfg_target_node <= 3)
+                                         ? (uint8_t)(g_bend_cfg_target_node - 1U) : 0U);
+                        const BendBoardParamCache_t *c = &g_bend_board_params[idx];
+                        switch (p->param_id) {
+                            case PARAM_ID_BEND_CFG_NEW_CAN_ID:   ack.param_val = c->can_device_id; break;
+                            case PARAM_ID_BEND_CFG_PHI_E_OFFSET: ack.param_val = c->phi_e_offset;  break;
+                            case PARAM_ID_BEND_CFG_FLUX_P:       ack.param_val = c->flux_p;        break;
+                            case PARAM_ID_BEND_CFG_FLUX_I:       ack.param_val = c->flux_i;        break;
+                            case PARAM_ID_BEND_CFG_TORQUE_P:     ack.param_val = c->torque_p;      break;
+                            case PARAM_ID_BEND_CFG_TORQUE_I:     ack.param_val = c->torque_i;      break;
+                            case PARAM_ID_BEND_CFG_STRAIN_R:     memcpy(&ack.param_val, &c->strain_r,  4); break;
+                            case PARAM_ID_BEND_CFG_STRAIN_R1:    memcpy(&ack.param_val, &c->strain_r1, 4); break;
+                            case PARAM_ID_BEND_CFG_STRAIN_R2:    memcpy(&ack.param_val, &c->strain_r2, 4); break;
+                            case PARAM_ID_BEND_CFG_STATUS:
+                                ack.param_val = (int32_t)(
+                                    (c->valid ? 0x01U : 0x00U) |
+                                    (c->loaded_from_flash ? 0x02U : 0x00U) |
+                                    (c->dirty_reboot ? 0x04U : 0x00U) |
+                                    ((uint32_t)c->can_device_id << 8));
+                                break;
+                            default: break;
+                        }
+                        break;
+                    }
+                    case PARAM_ID_BEND_UID_SCAN:
+                        ack.param_val = g_discovered_uid_count;
+                        break;
+                    case PARAM_ID_BEND_UID_SELECT_IDX: {
+                        uint8_t cid = (g_selected_uid_idx < g_discovered_uid_count)
+                                      ? g_discovered_uids[g_selected_uid_idx].can_id : 0U;
+                        ack.param_val = (int32_t)(((uint32_t)cid << 8) | (uint32_t)g_selected_uid_idx);
+                        break;
+                    }
+                    case PARAM_ID_BEND_UID_WORD0:
+                        ack.param_val = (g_selected_uid_idx < g_discovered_uid_count)
+                                        ? (int32_t)g_discovered_uids[g_selected_uid_idx].uid[0] : 0;
+                        break;
+                    case PARAM_ID_BEND_UID_WORD1:
+                        ack.param_val = (g_selected_uid_idx < g_discovered_uid_count)
+                                        ? (int32_t)g_discovered_uids[g_selected_uid_idx].uid[1] : 0;
+                        break;
+                    case PARAM_ID_BEND_UID_WORD2:
+                        ack.param_val = (g_selected_uid_idx < g_discovered_uid_count)
+                                        ? (int32_t)g_discovered_uids[g_selected_uid_idx].uid[2] : 0;
                         break;
                     default:
                         ack.param_val = 0;

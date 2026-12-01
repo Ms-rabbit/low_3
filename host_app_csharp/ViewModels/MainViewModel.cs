@@ -5191,6 +5191,28 @@ public partial class MainViewModel : ObservableObject, IDisposable
     // 样机全手各节点版本看板 (主控板 + 5 指节节点)
     public ObservableCollection<NodeVersionItemModel> DeviceNodesVersionList { get; } = new();
 
+    // 5. 弯指单板参数配置与 Flash 固化 (统一单固件 BoardParam, 通过 low_master CAN-FD 透传)
+    [ObservableProperty] private int _bendCfgTargetNodeIndex = 3; // 0: J1(ID=1), 1: J2(ID=2), 2: J3(ID=3), 3: 新板未配置(ID=31)
+    private int GetBendCfgTargetNodeId() => BendCfgTargetNodeIndex switch { 0 => 1, 1 => 2, 2 => 3, _ => 31 };
+    private string GetBendCfgTargetLabel() => BendCfgTargetNodeIndex switch { 0 => "J1(ID=1)", 1 => "J2(ID=2)", 2 => "J3(ID=3)", _ => "新板未配置(ID=31)" };
+    [ObservableProperty] private int _bendCfgNewCanId = 1;
+    [ObservableProperty] private int _bendCfgPhiEOffset = 22500;
+    [ObservableProperty] private int _bendCfgFluxP = 689;
+    [ObservableProperty] private int _bendCfgFluxI = 64;
+    [ObservableProperty] private int _bendCfgTorqueP = 689;
+    [ObservableProperty] private int _bendCfgTorqueI = 64;
+    [ObservableProperty] private float _bendCfgStrainR = 29.77f;
+    [ObservableProperty] private float _bendCfgStrainR1 = 29.77f;
+    [ObservableProperty] private float _bendCfgStrainR2 = 43.09f;
+    [ObservableProperty] private string _bendCfgStatusText = "未读取 (多颗空白芯片同时上电时，请先点“扫描未配置UID”)";
+
+    // 方案 B: 基于 STM32 96-bit 硬件唯一 UID 的多空白芯片错峰扫描与点对点认领
+    public ObservableCollection<string> DiscoveredBendUids { get; } = new();
+    [ObservableProperty] private int _selectedDiscoveredUidIndex = -1;
+    private int _uidScanCountAck = 0;
+    private uint _uidTmpW0 = 0, _uidTmpW1 = 0, _uidTmpW2 = 0;
+    private int  _uidTmpCanId = 0;
+
     // 1. 运动参数 (Motion Parameters)
     [ObservableProperty] private int _bendLimitMin = -10000;      // 弯曲关节最小限位 (-100.00°)
     [ObservableProperty] private int _bendLimitMax = 3000;        // 弯曲关节最大限位 (30.00°)
@@ -5916,6 +5938,169 @@ public partial class MainViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
+    private async Task ScanUnconfiguredBendUids()
+    {
+        DiscoveredBendUids.Clear();
+        SelectedDiscoveredUidIndex = -1;
+        _uidScanCountAck = 0;
+        BendCfgStatusText = "正在全总线错峰扫描所有弯指芯片 96-bit UID (含 ID=1/2/3/31 及撞号芯片)...";
+
+        _worker.PostParamWrite(ProtocolConstants.ParamIdBendUidScan, 0);
+        // 等待 40Hz USB 发包 + 5~49ms 从机错峰上报
+        await Task.Delay(280);
+
+        _worker.PostParamRead(ProtocolConstants.ParamIdBendUidScan);
+        await Task.Delay(120);
+
+        int count = Math.Clamp(_uidScanCountAck, 0, 6);
+        if (count == 0)
+        {
+            BendCfgStatusText = "未扫描到任何弯指芯片 (请确认弯指芯片与主控已烧录最新固件并上电)";
+            AddLog("WARN", "UID扫描", BendCfgStatusText);
+            return;
+        }
+
+        for (int i = 0; i < count; i++)
+        {
+            _uidTmpW0 = _uidTmpW1 = _uidTmpW2 = 0;
+            _uidTmpCanId = 0;
+            // Bit7=1 (0x80 | i): 仅在 low_master 切换读索引，不下发 CAN 0x07
+            _worker.PostParamWrite(ProtocolConstants.ParamIdBendUidSelectIdx, 0x80 | i);
+            _worker.PostParamRead(ProtocolConstants.ParamIdBendUidSelectIdx);
+            _worker.PostParamRead(ProtocolConstants.ParamIdBendUidWord0);
+            _worker.PostParamRead(ProtocolConstants.ParamIdBendUidWord1);
+            _worker.PostParamRead(ProtocolConstants.ParamIdBendUidWord2);
+            await Task.Delay(220);
+
+            string idTag = (_uidTmpCanId == 31) ? "未配置31" : $"ID={_uidTmpCanId}";
+            string uidStr = $"#{i + 1} [{idTag}] {_uidTmpW0:X8}-{_uidTmpW1:X8}-{_uidTmpW2:X8}";
+            DiscoveredBendUids.Add(uidStr);
+        }
+
+        if (DiscoveredBendUids.Count > 0)
+        {
+            SelectedDiscoveredUidIndex = 0;
+            BendCfgStatusText = $"扫描到 {DiscoveredBendUids.Count} 颗弯指芯片！选中任意 UID 后可直接读取或改写其 ID";
+            AddLog("INFO", "UID扫描", $"全总线扫描到 {DiscoveredBendUids.Count} 颗弯指芯片: {string.Join(" | ", DiscoveredBendUids)}");
+        }
+    }
+
+    [RelayCommand]
+    private async Task ReadBendBoardParam()
+    {
+        int targetNode = GetBendCfgTargetNodeId();
+        string label = GetBendCfgTargetLabel();
+        if (SelectedDiscoveredUidIndex >= 0 && SelectedDiscoveredUidIndex < DiscoveredBendUids.Count)
+        {
+            string uidLabel = DiscoveredBendUids[SelectedDiscoveredUidIndex];
+            BendCfgStatusText = $"正在按 UID 精确锁定并查询 {uidLabel}...";
+            // 下发全总线 CAN subcmd=0x07 锁定该唯一 96-bit UID 芯片并触发其回报 BoardParam (即使两颗撞 ID=1 也能精确区分!)
+            _worker.PostParamWrite(ProtocolConstants.ParamIdBendUidSelectIdx, SelectedDiscoveredUidIndex);
+        }
+        else
+        {
+            BendCfgStatusText = $"正在查询 {label} 板载参数...";
+            _worker.PostParamWrite(ProtocolConstants.ParamIdBendCfgTargetNode, targetNode);
+        }
+
+        // 等待 40Hz USB 队列 (25ms/帧) 发完 TargetNode 且 low_master 收到从机 CAN subcmd=0x05 回包
+        await Task.Delay(250);
+
+        _worker.PostParamRead(ProtocolConstants.ParamIdBendCfgStatus);
+        _worker.PostParamRead(ProtocolConstants.ParamIdBendCfgNewCanId);
+        _worker.PostParamRead(ProtocolConstants.ParamIdBendCfgPhiEOffset);
+        _worker.PostParamRead(ProtocolConstants.ParamIdBendCfgFluxP);
+        _worker.PostParamRead(ProtocolConstants.ParamIdBendCfgFluxI);
+        _worker.PostParamRead(ProtocolConstants.ParamIdBendCfgTorqueP);
+        _worker.PostParamRead(ProtocolConstants.ParamIdBendCfgTorqueI);
+        _worker.PostParamRead(ProtocolConstants.ParamIdBendCfgStrainR);
+        _worker.PostParamRead(ProtocolConstants.ParamIdBendCfgStrainR1);
+        _worker.PostParamRead(ProtocolConstants.ParamIdBendCfgStrainR2);
+
+        AddLog("INFO", "弯指板参数", $"已向 {label} 发起 BoardParam 读取请求");
+    }
+
+    [RelayCommand]
+    private void LoadBendPreset(string? presetStr)
+    {
+        if (!int.TryParse(presetStr, out int preset)) preset = 1;
+        switch (preset)
+        {
+            case 2:
+                BendCfgNewCanId = 2;
+                BendCfgPhiEOffset = 10500;
+                BendCfgFluxP = 682; BendCfgFluxI = 63;
+                BendCfgTorqueP = 682; BendCfgTorqueI = 63;
+                BendCfgStrainR = 18.33f; BendCfgStrainR1 = 0.00f; BendCfgStrainR2 = 18.33f;
+                break;
+            case 3:
+                BendCfgNewCanId = 3;
+                BendCfgPhiEOffset = 17500;
+                BendCfgFluxP = 676; BendCfgFluxI = 62;
+                BendCfgTorqueP = 676; BendCfgTorqueI = 62;
+                BendCfgStrainR = 14.67f; BendCfgStrainR1 = 14.67f; BendCfgStrainR2 = 12.65f;
+                break;
+            default:
+                BendCfgNewCanId = 1;
+                BendCfgPhiEOffset = 22500;
+                BendCfgFluxP = 689; BendCfgFluxI = 64;
+                BendCfgTorqueP = 689; BendCfgTorqueI = 64;
+                BendCfgStrainR = 29.77f; BendCfgStrainR1 = 29.77f; BendCfgStrainR2 = 43.09f;
+                break;
+        }
+        BendCfgStatusText = $"已填充 b0-2 预设 J{preset} (尚未下发，请核对后点击“写入并固化”)";
+    }
+
+    [RelayCommand]
+    private async Task WriteAndSaveBendBoardParam()
+    {
+        int targetNode = GetBendCfgTargetNodeId();
+        string label = GetBendCfgTargetLabel();
+        int newId = Math.Clamp(BendCfgNewCanId, 1, 31);
+        BendCfgNewCanId = newId;
+
+        // 依次入队 (40Hz USB 队列每 25ms 发 1 帧，共 11 帧约需 275ms)
+        if (SelectedDiscoveredUidIndex >= 0 && SelectedDiscoveredUidIndex < DiscoveredBendUids.Count)
+        {
+            label = DiscoveredBendUids[SelectedDiscoveredUidIndex];
+            // 方案 B: 先按 96-bit UID 锁定唯一目标芯片，其余所有芯片(含撞号芯片与其余 ID=31)自动静默忽略
+            _worker.PostParamWrite(ProtocolConstants.ParamIdBendUidSelectIdx, SelectedDiscoveredUidIndex);
+        }
+        else
+        {
+            _worker.PostParamWrite(ProtocolConstants.ParamIdBendCfgTargetNode, targetNode);
+        }
+        _worker.PostParamWrite(ProtocolConstants.ParamIdBendCfgPhiEOffset, BendCfgPhiEOffset);
+        _worker.PostParamWrite(ProtocolConstants.ParamIdBendCfgFluxP, BendCfgFluxP);
+        _worker.PostParamWrite(ProtocolConstants.ParamIdBendCfgFluxI, BendCfgFluxI);
+        _worker.PostParamWrite(ProtocolConstants.ParamIdBendCfgTorqueP, BendCfgTorqueP);
+        _worker.PostParamWrite(ProtocolConstants.ParamIdBendCfgTorqueI, BendCfgTorqueI);
+        _worker.PostParamWrite(ProtocolConstants.ParamIdBendCfgStrainR, BitConverter.SingleToInt32Bits(BendCfgStrainR));
+        _worker.PostParamWrite(ProtocolConstants.ParamIdBendCfgStrainR1, BitConverter.SingleToInt32Bits(BendCfgStrainR1));
+        _worker.PostParamWrite(ProtocolConstants.ParamIdBendCfgStrainR2, BitConverter.SingleToInt32Bits(BendCfgStrainR2));
+        _worker.PostParamWrite(ProtocolConstants.ParamIdBendCfgNewCanId, newId);
+        // 触发弯指板固化第 63 页 Flash 并自动重启生效
+        _worker.PostParamWrite(ProtocolConstants.ParamIdBendCfgSaveReboot, 1);
+
+        BendCfgStatusText = $"正在写入 {label} -> 新ID={newId}, PHI_E={BendCfgPhiEOffset} 并固化重启，请稍候...";
+        ParamStatusText = BendCfgStatusText;
+        AddLog("INFO", "弯指板固化", BendCfgStatusText);
+
+        // 等待 11 帧 USB 下发(~275ms) + Flash 擦写(~40ms) + MCU 重启上电初始化(~200ms)
+        await Task.Delay(1000);
+        if (DiscoveredBendUids.Count > 0)
+        {
+            // 若当前处于 UID 列表模式，重启后自动重新扫描刷新所有芯片的最新 ID
+            await ScanUnconfiguredBendUids();
+        }
+        else if (newId >= 1 && newId <= 3)
+        {
+            BendCfgTargetNodeIndex = newId - 1;
+            await ReadBendBoardParam();
+        }
+    }
+
+    [RelayCommand]
     private void RestoreDefaultParams()
     {
         _worker.PostRestoreDefaultParams();
@@ -6364,6 +6549,95 @@ public partial class MainViewModel : ObservableObject, IDisposable
             else if (ack.ParamId == ProtocolConstants.ParamIdFilterEkfR)
             {
                 FilterEkfR = ack.ParamVal;
+            }
+            else if (ack.ParamId == ProtocolConstants.ParamIdBendCfgStatus)
+            {
+                uint st = unchecked((uint)ack.ParamVal);
+                bool valid = (st & 0x01U) != 0;
+                bool fromFlash = (st & 0x02U) != 0;
+                bool dirty = (st & 0x04U) != 0;
+                int devId = (int)((st >> 8) & 0xFFU);
+                if (!valid)
+                {
+                    BendCfgStatusText = $"{GetBendCfgTargetLabel()} 未响应 (请确认该板在线且已烧录统一固件 low_finger_bend)";
+                }
+                else
+                {
+                    string src = fromFlash ? "已从 Flash 第63页加载" : "出厂默认预设(未固化)";
+                    string dirtyStr = dirty ? " | 有未重启生效项" : "";
+                    BendCfgStatusText = $"在线 ID={devId} | {src}{dirtyStr}";
+                }
+                return;
+            }
+            else if (ack.ParamId == ProtocolConstants.ParamIdBendCfgNewCanId)
+            {
+                if (ack.ParamVal >= 1 && ack.ParamVal <= 31) BendCfgNewCanId = ack.ParamVal;
+                return;
+            }
+            else if (ack.ParamId == ProtocolConstants.ParamIdBendCfgPhiEOffset)
+            {
+                BendCfgPhiEOffset = ack.ParamVal;
+                return;
+            }
+            else if (ack.ParamId == ProtocolConstants.ParamIdBendCfgFluxP)
+            {
+                BendCfgFluxP = ack.ParamVal;
+                return;
+            }
+            else if (ack.ParamId == ProtocolConstants.ParamIdBendCfgFluxI)
+            {
+                BendCfgFluxI = ack.ParamVal;
+                return;
+            }
+            else if (ack.ParamId == ProtocolConstants.ParamIdBendCfgTorqueP)
+            {
+                BendCfgTorqueP = ack.ParamVal;
+                return;
+            }
+            else if (ack.ParamId == ProtocolConstants.ParamIdBendCfgTorqueI)
+            {
+                BendCfgTorqueI = ack.ParamVal;
+                return;
+            }
+            else if (ack.ParamId == ProtocolConstants.ParamIdBendCfgStrainR)
+            {
+                BendCfgStrainR = (float)Math.Round(BitConverter.Int32BitsToSingle(ack.ParamVal), 2);
+                return;
+            }
+            else if (ack.ParamId == ProtocolConstants.ParamIdBendCfgStrainR1)
+            {
+                BendCfgStrainR1 = (float)Math.Round(BitConverter.Int32BitsToSingle(ack.ParamVal), 2);
+                return;
+            }
+            else if (ack.ParamId == ProtocolConstants.ParamIdBendCfgStrainR2)
+            {
+                BendCfgStrainR2 = (float)Math.Round(BitConverter.Int32BitsToSingle(ack.ParamVal), 2);
+                return;
+            }
+            else if (ack.ParamId == ProtocolConstants.ParamIdBendUidScan)
+            {
+                _uidScanCountAck = ack.ParamVal;
+                return;
+            }
+            else if (ack.ParamId == ProtocolConstants.ParamIdBendUidSelectIdx)
+            {
+                _uidTmpCanId = (ack.ParamVal >> 8) & 0xFF;
+                return;
+            }
+            else if (ack.ParamId == ProtocolConstants.ParamIdBendUidWord0)
+            {
+                _uidTmpW0 = unchecked((uint)ack.ParamVal);
+                return;
+            }
+            else if (ack.ParamId == ProtocolConstants.ParamIdBendUidWord1)
+            {
+                _uidTmpW1 = unchecked((uint)ack.ParamVal);
+                return;
+            }
+            else if (ack.ParamId == ProtocolConstants.ParamIdBendUidWord2)
+            {
+                _uidTmpW2 = unchecked((uint)ack.ParamVal);
+                return;
             }
 
 
