@@ -17,7 +17,7 @@
                 </Grid.RowDefinitions>
 
                 <!-- 1. 顶部标题与受力色阶图例 (分行清晰布局，彻底杜绝重合) -->
-                <StackPanel Grid.Row="0" Margin="0,0,0,10">
+                <StackPanel x:Name="HeaderSection" Grid.Row="0" Margin="0,0,0,10">
                     <TextBlock Text="🖐️ 3指5自由度机械手 姿态与触觉投影" FontWeight="Bold" Foreground="#0F172A" FontSize="14"/>
                     <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
                         <Border Background="#ECFDF5" BorderBrush="#A7F3D0" BorderThickness="1" CornerRadius="4" Padding="6,2" Margin="0,0,8,0">
@@ -52,12 +52,27 @@
                     <Grid>
                         <helix:HelixViewport3D x:Name="ViewportHand" 
                                                ShowCoordinateSystem="False" 
+                                               CoordinateSystemHorizontalPosition="Right"
+                                               CoordinateSystemVerticalPosition="Bottom"
+                                               CoordinateSystemLabelForeground="#E2E8F0"
                                                ShowViewCube="False" 
                                                CameraMode="Inspect"
                                                CameraRotationMode="Turntable"
                                                ZoomExtentsWhenLoaded="False"
                                                Background="#0F172A">
                             <helix:DefaultLights />
+                            <!-- Z=0 基座平面 10mm 标尺参考网格 -->
+                            <helix:GridLinesVisual3D x:Name="ReferenceGridVisual"
+                                                     Center="0,0,0"
+                                                     Normal="0,0,1"
+                                                     LengthDirection="1,0,0"
+                                                     Width="0.24"
+                                                     Length="0.24"
+                                                     MinorDistance="0.01"
+                                                     MajorDistance="0.05"
+                                                     Thickness="0.0005"
+                                                     Fill="#475569"
+                                                     Visible="False"/>
                             <ModelVisual3D x:Name="RobotHandVisualRoot">
                                 <ModelVisual3D.Content>
                                     <Model3DGroup x:Name="HandModelGroup"/>
@@ -67,6 +82,22 @@
                             <ModelVisual3D x:Name="BaseAxesVisual">
                                 <ModelVisual3D.Content>
                                     <Model3DGroup x:Name="BaseAxesGroup"/>
+                                </ModelVisual3D.Content>
+                            </ModelVisual3D>
+                            <!-- 基座坐标系轴端 3D 字母标签 -->
+                            <helix:BillboardTextVisual3D x:Name="LabelAxisX" Position="0.142,0,0" Text="" Foreground="#FCA5A5" Background="#900F172A" FontSize="12" FontWeight="Bold" Padding="3,1"/>
+                            <helix:BillboardTextVisual3D x:Name="LabelAxisY" Position="0,0.142,0" Text="" Foreground="#86EFAC" Background="#900F172A" FontSize="12" FontWeight="Bold" Padding="3,1"/>
+                            <helix:BillboardTextVisual3D x:Name="LabelAxisZ" Position="0,0,0.242" Text="" Foreground="#93C5FD" Background="#900F172A" FontSize="12" FontWeight="Bold" Padding="3,1"/>
+                            <!-- 指尖末端运动学坐标系 {Tip} -->
+                            <ModelVisual3D x:Name="TipAxesVisual">
+                                <ModelVisual3D.Content>
+                                    <Model3DGroup x:Name="TipAxesGroup"/>
+                                </ModelVisual3D.Content>
+                            </ModelVisual3D>
+                            <!-- 指尖雅可比速度方向箭头 -->
+                            <ModelVisual3D x:Name="JacobianVectorsVisual">
+                                <ModelVisual3D.Content>
+                                    <Model3DGroup x:Name="JacobianVectorsGroup"/>
                                 </ModelVisual3D.Content>
                             </ModelVisual3D>
                             <!-- 可达工作空间 3D 曲面/曲线 -->
@@ -100,14 +131,28 @@
                             </StackPanel>
                         </Border>
 
+                        <!-- 右上角 3D 视窗快捷缩放/视角/放大悬浮工具栏 (仅在开启 EnableViewportToolbar 时显示) -->
+                        <Border x:Name="ViewportToolbar" Visibility="Collapsed" Background="#C80F172A" BorderBrush="#334155" BorderThickness="1" CornerRadius="5" Padding="4,3" Margin="8,8" HorizontalAlignment="Right" VerticalAlignment="Top">
+                            <StackPanel Orientation="Horizontal">
+                                <Button Content="+" Width="22" Height="20" FontSize="12" FontWeight="Bold" Foreground="#E2E8F0" Background="#1E293B" BorderBrush="#475569" BorderThickness="1" Margin="0,0,3,0" Cursor="Hand" ToolTip="放大视角" Click="OnZoomInClick"/>
+                                <Button Content="−" Width="22" Height="20" FontSize="12" FontWeight="Bold" Foreground="#E2E8F0" Background="#1E293B" BorderBrush="#475569" BorderThickness="1" Margin="0,0,3,0" Cursor="Hand" ToolTip="缩小视角" Click="OnZoomOutClick"/>
+                                <Button Content="⟲" Width="22" Height="20" FontSize="11" Foreground="#E2E8F0" Background="#1E293B" BorderBrush="#475569" BorderThickness="1" Margin="0,0,5,0" Cursor="Hand" ToolTip="重置默认 3/4 视角" Click="OnResetCameraClick"/>
+                                <Button Content="正" Width="22" Height="20" FontSize="10" Foreground="#CBD5E1" Background="#1E293B" BorderBrush="#475569" BorderThickness="1" Margin="0,0,2,0" Cursor="Hand" ToolTip="正视图 (沿 +Y 看向掌心)" Click="OnViewFrontClick"/>
+                                <Button Content="侧" Width="22" Height="20" FontSize="10" Foreground="#CBD5E1" Background="#1E293B" BorderBrush="#475569" BorderThickness="1" Margin="0,0,2,0" Cursor="Hand" ToolTip="侧视图 (沿 -X 观察弯曲平面)" Click="OnViewSideClick"/>
+                                <Button Content="俯" Width="22" Height="20" FontSize="10" Foreground="#CBD5E1" Background="#1E293B" BorderBrush="#475569" BorderThickness="1" Margin="0,0,5,0" Cursor="Hand" ToolTip="俯视图 (沿 -Z 俯视三指分布)" Click="OnViewTopClick"/>
+                                <Button x:Name="BtnToggleReadout" Content="收起读数" Height="20" Padding="5,0" FontSize="10" Foreground="#CBD5E1" Background="#1E293B" BorderBrush="#475569" BorderThickness="1" Margin="0,0,3,0" Cursor="Hand" ToolTip="折叠/展开下方读数卡片以扩大 3D 视窗" Click="OnToggleReadoutClick"/>
+                                <Button x:Name="BtnPopout3D" Content="⛶" Width="24" Height="20" FontSize="11" FontWeight="Bold" Foreground="#93C5FD" Background="#1E3A8A" BorderBrush="#3B82F6" BorderThickness="1" Cursor="Hand" ToolTip="弹出独立可最大化 3D 大窗口" Click="OnPopoutClick"/>
+                            </StackPanel>
+                        </Border>
+
                         <Border Background="#900F172A" CornerRadius="4" Padding="6,3" Margin="8,8" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False">
-                            <TextBlock Text="🖐️ 3D CAD 实体模型 · 鼠标左键旋转 滚轮缩放" Foreground="#94A3B8" FontSize="10"/>
+                            <TextBlock x:Name="TxtTopLeftHint" Text="🖐️ 3D CAD 实体模型 · 鼠标左键旋转 滚轮缩放" Foreground="#94A3B8" FontSize="10"/>
                         </Border>
                     </Grid>
                 </Border>
 
                 <!-- 3. 触觉传感与关节读数卡片 (分行布局，彻底杜绝文字重叠与乱码) -->
-                <Border Grid.Row="2" Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,10,0,0">
+                <Border x:Name="ReadoutCardSection" Grid.Row="2" Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,10,0,0">
                     <StackPanel>
                         <TextBlock Text="指尖触觉阵列与关节姿态读数" FontWeight="SemiBold" Foreground="#334155" FontSize="12" Margin="2,0,0,6"/>
 
@@ -189,7 +234,7 @@
                 </Border>
 
                 <!-- 4. 底部手势状态提示 -->
-                <Border Grid.Row="3" Background="#F1F5F9" CornerRadius="6" Padding="8,4" Margin="0,8,0,0">
+                <Border x:Name="StatusFooterSection" Grid.Row="3" Background="#F1F5F9" CornerRadius="6" Padding="8,4" Margin="0,8,0,0">
                     <TextBlock x:Name="TxtSummary" Text="实时姿态跟踪就绪 | 指节联动 40Hz 同步刷新" Foreground="#475569" FontSize="11" HorizontalAlignment="Center"/>
                 </Border>
             </Grid>

@@ -107,6 +107,7 @@ public partial class MainWindow : Window
     // 独立悬浮画中画示波器窗口
 
     private MiniWaveformWindow? _miniWindow;
+    private Hand3DViewerWindow? _hand3DWindow;
 
 
 
@@ -864,6 +865,11 @@ public partial class MainWindow : Window
             HandVisual.UpdatePosture(cadAngles, fb.Strain1, fb.Strain2, fb.IsContacted, fb.ForcesN, vm.StrainBaselineAdc);
             HandVisualGrasp?.UpdatePosture(cadAngles, fb.Strain1, fb.Strain2, fb.IsContacted, fb.ForcesN, vm.StrainBaselineAdc);
             HandVisualCartesian?.UpdatePosture(cadAngles, fb.Strain1, fb.Strain2, fb.IsContacted, fb.ForcesN, vm.StrainBaselineAdc);
+            if (_hand3DWindow != null && _hand3DWindow.IsVisible)
+            {
+                _hand3DWindow.HandControl.UpdatePosture(cadAngles, fb.Strain1, fb.Strain2, fb.IsContacted, fb.ForcesN, vm.StrainBaselineAdc);
+                _hand3DWindow.HandControl.IsRawMode = vm.IsViewRawData;
+            }
             HandVisual.IsRawMode = vm.IsViewRawData;
             if (HandVisualGrasp != null) HandVisualGrasp.IsRawMode = vm.IsViewRawData;
             if (HandVisualCartesian != null) HandVisualCartesian.IsRawMode = vm.IsViewRawData;
@@ -879,27 +885,17 @@ public partial class MainWindow : Window
                     : vm.Joints[i].CurrentAngleDeg;
             }
             HandVisualCartesian?.UpdatePosture(simAngles, null, null);
+            if (_hand3DWindow != null && _hand3DWindow.IsVisible)
+            {
+                _hand3DWindow.HandControl.UpdatePosture(simAngles, null, null);
+            }
         }
 
-        // 实时同步笛卡尔 3D 视窗叠加层：目标红球 / 解算黄球 / 实际青球 / 可达曲面 / 基座 XYZ 轴
-        if (HandVisualCartesian != null)
+        // 实时同步笛卡尔 3D 视窗叠加层：目标红球 / 解算黄球 / 实际青球 / 可达曲面 / 运动学坐标系
+        SyncCartesian3DControl(HandVisualCartesian, vm);
+        if (_hand3DWindow != null && _hand3DWindow.IsVisible)
         {
-            HandVisualCartesian.ShowCartesianMarkers = vm.ShowCartesianMarkers3D;
-            HandVisualCartesian.ShowWorkspaceSurface = vm.ShowWorkspaceSurface3D;
-            HandVisualCartesian.ShowBaseAxes = vm.ShowBaseAxes3D;
-            HandVisualCartesian.ShowErrorLines = vm.ShowCartesianErrorLines3D;
-
-            if (vm.Joints.Count >= 5)
-            {
-                double bMin = Math.Min(vm.Joints[0].MinAngle, vm.Joints[0].MaxAngle);
-                double bMax = Math.Max(vm.Joints[0].MinAngle, vm.Joints[0].MaxAngle);
-                double wMin = Math.Min(vm.Joints[3].MinAngle, vm.Joints[3].MaxAngle);
-                double wMax = Math.Max(vm.Joints[3].MinAngle, vm.Joints[3].MaxAngle);
-                HandVisualCartesian.SetWorkspaceLimits(bMin, bMax, wMin, wMax);
-            }
-
-            var (mTargets, mSolved, mActual, mEnabled) = vm.GetCartesian3DMarkersData();
-            HandVisualCartesian.UpdateCartesianMarkers(mTargets, mSolved, mActual, mEnabled);
+            SyncCartesian3DControl(_hand3DWindow.HandControl, vm);
         }
 
 
@@ -1665,6 +1661,72 @@ public partial class MainWindow : Window
 
 
 
+    private static void SyncCartesian3DControl(HandHostApp.Controls.HandVisualControl? ctrl, MainViewModel vm)
+    {
+        if (ctrl == null) return;
+        ctrl.ShowCartesianMarkers = vm.ShowCartesianMarkers3D;
+        ctrl.ShowWorkspaceSurface = vm.ShowWorkspaceSurface3D;
+        ctrl.ShowBaseAxes = vm.ShowBaseAxes3D;
+        ctrl.ShowErrorLines = vm.ShowCartesianErrorLines3D;
+        ctrl.ShowReferenceGrid = vm.ShowReferenceGrid3D;
+        ctrl.ShowTipAxes = vm.ShowTipAxes3D;
+        ctrl.ShowJointAxes = vm.ShowJointAxes3D;
+        ctrl.ShowJacobianVectors = vm.ShowJacobianVectors3D;
+        ctrl.IsBaseTransparent = vm.IsBaseTransparent3D;
+
+        if (vm.Joints.Count >= 5)
+        {
+            double bMin = Math.Min(vm.Joints[0].MinAngle, vm.Joints[0].MaxAngle);
+            double bMax = Math.Max(vm.Joints[0].MinAngle, vm.Joints[0].MaxAngle);
+            double wMin = Math.Min(vm.Joints[3].MinAngle, vm.Joints[3].MaxAngle);
+            double wMax = Math.Max(vm.Joints[3].MinAngle, vm.Joints[3].MaxAngle);
+            ctrl.SetWorkspaceLimits(bMin, bMax, wMin, wMax);
+        }
+
+        var (mTargets, mSolved, mActual, mEnabled) = vm.GetCartesian3DMarkersData();
+        ctrl.UpdateCartesianMarkers(mTargets, mSolved, mActual, mEnabled);
+    }
+
+    private void OnOpenHand3DViewerClick(object? sender, EventArgs e)
+    {
+        try
+        {
+            if (_hand3DWindow == null)
+            {
+                _hand3DWindow = new Hand3DViewerWindow
+                {
+                    Owner = this,
+                    DataContext = DataContext
+                };
+            }
+
+            if (_hand3DWindow.IsVisible)
+            {
+                _hand3DWindow.Activate();
+            }
+            else
+            {
+                _hand3DWindow.Show();
+                _hand3DWindow.Activate();
+            }
+
+            if (DataContext is MainViewModel vm)
+            {
+                SyncCartesian3DControl(_hand3DWindow.HandControl, vm);
+            }
+        }
+        catch
+        {
+            _hand3DWindow = new Hand3DViewerWindow
+            {
+                Owner = this,
+                DataContext = DataContext
+            };
+            _hand3DWindow.Show();
+            _hand3DWindow.Activate();
+        }
+    }
+
     private void OnToggleMiniWaveformClick(object sender, RoutedEventArgs e)
 
     {
@@ -2291,6 +2353,7 @@ public partial class MainWindow : Window
         _keyTriggerService.Dispose();
 
         try { _miniWindow?.RealClose(); } catch { }
+        try { _hand3DWindow?.RealClose(); } catch { }
 
         base.OnClosed(e);
 

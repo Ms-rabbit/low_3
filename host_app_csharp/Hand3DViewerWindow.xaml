@@ -1,0 +1,41 @@
+<Window x:Class="HandHostApp.Hand3DViewerWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ctrl="clr-namespace:HandHostApp.Controls"
+        Title="🖐️ 3D 运动学与指尖坐标系 独立放大视窗"
+        Height="720" Width="960" MinHeight="480" MinWidth="600"
+        Background="#F8FAFC" WindowStartupLocation="CenterOwner">
+    <Grid Margin="10">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <!-- 顶部图层与窗口控制栏 (直接共享 MainViewModel 绑定) -->
+        <Border Grid.Row="0" Background="#FFFFFF" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="8" Padding="10,6" Margin="0,0,0,8">
+            <DockPanel LastChildFill="True">
+                <CheckBox x:Name="ChkTopmost" DockPanel.Dock="Right" Content="📌 置顶" IsChecked="False"
+                          Checked="OnTopmostChanged" Unchecked="OnTopmostChanged"
+                          Foreground="#334155" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" Margin="10,0,0,0"/>
+                <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <CheckBox IsChecked="{Binding ShowCartesianMarkers3D, Mode=TwoWay}" Content="对比三球" FontSize="11" Foreground="#334155" Margin="0,0,10,0" VerticalAlignment="Center"/>
+                    <CheckBox IsChecked="{Binding ShowCartesianErrorLines3D, Mode=TwoWay}" Content="误差连线" FontSize="11" Foreground="#334155" Margin="0,0,10,0" VerticalAlignment="Center"/>
+                    <CheckBox IsChecked="{Binding ShowWorkspaceSurface3D, Mode=TwoWay}" Content="可达空间" FontSize="11" Foreground="#334155" Margin="0,0,10,0" VerticalAlignment="Center"/>
+                    <CheckBox IsChecked="{Binding ShowBaseAxes3D, Mode=TwoWay}" Content="基座{Base}" FontSize="11" Foreground="#334155" Margin="0,0,10,0" VerticalAlignment="Center"/>
+                    <CheckBox IsChecked="{Binding ShowReferenceGrid3D, Mode=TwoWay}" Content="网格(10mm)" FontSize="11" Foreground="#334155" Margin="0,0,10,0" VerticalAlignment="Center"/>
+                    <CheckBox IsChecked="{Binding ShowTipAxes3D, Mode=TwoWay}" Content="指尖{Tip}" FontSize="11" Foreground="#334155" Margin="0,0,10,0" VerticalAlignment="Center"/>
+                    <CheckBox IsChecked="{Binding ShowJointAxes3D, Mode=TwoWay}" Content="关节{Joint}" FontSize="11" Foreground="#334155" Margin="0,0,10,0" VerticalAlignment="Center"/>
+                    <CheckBox IsChecked="{Binding ShowJacobianVectors3D, Mode=TwoWay}" Content="雅可比方向" FontSize="11" Foreground="#334155" Margin="0,0,10,0" VerticalAlignment="Center"/>
+                    <CheckBox IsChecked="{Binding IsBaseTransparent3D, Mode=TwoWay}" Content="壳体半透明" FontSize="11" Foreground="#334155" VerticalAlignment="Center"/>
+                </WrapPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- 全幅 3D 可视化视窗 -->
+        <ctrl:HandVisualControl x:Name="ViewerHandControl"
+                                Grid.Row="1"
+                                EnableViewportToolbar="True"
+                                IsPopoutMode="True"
+                                IsReadoutCollapsed="True"/>
+    </Grid>
+</Window>

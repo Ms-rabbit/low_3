@@ -35,6 +35,21 @@ public partial class MainViewModel
     [ObservableProperty]
     private bool _showCartesianErrorLines3D = true;
 
+    [ObservableProperty]
+    private bool _showReferenceGrid3D = true;
+
+    [ObservableProperty]
+    private bool _showTipAxes3D = true;
+
+    [ObservableProperty]
+    private bool _showJointAxes3D = false;
+
+    [ObservableProperty]
+    private bool _showJacobianVectors3D = false;
+
+    [ObservableProperty]
+    private bool _isBaseTransparent3D = false;
+
     // --- 可达空间动态范围 (Base Link 坐标系, 单位: mm) ---
     [ObservableProperty] private double _f1WsMinX = -100.0;
     [ObservableProperty] private double _f1WsMaxX = 34.0;

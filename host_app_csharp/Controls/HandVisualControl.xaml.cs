@@ -42,6 +42,33 @@ public partial class HandVisualControl : UserControl
     private bool _showWorkspaceSurface = false;
     private bool _showBaseAxes = false;
     private bool _showErrorLines = true;
+    private bool _showReferenceGrid = false;
+    private bool _showTipAxes = false;
+    private bool _showJointAxes = false;
+    private bool _showJacobianVectors = false;
+    private bool _isBaseTransparent = false;
+    private bool _enableViewportToolbar = false;
+    private bool _isPopoutMode = false;
+    private bool _isReadoutCollapsed = false;
+
+    public event EventHandler? PopoutRequested;
+
+    // 基座与侧摆支架材质引用 (支持 X-Ray 半透明切换)
+    private DiffuseMaterial? _matBase;
+    private DiffuseMaterial? _matSteer;
+
+    // 关节局部坐标系 {Joint} 缓存节点 (挂载在 _linkGroups 对应节点下自动随 URDF 转动)
+    private readonly Dictionary<string, Model3DGroup> _jointAxesNodes = new();
+    private static readonly string[] JointAxesTargets = { "right link", "left link1", "R.rod2", "L. rod2", "mid link" };
+
+    // 指尖末端坐标系 {Tip} (0:F1右指, 1:F2左指, 2:F3中指)
+    private readonly AxisAngleRotation3D[] _tipAxesRotX = new AxisAngleRotation3D[3];
+    private readonly AxisAngleRotation3D[] _tipAxesRotZ = new AxisAngleRotation3D[3];
+    private readonly TranslateTransform3D[] _tipAxesOffset = new TranslateTransform3D[3];
+    private bool _tipAxesBuilt = false;
+
+    // 最近一次姿态缓存 (用于开关切换时立即刷新指尖系与雅可比)
+    private double[] _lastAngles = { 0, 0, 0, 0, 0 };
 
     // 每个手指 3 颗对比小球 (0:F1右指, 1:F2左指, 2:F3中指)
     private readonly TranslateTransform3D[] _targetSphereOffsets = new TranslateTransform3D[3];
@@ -91,8 +118,94 @@ public partial class HandVisualControl : UserControl
         get => _showErrorLines;
         set
         {
+            if (_showErrorLines == value) return;
             _showErrorLines = value;
             RefreshCartesianOverlayVisibility();
+        }
+    }
+
+    public bool ShowReferenceGrid
+    {
+        get => _showReferenceGrid;
+        set
+        {
+            if (_showReferenceGrid == value) return;
+            _showReferenceGrid = value;
+            RefreshCartesianOverlayVisibility();
+        }
+    }
+
+    public bool ShowTipAxes
+    {
+        get => _showTipAxes;
+        set
+        {
+            if (_showTipAxes == value) return;
+            _showTipAxes = value;
+            RefreshCartesianOverlayVisibility();
+        }
+    }
+
+    public bool ShowJointAxes
+    {
+        get => _showJointAxes;
+        set
+        {
+            if (_showJointAxes == value) return;
+            _showJointAxes = value;
+            RefreshCartesianOverlayVisibility();
+        }
+    }
+
+    public bool ShowJacobianVectors
+    {
+        get => _showJacobianVectors;
+        set
+        {
+            if (_showJacobianVectors == value) return;
+            _showJacobianVectors = value;
+            RefreshCartesianOverlayVisibility();
+        }
+    }
+
+    public bool IsBaseTransparent
+    {
+        get => _isBaseTransparent;
+        set
+        {
+            if (_isBaseTransparent == value) return;
+            _isBaseTransparent = value;
+            ApplyBaseTransparency();
+        }
+    }
+
+    public bool EnableViewportToolbar
+    {
+        get => _enableViewportToolbar;
+        set
+        {
+            _enableViewportToolbar = value;
+            ApplyLayoutMode();
+        }
+    }
+
+    public bool IsPopoutMode
+    {
+        get => _isPopoutMode;
+        set
+        {
+            _isPopoutMode = value;
+            ApplyLayoutMode();
+        }
+    }
+
+    public bool IsReadoutCollapsed
+    {
+        get => _isReadoutCollapsed;
+        set
+        {
+            _isReadoutCollapsed = value;
+            ApplyLayoutMode();
         }
     }
 
@@ -128,6 +241,7 @@ public partial class HandVisualControl : UserControl
     {
         if (_is3DInitialized) return;
         _is3DInitialized = true;
+        ApplyLayoutMode();
         Init3DUrdfScene();
     }
 
@@ -167,8 +281,10 @@ public partial class HandVisualControl : UserControl
             if (!Directory.Exists(meshDir)) return;
 
             // 区分各零件的高质感工程材质
-            var matBase  = new DiffuseMaterial(new SolidColorBrush(Color.FromRgb(0x33, 0x41, 0x55))); // 手掌基座: 工业深灰
-            var matSteer = new DiffuseMaterial(new SolidColorBrush(Color.FromRgb(0x47, 0x55, 0x69))); // 偏航电机支架: 哑光深钢
+            _matBase = new DiffuseMaterial(new SolidColorBrush(Color.FromRgb(0x33, 0x41, 0x55))); // 手掌基座: 工业深灰
+            var matBase = _matBase;
+            _matSteer = new DiffuseMaterial(new SolidColorBrush(Color.FromRgb(0x47, 0x55, 0x69))); // 偏航电机支架: 哑光深钢
+            var matSteer = _matSteer;
             var matBone  = new DiffuseMaterial(new SolidColorBrush(Color.FromRgb(0x25, 0x63, 0xEB))); // 指骨主干: 科技蓝
 
             // 1. 初始化手掌基座根节点
@@ -220,6 +336,7 @@ public partial class HandVisualControl : UserControl
             UpdatePosture(new double[] { 0, 0, 0, 0, 0 }, null, null);
 
             // 初始化笛卡尔 3D 叠加层 (坐标系 / 可达工作空间 / 对比小球)
+            ApplyBaseTransparency();
             RefreshCartesianOverlayVisibility();
         }
         catch (Exception ex)
@@ -309,6 +426,10 @@ public partial class HandVisualControl : UserControl
         TxtF1TipPos.Text = $"指尖: X:{fk1.Position.X * 1000.0:+0.0;-0.0;0.0} Y:{fk1.Position.Y * 1000.0:+0.0;-0.0;0.0} Z:{fk1.Position.Z * 1000.0:F1} mm";
         TxtF2TipPos.Text = $"指尖: X:{fk2.Position.X * 1000.0:+0.0;-0.0;0.0} Y:{fk2.Position.Y * 1000.0:+0.0;-0.0;0.0} Z:{fk2.Position.Z * 1000.0:F1} mm";
         TxtF3TipPos.Text = $"指尖: X:{fk3.Position.X * 1000.0:+0.0;-0.0;0.0} Y:{fk3.Position.Y * 1000.0:+0.0;-0.0;0.0} Z:{fk3.Position.Z * 1000.0:F1} mm";
+
+        // 3.2 缓存当前角度并刷新指尖末端坐标系 {Tip} 与雅可比方向箭头
+        _lastAngles[0] = j1; _lastAngles[1] = j2; _lastAngles[2] = j3; _lastAngles[3] = j4; _lastAngles[4] = j5;
+        UpdateTipAxesAndJacobians(fk1, fk2, fk3, solR, solL, solM, j4, j5);
 
         // 4. 指尖触觉受力变色 (动态改变 3D 指尖 STL 材质)
         if (strain1 != null && strain1.Length >= 3 && strain2 != null && strain2.Length >= 3)
@@ -433,14 +554,49 @@ public partial class HandVisualControl : UserControl
     {
         if (!_is3DInitialized) return;
 
-        // 1. 基座三维坐标系 XYZ
+        // 1. 基座三维坐标系 {Base} XYZ + 轴端标签 + 角落方向指示器
         if (_showBaseAxes)
         {
             if (BaseAxesGroup.Children.Count == 0) BuildBaseAxes3D();
+            LabelAxisX.Text = "+X";
+            LabelAxisY.Text = "+Y";
+            LabelAxisZ.Text = "+Z";
+            ViewportHand.ShowCoordinateSystem = true;
         }
         else
         {
             BaseAxesGroup.Children.Clear();
+            LabelAxisX.Text = "";
+            LabelAxisY.Text = "";
+            LabelAxisZ.Text = "";
+            ViewportHand.ShowCoordinateSystem = false;
+        }
+
+        // 1.1 Z=0 平面 10mm 标尺网格
+        ReferenceGridVisual.Visible = _showReferenceGrid;
+
+        // 1.2 运动学关节局部坐标系 {Joint} (直接挂在 URDF 骨骼节点下)
+        RefreshJointAxesVisibility();
+
+        // 1.3 指尖末端坐标系 {Tip} 与雅可比速度方向箭头
+        if (_showTipAxes)
+        {
+            if (!_tipAxesBuilt) BuildTipAxes3D();
+        }
+        else
+        {
+            TipAxesGroup.Children.Clear();
+            _tipAxesBuilt = false;
+        }
+
+        if (!_showJacobianVectors)
+        {
+            JacobianVectorsGroup.Children.Clear();
+        }
+
+        if (_showTipAxes || _showJacobianVectors)
+        {
+            RefreshTipOverlaysFromLastAngles();
         }
 
         // 2. 可达工作空间 3D 曲面/曲线
@@ -470,7 +626,7 @@ public partial class HandVisualControl : UserControl
             LinesSolvedToActual.Points = null;
         }
 
-        CartesianLegendOverlay.Visibility = (_showCartesianMarkers || _showBaseAxes || _showWorkspaceSurface)
+        CartesianLegendOverlay.Visibility = (_showCartesianMarkers || _showBaseAxes || _showWorkspaceSurface || _showTipAxes || _showJointAxes)
             ? Visibility.Visible
             : Visibility.Collapsed;
     }
@@ -482,33 +638,285 @@ public partial class HandVisualControl : UserControl
 
         // 原点白球
         var mbOrigin = new MeshBuilder(false, false);
-        mbOrigin.AddSphere(origin, 0.0035, 16, 12);
+        mbOrigin.AddSphere(origin, 0.0040, 16, 12);
         var matOrigin = new DiffuseMaterial(new SolidColorBrush(Colors.White));
         BaseAxesGroup.Children.Add(new GeometryModel3D(mbOrigin.ToMesh(), matOrigin));
 
-        // +X 轴 (红, 指向左指 F2 侧)
+        // +X 轴 (红, 指向左指 F2 侧, 延长至 130mm 穿透壳体)
         var mbX = new MeshBuilder(false, false);
-        mbX.AddArrow(origin, new Point3D(0.068, 0, 0), 0.0022, 3.0, 14);
-        var matX = new MaterialGroup();
-        matX.Children.Add(new DiffuseMaterial(new SolidColorBrush(Color.FromRgb(0xEF, 0x44, 0x44))));
-        matX.Children.Add(new EmissiveMaterial(new SolidColorBrush(Color.FromArgb(0x66, 0xEF, 0x44, 0x44))));
+        mbX.AddArrow(origin, new Point3D(0.130, 0, 0), 0.0026, 3.2, 14);
+        var matX = CreateGlowingMaterial(Color.FromRgb(0xEF, 0x44, 0x44));
         BaseAxesGroup.Children.Add(new GeometryModel3D(mbX.ToMesh(), matX));
 
-        // +Y 轴 (绿, 指向 F1/F2 双指侧)
+        // -X 负半轴辅助细线 (半透明红, 90mm)
+        var mbNegX = new MeshBuilder(false, false);
+        mbNegX.AddCylinder(origin, new Point3D(-0.090, 0, 0), 0.0009, 8);
+        var matNegX = new DiffuseMaterial(new SolidColorBrush(Color.FromArgb(0x70, 0xEF, 0x44, 0x44)));
+        BaseAxesGroup.Children.Add(new GeometryModel3D(mbNegX.ToMesh(), matNegX));
+
+        // +Y 轴 (绿, 指向 F1/F2 双指侧, 延长至 130mm 穿透壳体)
         var mbY = new MeshBuilder(false, false);
-        mbY.AddArrow(origin, new Point3D(0, 0.068, 0), 0.0022, 3.0, 14);
-        var matY = new MaterialGroup();
-        matY.Children.Add(new DiffuseMaterial(new SolidColorBrush(Color.FromRgb(0x22, 0xC5, 0x5E))));
-        matY.Children.Add(new EmissiveMaterial(new SolidColorBrush(Color.FromArgb(0x66, 0x22, 0xC5, 0x5E))));
+        mbY.AddArrow(origin, new Point3D(0, 0.130, 0), 0.0026, 3.2, 14);
+        var matY = CreateGlowingMaterial(Color.FromRgb(0x22, 0xC5, 0x5E));
         BaseAxesGroup.Children.Add(new GeometryModel3D(mbY.ToMesh(), matY));
 
-        // +Z 轴 (蓝, 竖直向上)
+        // -Y 负半轴辅助细线 (半透明绿, 90mm)
+        var mbNegY = new MeshBuilder(false, false);
+        mbNegY.AddCylinder(origin, new Point3D(0, -0.090, 0), 0.0009, 8);
+        var matNegY = new DiffuseMaterial(new SolidColorBrush(Color.FromArgb(0x70, 0x22, 0xC5, 0x5E)));
+        BaseAxesGroup.Children.Add(new GeometryModel3D(mbNegY.ToMesh(), matNegY));
+
+        // +Z 轴 (蓝, 竖直向上, 延长至 230mm 超出指尖)
         var mbZ = new MeshBuilder(false, false);
-        mbZ.AddArrow(origin, new Point3D(0, 0, 0.088), 0.0022, 3.0, 14);
-        var matZ = new MaterialGroup();
-        matZ.Children.Add(new DiffuseMaterial(new SolidColorBrush(Color.FromRgb(0x3B, 0x82, 0xF6))));
-        matZ.Children.Add(new EmissiveMaterial(new SolidColorBrush(Color.FromArgb(0x66, 0x3B, 0x82, 0xF6))));
+        mbZ.AddArrow(origin, new Point3D(0, 0, 0.230), 0.0026, 3.2, 14);
+        var matZ = CreateGlowingMaterial(Color.FromRgb(0x3B, 0x82, 0xF6));
         BaseAxesGroup.Children.Add(new GeometryModel3D(mbZ.ToMesh(), matZ));
+    }
+
+    private static Model3DGroup BuildTriadGroup(double axisLength, double diameter)
+    {
+        var group = new Model3DGroup();
+        var origin = new Point3D(0, 0, 0);
+
+        var mbX = new MeshBuilder(false, false);
+        mbX.AddArrow(origin, new Point3D(axisLength, 0, 0), diameter, 3.0, 10);
+        group.Children.Add(new GeometryModel3D(mbX.ToMesh(), CreateGlowingMaterial(Color.FromRgb(0xEF, 0x44, 0x44))));
+
+        var mbY = new MeshBuilder(false, false);
+        mbY.AddArrow(origin, new Point3D(0, axisLength, 0), diameter, 3.0, 10);
+        group.Children.Add(new GeometryModel3D(mbY.ToMesh(), CreateGlowingMaterial(Color.FromRgb(0x22, 0xC5, 0x5E))));
+
+        var mbZ = new MeshBuilder(false, false);
+        mbZ.AddArrow(origin, new Point3D(0, 0, axisLength), diameter, 3.0, 10);
+        group.Children.Add(new GeometryModel3D(mbZ.ToMesh(), CreateGlowingMaterial(Color.FromRgb(0x3B, 0x82, 0xF6))));
+
+        return group;
+    }
+
+    private void RefreshJointAxesVisibility()
+    {
+        foreach (var linkName in JointAxesTargets)
+        {
+            if (!_linkGroups.TryGetValue(linkName, out var linkGroup)) continue;
+
+            if (_showJointAxes)
+            {
+                if (!_jointAxesNodes.TryGetValue(linkName, out var triad))
+                {
+                    triad = BuildTriadGroup(axisLength: 0.026, diameter: 0.0016);
+                    _jointAxesNodes[linkName] = triad;
+                }
+                if (!linkGroup.Children.Contains(triad))
+                {
+                    linkGroup.Children.Add(triad);
+                }
+            }
+            else if (_jointAxesNodes.TryGetValue(linkName, out var triad))
+            {
+                linkGroup.Children.Remove(triad);
+            }
+        }
+    }
+
+    private void BuildTipAxes3D()
+    {
+        TipAxesGroup.Children.Clear();
+        for (int i = 0; i < 3; i++)
+        {
+            var triad = BuildTriadGroup(axisLength: 0.018, diameter: 0.0013);
+            _tipAxesRotX[i] = new AxisAngleRotation3D(new Vector3D(1, 0, 0), 0);
+            _tipAxesRotZ[i] = new AxisAngleRotation3D(new Vector3D(0, 0, 1), 0);
+            _tipAxesOffset[i] = new TranslateTransform3D();
+
+            var tg = new Transform3DGroup();
+            tg.Children.Add(new RotateTransform3D(_tipAxesRotX[i]));
+            tg.Children.Add(new RotateTransform3D(_tipAxesRotZ[i]));
+            tg.Children.Add(_tipAxesOffset[i]);
+            triad.Transform = tg;
+
+            TipAxesGroup.Children.Add(triad);
+        }
+        _tipAxesBuilt = true;
+    }
+
+    private void RefreshTipOverlaysFromLastAngles()
+    {
+        double j1 = _lastAngles[0], j2 = _lastAngles[1], j3 = _lastAngles[2], j4 = _lastAngles[3], j5 = _lastAngles[4];
+        var solR = FingerKinematics.SolveBendKinematics(j1, isMidFinger: false);
+        var solL = FingerKinematics.SolveBendKinematics(j2, isMidFinger: false);
+        var solM = FingerKinematics.SolveBendKinematics(j3, isMidFinger: true);
+        var fk1 = FingerKinematics.ComputePalmFingertipKinematics(j1, j4, FingerKinematics.FingerId.F1_Right);
+        var fk2 = FingerKinematics.ComputePalmFingertipKinematics(j2, j5, FingerKinematics.FingerId.F2_Left);
+        var fk3 = FingerKinematics.ComputePalmFingertipKinematics(j3, 0.0, FingerKinematics.FingerId.F3_Mid);
+        UpdateTipAxesAndJacobians(fk1, fk2, fk3, solR, solL, solM, j4, j5);
+    }
+
+    private void UpdateTipAxesAndJacobians(
+        FingerKinematics.PalmFingertipKinematics fk1,
+        FingerKinematics.PalmFingertipKinematics fk2,
+        FingerKinematics.PalmFingertipKinematics fk3,
+        FingerKinematics.FingerJointAngles solR,
+        FingerKinematics.FingerJointAngles solL,
+        FingerKinematics.FingerJointAngles solM,
+        double j4, double j5)
+    {
+        if (!_is3DInitialized) return;
+
+        if (_showTipAxes)
+        {
+            if (!_tipAxesBuilt) BuildTipAxes3D();
+
+            // F1 右指: 绕局部 X 累计弯曲 -> 绕 Z 侧摆 (+J4) -> 平移到指尖
+            _tipAxesRotX[0].Angle = solR.ProxDeg + solR.MidDeg + solR.TipDeg;
+            _tipAxesRotZ[0].Angle = j4;
+            _tipAxesOffset[0].OffsetX = fk1.Position.X;
+            _tipAxesOffset[0].OffsetY = fk1.Position.Y;
+            _tipAxesOffset[0].OffsetZ = fk1.Position.Z;
+
+            // F2 左指: 绕局部 X 累计弯曲 -> 绕 Z 侧摆 (-J5) -> 平移到指尖
+            _tipAxesRotX[1].Angle = solL.ProxDeg + solL.MidDeg + solL.TipDeg;
+            _tipAxesRotZ[1].Angle = -j5;
+            _tipAxesOffset[1].OffsetX = fk2.Position.X;
+            _tipAxesOffset[1].OffsetY = fk2.Position.Y;
+            _tipAxesOffset[1].OffsetZ = fk2.Position.Z;
+
+            // F3 中指: 绕局部 X 累计弯曲 -> 无侧摆 -> 平移到指尖
+            _tipAxesRotX[2].Angle = solM.ProxDeg + solM.MidDeg + solM.TipDeg;
+            _tipAxesRotZ[2].Angle = 0.0;
+            _tipAxesOffset[2].OffsetX = fk3.Position.X;
+            _tipAxesOffset[2].OffsetY = fk3.Position.Y;
+            _tipAxesOffset[2].OffsetZ = fk3.Position.Z;
+        }
+
+        if (_showJacobianVectors)
+        {
+            JacobianVectorsGroup.Children.Clear();
+            var matBend = CreateGlowingMaterial(Color.FromRgb(0xE8, 0x79, 0xF9)); // 弯曲雅可比: 亮洋红
+            var matWave = CreateGlowingMaterial(Color.FromRgb(0xFB, 0x92, 0x3C)); // 侧摆雅可比: 亮橙色
+
+            AddJacobianArrow(fk1.Position, fk1.JacobianBend, matBend);
+            AddJacobianArrow(fk1.Position, fk1.JacobianWave, matWave);
+            AddJacobianArrow(fk2.Position, fk2.JacobianBend, matBend);
+            AddJacobianArrow(fk2.Position, fk2.JacobianWave, matWave);
+            AddJacobianArrow(fk3.Position, fk3.JacobianBend, matBend);
+        }
+    }
+
+    private void AddJacobianArrow(FingerKinematics.Cartesian3D origin, FingerKinematics.Cartesian3D jac, Material mat)
+    {
+        double len = jac.Length;
+        if (len < 1e-6) return;
+        const double arrowLen = 0.028; // 统一可视化箭头长度 28mm
+        var dir = jac / len;
+        var p0 = new Point3D(origin.X, origin.Y, origin.Z);
+        var p1 = new Point3D(origin.X + dir.X * arrowLen, origin.Y + dir.Y * arrowLen, origin.Z + dir.Z * arrowLen);
+        var mb = new MeshBuilder(false, false);
+        mb.AddArrow(p0, p1, 0.0016, 3.0, 10);
+        JacobianVectorsGroup.Children.Add(new GeometryModel3D(mb.ToMesh(), mat));
+    }
+
+    private void ApplyBaseTransparency()
+    {
+        if (_matBase?.Brush is SolidColorBrush baseBrush)
+        {
+            baseBrush.Color = _isBaseTransparent
+                ? Color.FromArgb(0x45, 0x33, 0x41, 0x55)
+                : Color.FromRgb(0x33, 0x41, 0x55);
+        }
+        if (_matSteer?.Brush is SolidColorBrush steerBrush)
+        {
+            steerBrush.Color = _isBaseTransparent
+                ? Color.FromArgb(0x55, 0x47, 0x55, 0x69)
+                : Color.FromRgb(0x47, 0x55, 0x69);
+        }
+    }
+
+    private void ApplyLayoutMode()
+    {
+        if (ViewportToolbar != null)
+        {
+            ViewportToolbar.Visibility = _enableViewportToolbar ? Visibility.Visible : Visibility.Collapsed;
+        }
+        if (TxtTopLeftHint != null)
+        {
+            TxtTopLeftHint.Text = _enableViewportToolbar
+                ? "左键旋转 · 滚轮缩放"
+                : "🖐️ 3D CAD 实体模型 · 鼠标左键旋转 滚轮缩放";
+        }
+        if (HeaderSection != null)
+        {
+            HeaderSection.Visibility = _isPopoutMode ? Visibility.Collapsed : Visibility.Visible;
+        }
+        if (StatusFooterSection != null)
+        {
+            StatusFooterSection.Visibility = _isPopoutMode ? Visibility.Collapsed : Visibility.Visible;
+        }
+        if (BtnPopout3D != null)
+        {
+            BtnPopout3D.Visibility = _isPopoutMode ? Visibility.Collapsed : Visibility.Visible;
+        }
+        if (BtnToggleReadout != null)
+        {
+            BtnToggleReadout.Visibility = _isPopoutMode ? Visibility.Collapsed : Visibility.Visible;
+            BtnToggleReadout.Content = _isReadoutCollapsed ? "展开读数" : "收起读数";
+        }
+        if (ReadoutCardSection != null)
+        {
+            ReadoutCardSection.Visibility = (_isPopoutMode || _isReadoutCollapsed) ? Visibility.Collapsed : Visibility.Visible;
+        }
+    }
+
+    // =========================================================================
+    // 3D 视窗快捷缩放、标准三视图切换与独立弹窗事件
+    // =========================================================================
+
+    private static readonly Point3D DefaultFocusTarget = new(0.0, -0.01, 0.11);
+
+    private void ScaleCameraDistance(double factor)
+    {
+        if (ViewportHand.Camera is not PerspectiveCamera cam) return;
+        Vector3D offset = cam.Position - DefaultFocusTarget;
+        double dist = offset.Length;
+        double newDist = Math.Clamp(dist * factor, 0.09, 1.20);
+        if (dist > 1e-6)
+        {
+            offset.Normalize();
+            cam.Position = DefaultFocusTarget + offset * newDist;
+            cam.LookDirection = DefaultFocusTarget - cam.Position;
+        }
+    }
+
+    private void SetCameraPreset(Point3D pos, Vector3D up)
+    {
+        if (ViewportHand.Camera is not PerspectiveCamera cam) return;
+        cam.Position = pos;
+        cam.LookDirection = DefaultFocusTarget - pos;
+        cam.UpDirection = up;
+    }
+
+    private void OnZoomInClick(object sender, RoutedEventArgs e) => ScaleCameraDistance(0.82);
+    private void OnZoomOutClick(object sender, RoutedEventArgs e) => ScaleCameraDistance(1.22);
+
+    private void OnResetCameraClick(object sender, RoutedEventArgs e)
+    {
+        if (ViewportHand.Camera is not PerspectiveCamera cam) return;
+        cam.Position = new Point3D(0.20, -0.32, 0.22);
+        cam.LookDirection = new Vector3D(-0.20, 0.31, -0.11);
+        cam.UpDirection = new Vector3D(0, 0, 1);
+    }
+
+    private void OnViewFrontClick(object sender, RoutedEventArgs e) => SetCameraPreset(new Point3D(0.0, -0.38, 0.11), new Vector3D(0, 0, 1));
+    private void OnViewSideClick(object sender, RoutedEventArgs e)  => SetCameraPreset(new Point3D(0.38, -0.01, 0.11), new Vector3D(0, 0, 1));
+    private void OnViewTopClick(object sender, RoutedEventArgs e)   => SetCameraPreset(new Point3D(0.0, -0.01, 0.48), new Vector3D(0, 1, 0));
+
+    private void OnToggleReadoutClick(object sender, RoutedEventArgs e)
+    {
+        IsReadoutCollapsed = !IsReadoutCollapsed;
+    }
+
+    private void OnPopoutClick(object sender, RoutedEventArgs e)
+    {
+        PopoutRequested?.Invoke(this, EventArgs.Empty);
     }
 
     private void BuildWorkspace3D()

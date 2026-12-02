@@ -2768,7 +2768,8 @@
                     <Grid Margin="14,10">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="480"/>
+                            <ColumnDefinition Width="6"/>
+                            <ColumnDefinition Width="480" MinWidth="360"/>
                         </Grid.ColumnDefinitions>
 
                         <!-- 左侧：笛卡尔空间输入、全局逆解三值对比与可达范围 -->
@@ -3269,8 +3270,13 @@
                             </StackPanel>
                         </ScrollViewer>
 
+                        <!-- 可拖拽分隔条：支持直接拉宽右侧 3D 可视化视窗 -->
+                        <GridSplitter Grid.Column="1" Width="6" HorizontalAlignment="Center" VerticalAlignment="Stretch"
+                                      Background="Transparent" Cursor="SizeWE" ShowsPreview="True"
+                                      ToolTip="左右拖动可放大/缩小 3D 视窗宽度"/>
+
                         <!-- 右侧：3D URDF 手势姿态 + 目标/解算/实际三球对比 + 可达曲面可视化 -->
-                        <Border Grid.Column="1" Background="#FFFFFF" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="8" Padding="12">
+                        <Border Grid.Column="2" Background="#FFFFFF" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="8" Padding="12">
                             <Grid>
                                 <Grid.RowDefinitions>
                                     <RowDefinition Height="Auto"/>
@@ -3278,7 +3284,8 @@
                                     <RowDefinition Height="*"/>
                                 </Grid.RowDefinitions>
                                 <DockPanel Grid.Row="0" Margin="0,0,0,6">
-                                    <TextBlock Text="3D URDF 指尖空间三球对比监控" FontWeight="Bold" Foreground="{StaticResource TextPrimary}" FontSize="13"/>
+                                    <Button DockPanel.Dock="Right" Style="{StaticResource SecondaryBtn}" Content="⛶ 独立放大" Padding="7,2" FontSize="10.5" Margin="8,0,0,0" Click="OnOpenHand3DViewerClick" ToolTip="弹出独立可最大化 3D 运动学视窗"/>
+                                    <TextBlock Text="3D URDF 指尖空间三球对比监控" FontWeight="Bold" Foreground="{StaticResource TextPrimary}" FontSize="13" VerticalAlignment="Center"/>
                                     <TextBlock Text="手掌基座坐标系 (base_link)" Foreground="{StaticResource TextSecondary}" FontSize="10.5" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                                 </DockPanel>
 
@@ -3287,10 +3294,15 @@
                                     <CheckBox IsChecked="{Binding ShowCartesianMarkers3D, Mode=TwoWay}" Content="对比三球" FontSize="11" Foreground="#334155" Margin="0,0,10,0" VerticalAlignment="Center"/>
                                     <CheckBox IsChecked="{Binding ShowCartesianErrorLines3D, Mode=TwoWay}" Content="误差连线" FontSize="11" Foreground="#334155" Margin="0,0,10,0" VerticalAlignment="Center"/>
                                     <CheckBox IsChecked="{Binding ShowWorkspaceSurface3D, Mode=TwoWay}" Content="可达工作空间" FontSize="11" Foreground="#334155" Margin="0,0,10,0" VerticalAlignment="Center"/>
-                                    <CheckBox IsChecked="{Binding ShowBaseAxes3D, Mode=TwoWay}" Content="基座XYZ轴" FontSize="11" Foreground="#334155" VerticalAlignment="Center"/>
+                                    <CheckBox IsChecked="{Binding ShowBaseAxes3D, Mode=TwoWay}" Content="基座{Base}" FontSize="11" Foreground="#334155" Margin="0,0,8,2" VerticalAlignment="Center"/>
+                                    <CheckBox IsChecked="{Binding ShowReferenceGrid3D, Mode=TwoWay}" Content="网格(10mm)" FontSize="11" Foreground="#334155" Margin="0,0,8,2" VerticalAlignment="Center"/>
+                                    <CheckBox IsChecked="{Binding ShowTipAxes3D, Mode=TwoWay}" Content="指尖{Tip}" FontSize="11" Foreground="#334155" Margin="0,0,8,2" VerticalAlignment="Center"/>
+                                    <CheckBox IsChecked="{Binding ShowJointAxes3D, Mode=TwoWay}" Content="关节{Joint}" FontSize="11" Foreground="#334155" Margin="0,0,8,2" VerticalAlignment="Center"/>
+                                    <CheckBox IsChecked="{Binding ShowJacobianVectors3D, Mode=TwoWay}" Content="雅可比" FontSize="11" Foreground="#334155" Margin="0,0,8,2" VerticalAlignment="Center"/>
+                                    <CheckBox IsChecked="{Binding IsBaseTransparent3D, Mode=TwoWay}" Content="壳体半透明" FontSize="11" Foreground="#334155" Margin="0,0,0,2" VerticalAlignment="Center"/>
                                 </WrapPanel>
 
-                                <ctrl:HandVisualControl x:Name="HandVisualCartesian" Grid.Row="2"/>
+                                <ctrl:HandVisualControl x:Name="HandVisualCartesian" Grid.Row="2" EnableViewportToolbar="True" PopoutRequested="OnOpenHand3DViewerClick"/>
                             </Grid>
                         </Border>
                     </Grid>
