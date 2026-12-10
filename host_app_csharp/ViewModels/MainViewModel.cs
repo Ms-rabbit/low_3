@@ -92,6 +92,93 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private readonly double[] _lastEvaluatedTargets = new double[5];
     private readonly bool[] _jointTrajectoryDone = new bool[5];
 
+    // 组联动控制目标角度 (弯曲 J1~J3 / 侧摆 J4~J5)
+    private bool _isSyncingGroupTargets = false;
+
+    [ObservableProperty]
+    private double _groupBendTargetDeg = 0.0;
+
+    [ObservableProperty]
+    private double _groupWaveTargetDeg = 0.0;
+
+    partial void OnGroupBendTargetDegChanged(double value)
+    {
+        ApplyGroupTarget(0, 3, value, v => GroupBendTargetDeg = v);
+    }
+
+    partial void OnGroupWaveTargetDegChanged(double value)
+    {
+        ApplyGroupTarget(3, 5, value, v => GroupWaveTargetDeg = v);
+    }
+
+    private void ApplyGroupTarget(int startIndex, int endExclusive, double value, Action<double> revertSetter)
+    {
+        if (_isSyncingGroupTargets || _isSyncingTargets != 0)
+        {
+            return;
+        }
+
+        if (!IsConnected)
+        {
+            double sum = 0;
+            int count = 0;
+            for (int i = startIndex; i < endExclusive && i < Joints.Count; i++)
+            {
+                sum += Joints[i].CurrentAngleDeg;
+                count++;
+            }
+            double fallback = count > 0 ? Math.Round(sum / count, 1) : 0.0;
+            _isSyncingGroupTargets = true;
+            try
+            {
+                revertSetter(fallback);
+            }
+            finally
+            {
+                _isSyncingGroupTargets = false;
+            }
+            return;
+        }
+
+        for (int i = startIndex; i < endExclusive && i < Joints.Count; i++)
+        {
+            Joints[i].TargetAngleDeg = Math.Clamp(value, Joints[i].MinAngle, Joints[i].MaxAngle);
+        }
+    }
+
+    /// <summary>
+    /// 组联动目标快速归零 (startIndex..endExclusive)
+    /// </summary>
+    public void ResetGroupTargetsToZero(int startIndex, int endExclusive, bool isWaveGroup)
+    {
+        if (!IsConnected)
+        {
+            return;
+        }
+
+        for (int i = startIndex; i < endExclusive && i < Joints.Count; i++)
+        {
+            Joints[i].TargetAngleDeg = 0.0;
+        }
+
+        _isSyncingGroupTargets = true;
+        try
+        {
+            if (isWaveGroup)
+            {
+                GroupWaveTargetDeg = 0.0;
+            }
+            else
+            {
+                GroupBendTargetDeg = 0.0;
+            }
+        }
+        finally
+        {
+            _isSyncingGroupTargets = false;
+        }
+    }
+
 
 
     // 关节运动状态与实时角速度估算器 (FR-ANG-005)
@@ -555,14 +642,14 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private bool _isKeyInteractiveEnabled = false;
 
     [ObservableProperty]
-    private string _selectedInteractiveKey = "Space";
+    private string _selectedInteractiveKey = GlobalKeyTriggerService.DefaultTriggerKey;
 
     [ObservableProperty]
     private string _interactiveStatusText = "待机 (1次:逐指 / 2次:全指)";
 
     public IReadOnlyList<string> AvailableInteractiveKeys { get; } = new[]
     {
-        "Space", "F8", "F9", "F10", "F11", "F12", "Pause", "ScrollLock", "Enter"
+        "Ctrl+Alt+Shift+F9", "F16", "F17", "F18", "F19", "F20", "F21", "F22", "F23", "F24"
     };
 
 
@@ -3693,6 +3780,17 @@ public partial class MainViewModel : ObservableObject, IDisposable
         SyncTargetsToWorker();
 
         SaveLastPoseToFile();
+
+        _isSyncingGroupTargets = true;
+        try
+        {
+            GroupBendTargetDeg = 0.0;
+            GroupWaveTargetDeg = 0.0;
+        }
+        finally
+        {
+            _isSyncingGroupTargets = false;
+        }
 
         AddLog("CMD", "目标复位", "操作: 所有 5 关节目标角度归零 (0°)");
 

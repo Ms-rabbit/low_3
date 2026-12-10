@@ -6,7 +6,7 @@ echo ===================================================
 set DOTNET_ROOT=%USERPROFILE%\.dotnet
 set PATH=%USERPROFILE%\.dotnet;%PATH%
 
-dotnet publish HandHostApp.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o ./publish
+dotnet publish HandHostApp.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:DebugType=none -p:DebugSymbols=false -o ./publish
 if errorlevel 1 (
     echo.
     echo ===================================================

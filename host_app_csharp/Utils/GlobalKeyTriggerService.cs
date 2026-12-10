@@ -13,7 +13,7 @@ namespace HandHostApp.Utils;
 public sealed class HotkeyConfig
 {
     public bool IsEnabled { get; set; } = false;
-    public string TriggerKey { get; set; } = "Space";
+    public string TriggerKey { get; set; } = GlobalKeyTriggerService.DefaultTriggerKey;
     public int DoublePressWindowMs { get; set; } = 350;
 }
 
@@ -22,9 +22,15 @@ public sealed class HotkeyConfig
 /// </summary>
 public sealed class GlobalKeyTriggerService : IDisposable
 {
+    public const string DefaultTriggerKey = "Ctrl+Alt+Shift+F9";
+
     private const int WmHotKey = 0x0312;
     private const int HotKeyId = 0x4841; // "HA"
+    private const uint ModAlt = 0x0001;
+    private const uint ModControl = 0x0002;
+    private const uint ModShift = 0x0004;
     private const uint ModNoRepeat = 0x4000;
+    private const uint ModCtrlAltShift = ModControl | ModAlt | ModShift;
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
@@ -32,18 +38,20 @@ public sealed class GlobalKeyTriggerService : IDisposable
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
 
-    public static readonly IReadOnlyDictionary<string, uint> SupportedKeys = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase)
-    {
-        ["Space"] = 0x20,
-        ["F8"] = 0x77,
-        ["F9"] = 0x78,
-        ["F10"] = 0x79,
-        ["F11"] = 0x7A,
-        ["F12"] = 0x7B,
-        ["Pause"] = 0x13,
-        ["ScrollLock"] = 0x91,
-        ["Enter"] = 0x0D
-    };
+    public static readonly IReadOnlyDictionary<string, (uint Modifiers, uint VirtualKey)> SupportedKeys =
+        new Dictionary<string, (uint Modifiers, uint VirtualKey)>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Ctrl+Alt+Shift+F9"] = (ModCtrlAltShift, 0x78), // VK_F9
+            ["F16"] = (0u, 0x7F),
+            ["F17"] = (0u, 0x80),
+            ["F18"] = (0u, 0x81),
+            ["F19"] = (0u, 0x82),
+            ["F20"] = (0u, 0x83),
+            ["F21"] = (0u, 0x84),
+            ["F22"] = (0u, 0x85),
+            ["F23"] = (0u, 0x86),
+            ["F24"] = (0u, 0x87)
+        };
 
     private readonly DispatcherTimer _singlePressTimer;
     private HwndSource? _hwndSource;
@@ -55,7 +63,7 @@ public sealed class GlobalKeyTriggerService : IDisposable
     private const int DoublePressCooldownMs = 200;
 
     public bool IsRegistered => _isRegistered;
-    public string CurrentKeyName { get; private set; } = "Space";
+    public string CurrentKeyName { get; private set; } = DefaultTriggerKey;
     public int DoublePressWindowMs { get; set; } = 350;
     public string LastError { get; private set; } = string.Empty;
 
@@ -85,7 +93,7 @@ public sealed class GlobalKeyTriggerService : IDisposable
                 {
                     if (!SupportedKeys.ContainsKey(cfg.TriggerKey))
                     {
-                        cfg.TriggerKey = "Space";
+                        cfg.TriggerKey = DefaultTriggerKey;
                     }
                     cfg.DoublePressWindowMs = Math.Clamp(cfg.DoublePressWindowMs, 150, 800);
                     return cfg;
@@ -124,10 +132,10 @@ public sealed class GlobalKeyTriggerService : IDisposable
         ResetPendingClicks();
         Unregister();
 
-        if (!SupportedKeys.TryGetValue(keyName, out uint vk))
+        if (!SupportedKeys.TryGetValue(keyName, out var keySpec))
         {
-            keyName = "Space";
-            vk = SupportedKeys["Space"];
+            keyName = DefaultTriggerKey;
+            keySpec = SupportedKeys[DefaultTriggerKey];
         }
         CurrentKeyName = keyName;
 
@@ -142,7 +150,7 @@ public sealed class GlobalKeyTriggerService : IDisposable
             return false;
         }
 
-        bool ok = RegisterHotKey(_hwnd, HotKeyId, ModNoRepeat, vk);
+        bool ok = RegisterHotKey(_hwnd, HotKeyId, keySpec.Modifiers | ModNoRepeat, keySpec.VirtualKey);
         if (!ok)
         {
             int err = Marshal.GetLastWin32Error();

@@ -8,6 +8,7 @@
         xmlns:sp="clr-namespace:ScottPlot.WPF;assembly=ScottPlot.WPF"
         mc:Ignorable="d"
         Title="低自由度三指五自由度灵巧手 便携式上位机 (low_master USB HID)" 
+        Icon="pack://application:,,,/Assets/app.ico"
         Height="840" Width="1280" MinHeight="720" MinWidth="1080"
         Background="#F8FAFC" WindowStartupLocation="CenterScreen">
 
@@ -425,7 +426,7 @@
                                 </Grid.ColumnDefinitions>
                                 <CheckBox Content="⌨️ 全局按键互动" IsChecked="{Binding IsKeyInteractiveEnabled, Mode=TwoWay}"
                                           FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center"/>
-                                <ComboBox Grid.Column="1" Width="70" Height="22" FontSize="10"
+                                <ComboBox Grid.Column="1" Width="128" Height="22" FontSize="10"
                                           ItemsSource="{Binding AvailableInteractiveKeys}"
                                           SelectedItem="{Binding SelectedInteractiveKey, Mode=TwoWay}"
                                           ToolTip="选择全局触发按键（自动保存，后台生效）"/>
@@ -760,6 +761,7 @@
                                 <Grid>
                                     <Grid.RowDefinitions>
                                         <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
                                         <RowDefinition Height="*"/>
                                     </Grid.RowDefinitions>
 
@@ -773,7 +775,69 @@
                                         </StackPanel>
                                     </DockPanel>
 
-                                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                                    <!-- 组联动控制面板 (三指弯曲同步 / 双侧摆同步) -->
+                                    <Border Grid.Row="1" Background="#F8FAFC" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="8" Padding="10,7" Margin="0,0,0,8">
+                                        <Grid>
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto"/>
+                                                <RowDefinition Height="Auto"/>
+                                            </Grid.RowDefinitions>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="125"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="54"/>
+                                                <ColumnDefinition Width="34"/>
+                                            </Grid.ColumnDefinitions>
+
+                                            <!-- Row 0: 三指弯曲联动 (J1~J3) -->
+                                            <TextBlock Grid.Row="0" Grid.Column="0" Text="✊ 弯曲联动 (J1~J3)" FontWeight="Bold" Foreground="{StaticResource TextPrimary}" FontSize="11.5" VerticalAlignment="Center"/>
+                                            <Slider Grid.Row="0" Grid.Column="1"
+                                                    Tag="BEND"
+                                                    IsEnabled="{Binding IsConnected}"
+                                                    Minimum="{Binding Joints[0].MinAngle}"
+                                                    Maximum="{Binding Joints[0].MaxAngle}"
+                                                    Value="{Binding GroupBendTargetDeg, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                    IsMoveToPointEnabled="True"
+                                                    SmallChange="1" LargeChange="5"
+                                                    VerticalAlignment="Center" Margin="4,2,8,2"
+                                                    PreviewMouseLeftButtonDown="OnGroupSliderPreviewMouseDown"
+                                                    PreviewMouseWheel="OnGroupSliderPreviewMouseWheel"
+                                                    PreviewKeyDown="OnGroupSliderPreviewKeyDown"
+                                                    PreviewTouchDown="OnGroupSliderPreviewTouchDown"/>
+                                            <TextBlock Grid.Row="0" Grid.Column="2" Text="{Binding GroupBendTargetDeg, StringFormat='{}{0:F1}°'}"
+                                                       Foreground="{StaticResource PrimaryBlue}" FontWeight="Bold" FontSize="12"
+                                                       VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                                            <Button Grid.Row="0" Grid.Column="3" Style="{StaticResource SecondaryBtn}"
+                                                    IsEnabled="{Binding IsConnected}"
+                                                    Content="0°" Padding="4,1" FontSize="10.5"
+                                                    Click="OnResetGroupTargetsClick" Tag="BEND" HorizontalAlignment="Center" VerticalAlignment="Center" ToolTip="J1~J3 弯曲目标快速归零"/>
+
+                                            <!-- Row 1: 双侧摆联动 (J4~J5) -->
+                                            <TextBlock Grid.Row="1" Grid.Column="0" Text="↔️ 侧摆联动 (J4~J5)" FontWeight="Bold" Foreground="{StaticResource TextPrimary}" FontSize="11.5" VerticalAlignment="Center" Margin="0,4,0,0"/>
+                                            <Slider Grid.Row="1" Grid.Column="1"
+                                                    Tag="WAVE"
+                                                    IsEnabled="{Binding IsConnected}"
+                                                    Minimum="{Binding Joints[3].MinAngle}"
+                                                    Maximum="{Binding Joints[3].MaxAngle}"
+                                                    Value="{Binding GroupWaveTargetDeg, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                    IsMoveToPointEnabled="True"
+                                                    SmallChange="1" LargeChange="5"
+                                                    VerticalAlignment="Center" Margin="4,6,8,2"
+                                                    PreviewMouseLeftButtonDown="OnGroupSliderPreviewMouseDown"
+                                                    PreviewMouseWheel="OnGroupSliderPreviewMouseWheel"
+                                                    PreviewKeyDown="OnGroupSliderPreviewKeyDown"
+                                                    PreviewTouchDown="OnGroupSliderPreviewTouchDown"/>
+                                            <TextBlock Grid.Row="1" Grid.Column="2" Text="{Binding GroupWaveTargetDeg, StringFormat='{}{0:F1}°'}"
+                                                       Foreground="{StaticResource PrimaryBlue}" FontWeight="Bold" FontSize="12"
+                                                       VerticalAlignment="Center" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+                                            <Button Grid.Row="1" Grid.Column="3" Style="{StaticResource SecondaryBtn}"
+                                                    IsEnabled="{Binding IsConnected}"
+                                                    Content="0°" Padding="4,1" FontSize="10.5"
+                                                    Click="OnResetGroupTargetsClick" Tag="WAVE" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,4,0,0" ToolTip="J4~J5 侧摆目标快速归零"/>
+                                        </Grid>
+                                    </Border>
+
+                                    <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
                                         <ItemsControl ItemsSource="{Binding Joints}">
                                             <ItemsControl.ItemTemplate>
                                                 <DataTemplate>

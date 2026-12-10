@@ -1,0 +1,28 @@
+﻿[
+  {
+    "StepIndex": 1,
+    "AngleJ1": 25,
+    "AngleJ2": 25,
+    "AngleJ3": 25,
+    "MidJ1": 20,
+    "MidJ2": 0,
+    "MidJ3": 0,
+    "AngleJ4": 45,
+    "AngleJ5": 45,
+    "Speed": 100,
+    "DelayMs": 1200
+  },
+  {
+    "StepIndex": 2,
+    "AngleJ1": -45,
+    "AngleJ2": -45,
+    "AngleJ3": -45,
+    "MidJ1": 0,
+    "MidJ2": 0,
+    "MidJ3": 0,
+    "AngleJ4": 0,
+    "AngleJ5": 0,
+    "Speed": 100,
+    "DelayMs": 800
+  }
+]

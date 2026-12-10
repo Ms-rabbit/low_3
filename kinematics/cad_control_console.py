@@ -14,19 +14,25 @@ import tkinter as tk
 from tkinter import ttk
 import numpy as np
 
-CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
-PROJECT_ROOT = os.path.dirname(CURRENT_DIR)
-for p in (CURRENT_DIR, PROJECT_ROOT):
-    if p not in sys.path:
-        sys.path.insert(0, p)
+if getattr(sys, 'frozen', False):
+    BASE_DIR = getattr(sys, '_MEIPASS', os.path.dirname(os.path.abspath(sys.executable)))
+    if BASE_DIR not in sys.path:
+        sys.path.insert(0, BASE_DIR)
+else:
+    CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
+    PROJECT_ROOT = os.path.dirname(CURRENT_DIR)
+    for p in (CURRENT_DIR, PROJECT_ROOT):
+        if p not in sys.path:
+            sys.path.insert(0, p)
+    BASE_DIR = PROJECT_ROOT
 
 import mujoco
 import mujoco.viewer
 from hand_kinematics import DexterousHand5DoF
 from linkage_solver import solve_left_finger, solve_right_finger, solve_mid_finger
 
-URDF_PATH = os.path.join(PROJECT_ROOT, "3f-URDF", "urdf", "3f-URDF_fixed.urdf")
-MESH_DIR = os.path.join(PROJECT_ROOT, "3f-URDF", "meshes")
+URDF_PATH = os.path.join(BASE_DIR, "3f-URDF", "urdf", "3f-URDF_fixed.urdf")
+MESH_DIR = os.path.join(BASE_DIR, "3f-URDF", "meshes")
 
 # -----------------------------------------------------------------------------
 # 双语文本资源

@@ -2259,6 +2259,100 @@ public partial class MainWindow : Window
 
 
 
+    private bool IsGroupControlAllowed(string? groupTag, out string errorTitle, out string errorMsg)
+    {
+        errorTitle = "操作提示";
+        errorMsg = string.Empty;
+
+        var vm = ViewModel;
+        if (vm == null)
+        {
+            errorMsg = "未找到有效设备！";
+            return false;
+        }
+
+        int start = groupTag == "WAVE" ? 3 : 0;
+        int end = groupTag == "WAVE" ? 5 : 3;
+
+        if (vm.Joints.Count < end)
+        {
+            return IsJointControlAllowed(null, out errorTitle, out errorMsg);
+        }
+
+        for (int i = start; i < end; i++)
+        {
+            if (!IsJointControlAllowed(vm.Joints[i], out errorTitle, out errorMsg))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private void OnGroupSliderPreviewMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton != MouseButton.Left) return;
+
+        if (sender is FrameworkElement fe && !IsGroupControlAllowed(fe.Tag as string, out string errorTitle, out string errorMsg))
+        {
+            e.Handled = true;
+            (sender as IInputElement)?.ReleaseMouseCapture();
+            ShowWarningMessageBox(errorTitle, errorMsg);
+        }
+    }
+
+    private void OnGroupSliderPreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (sender is FrameworkElement fe && !IsGroupControlAllowed(fe.Tag as string, out string errorTitle, out string errorMsg))
+        {
+            e.Handled = true;
+            ShowWarningMessageBox(errorTitle, errorMsg);
+        }
+    }
+
+    private void OnGroupSliderPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key is Key.Left or Key.Right or Key.Up or Key.Down or Key.PageDown or Key.PageUp or Key.Home or Key.End)
+        {
+            if (sender is FrameworkElement fe && !IsGroupControlAllowed(fe.Tag as string, out string errorTitle, out string errorMsg))
+            {
+                e.Handled = true;
+                ShowWarningMessageBox(errorTitle, errorMsg);
+            }
+        }
+    }
+
+    private void OnGroupSliderPreviewTouchDown(object sender, TouchEventArgs e)
+    {
+        if (sender is FrameworkElement fe && !IsGroupControlAllowed(fe.Tag as string, out string errorTitle, out string errorMsg))
+        {
+            e.Handled = true;
+            ShowWarningMessageBox(errorTitle, errorMsg);
+        }
+    }
+
+    private void OnResetGroupTargetsClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button btn && btn.Tag is string groupTag)
+        {
+            if (!IsGroupControlAllowed(groupTag, out string errorTitle, out string errorMsg))
+            {
+                ShowWarningMessageBox(errorTitle, errorMsg);
+                return;
+            }
+
+            if (groupTag == "WAVE")
+            {
+                ViewModel?.ResetGroupTargetsToZero(3, 5, isWaveGroup: true);
+            }
+            else
+            {
+                ViewModel?.ResetGroupTargetsToZero(0, 3, isWaveGroup: false);
+            }
+        }
+    }
+
     private void OnCalibSingleJointClick(object sender, RoutedEventArgs e)
 
     {

@@ -390,9 +390,7 @@ void StartCANRouterTask(void *argument)
         g_sys_feedback.raw_temp[3+i]    = g_WaveNodes[i].Temperature;
     }
     
-    // 主控状态 (先给默认值，如果后续有专门任务更新可被覆盖)
-    g_sys_feedback.rgb_state = 0;
-    g_sys_feedback.pump_state = 0;
+    // 主控状态（rgb_state 由 StartRGBTasksk05 更新，pump_state 由 StartPumpControlTask 更新，此处不再强行清零）
 
     // 4. 安全处理机制 (故障码与错误码分级检测及链路汇总)
     if (g_target_out_of_range_err) {
@@ -1393,13 +1391,13 @@ void StartPumpControlTask(void *argument)
   {
     Protocol_GetCmd(&cmd);
     
-    // 如果系统进入了运行态，则开启气泵和风扇，否则关闭
-    if (g_sys_feedback.sys_state == 0x01) {
-        // Pump_Enable();
-        // Fan_SetSpeed(100);
+    // 如果系统进入了运行态或处于过热保护态，则开启气泵/风扇，否则关闭
+    if (g_sys_feedback.sys_state == 0x01 || g_protect_state == PROTECT_OVERHEAT) {
+        PWM_FAN_SetDuty(100);
+        g_sys_feedback.pump_state = 1;
     } else {
-        // Pump_Disable();
-        // Fan_SetSpeed(0);
+        PWM_FAN_SetDuty(0);
+        g_sys_feedback.pump_state = 0;
     }
     
     osDelay(50);
@@ -1420,62 +1418,70 @@ void StartRGBTasksk05(void *argument)
   /* Infinite loop */
   for(;;)
   {
-//    switch (g_protect_state) {
-//        case PROTECT_VOLTAGE:
-//            // 电源电压异常 -> 红灯快速闪烁
-//            RGB_SetColor(RGB_RED);
-//            osDelay(50);
-//            RGB_SetColor(RGB_OFF);
-//            osDelay(50);
-//            break;
-//            
-//        case PROTECT_STALL:
-//            // 电机堵转 / 过载 -> 红灯闪烁
-//            RGB_SetColor(RGB_RED);
-//            osDelay(200);
-//            RGB_SetColor(RGB_OFF);
-//            osDelay(200);
-//            break;
-//            
-//        case PROTECT_OVERHEAT:
-//            // 腔体过热 -> 红灯常亮
-//            RGB_SetColor(RGB_RED);
-//            osDelay(500);
-//            break;
-//            
-//        case PROTECT_OVERLIMIT:
-//            // 行程超限 -> 黄灯闪烁
-//            RGB_SetColor(RGB_YELLOW);
-//            osDelay(200);
-//            RGB_SetColor(RGB_OFF);
-//            osDelay(200);
-//            break;
-//            
-//        case PROTECT_COMM_LOSS:
-//            // 通信中断 -> 黄灯常亮
-//            RGB_SetColor(RGB_YELLOW);
-//            osDelay(500);
-//            break;
-//            
-//        case PROTECT_NONE:
-//        default:
-//            if (g_sys_feedback.sys_state == 0x01) {
-//                // 运行中：绿灯
-//                RGB_SetColor(RGB_GREEN);
-//                osDelay(500);
-//            } else if (g_sys_feedback.sys_state == 0xFF) {
-//                // 一般故障
-//                RGB_SetColor(RGB_RED);
-//                osDelay(200);
-//                RGB_SetColor(RGB_OFF);
-//                osDelay(200);
-//            } else {
-//                // 停机待命：蓝灯
-//                RGB_SetColor(RGB_BLUE);
-//                osDelay(500);
-//            }
-//            break;
-//    }
+    switch (g_protect_state) {
+        case PROTECT_VOLTAGE:
+            // 电源电压异常 -> 红灯快速闪烁
+            g_sys_feedback.rgb_state = (uint8_t)RGB_RED;
+            RGB_SetColor(RGB_RED);
+            osDelay(50);
+            RGB_SetColor(RGB_OFF);
+            osDelay(50);
+            break;
+            
+        case PROTECT_STALL:
+            // 电机堵转 / 过载 -> 红灯闪烁
+            g_sys_feedback.rgb_state = (uint8_t)RGB_RED;
+            RGB_SetColor(RGB_RED);
+            osDelay(200);
+            RGB_SetColor(RGB_OFF);
+            osDelay(200);
+            break;
+            
+        case PROTECT_OVERHEAT:
+            // 腔体过热 -> 红灯常亮
+            g_sys_feedback.rgb_state = (uint8_t)RGB_RED;
+            RGB_SetColor(RGB_RED);
+            osDelay(500);
+            break;
+            
+        case PROTECT_OVERLIMIT:
+            // 行程超限 -> 黄灯闪烁
+            g_sys_feedback.rgb_state = (uint8_t)RGB_YELLOW;
+            RGB_SetColor(RGB_YELLOW);
+            osDelay(200);
+            RGB_SetColor(RGB_OFF);
+            osDelay(200);
+            break;
+            
+        case PROTECT_COMM_LOSS:
+            // 通信中断 -> 黄灯常亮
+            g_sys_feedback.rgb_state = (uint8_t)RGB_YELLOW;
+            RGB_SetColor(RGB_YELLOW);
+            osDelay(500);
+            break;
+            
+        case PROTECT_NONE:
+        default:
+            if (g_sys_feedback.sys_state == 0x01) {
+                // 运行中：绿灯
+                g_sys_feedback.rgb_state = (uint8_t)RGB_GREEN;
+                RGB_SetColor(RGB_GREEN);
+                osDelay(500);
+            } else if (g_sys_feedback.sys_state == 0xFF) {
+                // 一般故障
+                g_sys_feedback.rgb_state = (uint8_t)RGB_RED;
+                RGB_SetColor(RGB_RED);
+                osDelay(200);
+                RGB_SetColor(RGB_OFF);
+                osDelay(200);
+            } else {
+                // 停机待命：蓝灯
+                g_sys_feedback.rgb_state = (uint8_t)RGB_BLUE;
+                RGB_SetColor(RGB_BLUE);
+                osDelay(500);
+            }
+            break;
+    }
   }
   /* USER CODE END StartRGBTasksk05 */
 }
