@@ -58,3 +58,11 @@ __pycache__/
 
 scratch/*
 !scratch/patch_tmc.py
+
+
+# Build output & C# publish runtime artifacts
+build/
+host_app_csharp/publish/*.pdb
+host_app_csharp/publish/crash.log
+host_app_csharp/publish/last_pose.json
+host_app_csharp/publish/joint_limits.json

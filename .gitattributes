@@ -1,0 +1,1 @@
+host_app_csharp/publish/HandHostApp.exe filter=lfs diff=lfs merge=lfs -text
