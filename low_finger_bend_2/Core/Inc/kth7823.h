@@ -4,11 +4,19 @@
 #include "main.h"
 #include "spi.h"
 
+#ifndef FLASH_USER_START_ADDR
 #define FLASH_USER_START_ADDR   0x0801F800U  /* STM32G431 128KB Flash 第63页基地址 */
+#endif
 #define FLASH_USER_PAGE         63           /* 第63页 */
 
 extern uint16_t g_hall_angle;
 extern uint16_t g_kth7823_offset;
+
+/* 片上 Flash Page 63 共享双字存储的电角度偏置零点 (PHI_E_OFFSET) 参数 */
+#define FLASH_PHI_E_MAGIC       0x504849ULL  /* "PHI" 24-bit 魔数 */
+extern volatile uint8_t  g_flash_phi_e_valid;
+extern volatile uint16_t g_flash_phi_e_offset;
+extern volatile uint8_t  g_flash_spienc_invert;
 
 /* 供 STM32CubeMonitor 等调试工具实时观测波形的全局变量 (单位: 度 °) */
 extern volatile float g_hall_angle_deg;
@@ -38,7 +46,9 @@ void kth7823_init(void);
 uint16_t kth7823_read(void);
 void kth7823_clear_fault(void);
 void kth7823_read_flash_offset(void);
-void kth7823_save_zero_to_flash(uint16_t offset);
+uint8_t kth7823_save_zero_to_flash(uint16_t offset);
+uint8_t kth7823_save_phi_e_to_flash(uint16_t phi_e_offset, uint8_t invert_dir);
+uint8_t kth7823_apply_zero_calib(void);
 
 /* SPI 采样数据到角度转化函数 */
 float kth7823_raw_to_angle(uint16_t raw_data);

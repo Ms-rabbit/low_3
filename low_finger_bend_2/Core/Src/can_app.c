@@ -1,11 +1,20 @@
 #include "can_app.h"
 
 volatile uint8_t g_fault_override_active = 0; /* 故障屏蔽单指调试标志 */
+volatile uint8_t g_zero_calib_pending    = 0; /* 标零延迟到主循环执行标志，严禁在 Priority 0 中断内擦写 Flash */
+volatile uint8_t g_flash_save_pending    = 0; /* Flash 固化延迟到主循环执行标志 */
+volatile uint8_t g_offset_sync_pending   = 0; /* 参数同步更新零偏后的外环复位标志 */
+volatile uint8_t g_phi_e_calib_pending   = 0; /* 自动电角度偏置标定+写Flash延迟标志 */
+volatile uint8_t g_phi_e_manual_pending  = 0; /* 手动下发电角度偏置+写Flash延迟标志 */
+volatile uint16_t g_phi_e_manual_val     = 0;
 #include <string.h>
 #include "strains.h"
 #include "kth7823.h"
 #include "temperature.h"
 #include "tmc_contrl.h"
+#include "ota_shared.h"
+#include "ota_flash.h"
+volatile uint8_t g_ota_enter_boot_pending = 0;
 // 如果这里需要包含电机的头文件，可以自行添加，比如 #include "motor.h"
 
 // CAN 滤波器配置和启动
@@ -68,11 +77,26 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
         FDCAN_RxHeaderTypeDef RxHeader;
         static uint8_t RxData[64];
 
-        if (HAL_FDCAN_GetRxMessage(hfdcan, FDCAN_RX_FIFO0, &RxHeader, RxData) == HAL_OK)
+        /* 关键修复：循环排空 3 级深度 RX FIFO0，防止突发广播/控制帧积压导致后续位置指令全部被丢弃 */
+        while (HAL_FDCAN_GetRxFifoFillLevel(hfdcan, FDCAN_RX_FIFO0) > 0U)
         {
+            if (HAL_FDCAN_GetRxMessage(hfdcan, FDCAN_RX_FIFO0, &RxHeader, RxData) != HAL_OK)
+            {
+                break;
+            }
             if (RxHeader.IdType == FDCAN_STANDARD_ID)
             {
                 uint32_t id = RxHeader.Identifier;
+                if (((id >> CAN_ID_UPGRADE_SHIFT) & 0x01U) != 0U)
+                {
+                    if ((id & 0x1FU) == CAN_DEVICE_ID &&
+                        (RxData[0] == OTA_CMD_ENTER_BOOT || RxData[0] == OTA_CMD_START))
+                    {
+                        TMC_Set_Motor_Cmd(MOTOR_MODE_STOP, 0.0f);
+                        g_ota_enter_boot_pending = 1U;
+                    }
+                    continue;
+                }
                 uint8_t msg_type = (id >> CAN_ID_MSG_TYPE_SHIFT) & 0x07;
 
                 // ========== 处理电机控制指令 ==========
@@ -127,8 +151,9 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
                                 p_mid[3] = RxData[12];
                             }
 
-                            // 固件内置弯曲关节软件限位 [-45.0°, +45.0°]，超限拒绝执行运动指令
-                            if (target_value >= -110.0f && target_value <= 90.0f) {
+                            // 电机内编调试模式允许 [-360°, +360°]；正常模式允许 [-180°, +180°] 以便重装磁铁未标零时使能就地保位不甩动
+                            float lim_max = (g_motor_internal_mode_req != 0U) ? 360.0f : 180.0f;
+                            if (target_value >= -lim_max && target_value <= lim_max) {
                                 TMC_Set_DualStage_Target(target_value, mid_target);
                             }
                         }
@@ -137,17 +162,9 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
                 // ========== 处理独立置零指令 ==========
                 else if (msg_type == MSG_TYPE_ZEROING)
                 {
-                    // 收到置零报文，下发置零模式命令
-                    TMC_Set_Motor_Cmd(MOTOR_MODE_ZEROING, 0.0f);
-                    g_kth7823_offset = g_hall_angle; // 直接使用主循环已采样的霍尔值，避免在CAN中断内直接发起SPI读取抢占总线
-                    kth7823_save_zero_to_flash(g_hall_angle); // 固化零点到 Flash，确保断电重启不丢失
-                    // BR-GL-063: 重新零点标定，校验霍尔正常后清除故障
-                    kth7823_clear_fault();
-                    if (g_hall_fault_status == HALL_FAULT_NONE) {
-                        CAN_Send_Fault_Code(0x0000U, 0U, 0U);
-                        CAN_Send_Error_Code(0x0000U, 0U, 0U);
-                    }
-                    CAN_Send_Version_Report(); // 立即向主控同步最新的 Flash 物理零偏
+                    /* 关键修复：严禁在最高优先级 FDCAN 中断中擦写 Flash（会冻结 CPU/SysTick ~22ms 并丢帧）；
+                     * 仅置位待处理标志，由主循环 1ms 上下文原子完成：KTH7823 新鲜采样 + Flash 落盘 + TMC6460 与外环全状态清零 */
+                    g_zero_calib_pending = 1U;
                 }
                 // ========== 处理主控下发的故障码/错误码查询请求 ==========
                 else if (msg_type == MSG_TYPE_FAULT_CODE)
@@ -186,14 +203,28 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
                                 g_fault_override_active = 0U;
                             }
                         }
+                        if (param_id == 0x07) {
+                            uint8_t mask = (uint8_t)(val & 0xFF);
+                            g_motor_internal_mode_req = (mask & (1U << (CAN_DEVICE_ID - 1))) ? 1U : 0U;
+                        }
                         if (param_id == (0x40 + (CAN_DEVICE_ID - 1))) {
                             g_kth7823_offset = (uint16_t)val;
+                            g_offset_sync_pending = 1U;
+                        }
+                        if (param_id == (0x45 + (CAN_DEVICE_ID - 1))) {
+                            g_phi_e_manual_val = (uint16_t)(val & 0xFFFF);
+                            g_phi_e_manual_pending = 1U;
+                        }
+                        if (param_id == 0x48) {
+                            uint8_t target_node = (uint8_t)(val & 0xFF);
+                            if (target_node == 0U || target_node == CAN_DEVICE_ID) {
+                                g_phi_e_calib_pending = 1U;
+                            }
                         }
                     }
                     else if (subcmd == 0x03) // 固化至本地 Flash
                     {
-                        kth7823_save_zero_to_flash(g_kth7823_offset);
-                        CAN_Send_Version_Report();
+                        g_flash_save_pending = 1U;
                     }
                     else if (subcmd == 0x04) // 应变片重新采样 100 次标定基准值 (Tare)
                     {
@@ -234,6 +265,14 @@ void CAN_Send_Version_Report(void)
     TxData[0] = 0x01;
     TxData[1] = 1; TxData[2] = 0; TxData[3] = 0; // HW v1.0.0
     TxData[4] = 2; TxData[5] = 1; TxData[6] = 0; // FW v2.1.0
+    {
+        Ota_Meta_t meta;
+        if (Ota_FingerLoadMeta(&meta) && meta.app_version != 0U) {
+            TxData[4] = (uint8_t)((meta.app_version >> 16U) & 0xFFU);
+            TxData[5] = (uint8_t)((meta.app_version >> 8U)  & 0xFFU);
+            TxData[6] = (uint8_t)(meta.app_version          & 0xFFU);
+        }
+    }
     TxData[7] = 2; // dev_type: 弯曲指
 
     uint32_t uid0 = HAL_GetUIDw0();
@@ -247,6 +286,10 @@ void CAN_Send_Version_Report(void)
     TxData[41] = 0;
     TxData[42] = (uint8_t)(g_kth7823_offset & 0xFF);
     TxData[43] = (uint8_t)((g_kth7823_offset >> 8) & 0xFF);
+    TxData[44] = (uint8_t)(g_calibrated_phi_e_offset & 0xFF);
+    TxData[45] = (uint8_t)((g_calibrated_phi_e_offset >> 8) & 0xFF);
+    TxData[46] = g_phi_e_calib_done;
+    TxData[47] = g_calibrated_spienc_invert;
 
     uint32_t wait_count = 4000;
     while ((HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan1) == 0) && (--wait_count > 0)) { __NOP(); }
@@ -307,12 +350,12 @@ void CAN_Send_Sensor_FB(void)
 void CAN_Send_Motor_State_FB(void)
 {
     FDCAN_TxHeaderTypeDef TxHeader;
-    uint8_t TxData[24] = {0}; 
+    uint8_t TxData[32] = {0}; 
 
     TxHeader.Identifier = MAKE_CAN_ID(CAN_DIR_BOARD_TO_HOST, MSG_TYPE_MOTOR_CTRL, 0, 0, CAN_DEVICE_ID);
     TxHeader.IdType = FDCAN_STANDARD_ID;
     TxHeader.TxFrameType = FDCAN_DATA_FRAME;
-    TxHeader.DataLength = FDCAN_DLC_BYTES_24; 
+    TxHeader.DataLength = FDCAN_DLC_BYTES_32; 
     TxHeader.ErrorStateIndicator = FDCAN_ESI_ACTIVE;
     TxHeader.BitRateSwitch = FDCAN_BRS_ON;
     TxHeader.FDFormat = FDCAN_FD_CAN;
@@ -360,6 +403,17 @@ void CAN_Send_Motor_State_FB(void)
     // Byte 23: 指中当前实际蜷缩角度 (0 ~ 60°, 分辨率 0.5°, 0~120)
     int16_t mid_code = (int16_t)(g_mid_actual_deg * 2.0f + 0.5f);
     TxData[23] = (uint8_t)(mid_code > 255 ? 255 : (mid_code < 0 ? 0 : mid_code)); 
+
+    // Byte 24..31: TMC6460 片内结温、诊断位掩码、STATUS_FLAGS|EVENTS 融合快照与静默失控标志 (32B CAN-FD 扩展)
+    TxData[24] = g_tmc_chip_temp_c;
+    TxData[25] = g_tmc_diag_flags;
+    uint32_t ev_snap = g_tmc_status_flags | (g_tmc_chip_events & 0x20003470U);
+    TxData[26] = (uint8_t)(ev_snap & 0xFFU);
+    TxData[27] = (uint8_t)((ev_snap >> 8) & 0xFFU);
+    TxData[28] = (uint8_t)((ev_snap >> 16) & 0xFFU);
+    TxData[29] = (uint8_t)((ev_snap >> 24) & 0xFFU);
+    TxData[30] = g_tmc_silent_stall;
+    TxData[31] = 0x00U;
 
     {
         uint32_t wait_count = 4000;

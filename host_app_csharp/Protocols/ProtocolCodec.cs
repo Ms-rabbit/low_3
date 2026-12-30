@@ -211,6 +211,72 @@ public static class ProtocolCodec
     }
 
     /// <summary>
+    /// 组装 OTA 升级启动与目标区擦除报文 (CMD_OTA_START = 0x20, 15B)
+    /// </summary>
+    public static byte[] BuildOtaStartFrame(byte targetId, uint totalSize, ushort hwType, uint fwVersion, uint imageCrc32)
+    {
+        Span<byte> payload = stackalloc byte[15];
+        payload[0] = targetId;
+        BinaryPrimitives.WriteUInt32LittleEndian(payload.Slice(1, 4), totalSize);
+        BinaryPrimitives.WriteUInt16LittleEndian(payload.Slice(5, 2), hwType);
+        BinaryPrimitives.WriteUInt32LittleEndian(payload.Slice(7, 4), fwVersion);
+        BinaryPrimitives.WriteUInt32LittleEndian(payload.Slice(11, 4), imageCrc32);
+        return PackFrame(ProtocolConstants.CmdOtaStart, payload);
+    }
+
+    /// <summary>
+    /// 组装 OTA 固件分片数据报文 (CMD_OTA_DATA = 0x21, 4B + N, N <= 48)
+    /// </summary>
+    public static byte[] BuildOtaDataFrame(byte targetId, ushort seq, ReadOnlySpan<byte> chunk)
+    {
+        Span<byte> payload = stackalloc byte[4 + chunk.Length];
+        payload[0] = targetId;
+        BinaryPrimitives.WriteUInt16LittleEndian(payload.Slice(1, 2), seq);
+        payload[3] = (byte)chunk.Length;
+        chunk.CopyTo(payload.Slice(4));
+        return PackFrame(ProtocolConstants.CmdOtaData, payload);
+    }
+
+    /// <summary>
+    /// 组装 OTA 整包校验提交报文 (CMD_OTA_VERIFY = 0x22, 1B)
+    /// </summary>
+    public static byte[] BuildOtaVerifyFrame(byte targetId)
+    {
+        Span<byte> payload = stackalloc byte[1] { targetId };
+        return PackFrame(ProtocolConstants.CmdOtaVerify, payload);
+    }
+
+    /// <summary>
+    /// 组装 OTA 复位生效报文 (CMD_OTA_REBOOT = 0x23, 1B)
+    /// </summary>
+    public static byte[] BuildOtaRebootFrame(byte targetId)
+    {
+        Span<byte> payload = stackalloc byte[1] { targetId };
+        return PackFrame(ProtocolConstants.CmdOtaReboot, payload);
+    }
+
+    /// <summary>
+    /// 解析下位机统一 OTA 应答报文 (CMD_OTA_ACK = 0x24, 6B)
+    /// </summary>
+    public static bool TryParseOtaAck(ReadOnlySpan<byte> rawData, out OtaAckFeedback? ack)
+    {
+        ack = null;
+        if (!TryValidateFrame(ref rawData, ProtocolConstants.CmdOtaAck, out byte length) || length < 6)
+        {
+            return false;
+        }
+        ReadOnlySpan<byte> p = rawData.Slice(4, length);
+        ack = new OtaAckFeedback
+        {
+            TargetId = p[0],
+            CmdEcho = p[1],
+            Seq = BinaryPrimitives.ReadUInt16LittleEndian(p.Slice(2, 2)),
+            ErrCode = BinaryPrimitives.ReadUInt16LittleEndian(p.Slice(4, 2))
+        };
+        return true;
+    }
+
+    /// <summary>
     /// 预处理并校验基本报文格式与 CRC
     /// </summary>
     private static bool TryValidateFrame(ref ReadOnlySpan<byte> rawData, byte expectedCmd, out byte length)
@@ -352,10 +418,10 @@ public static class ProtocolCodec
                 short s2 = BinaryPrimitives.ReadInt16LittleEndian(payload.Slice(39 + i * 2, 2));
                 strain1[i] = s1;
                 strain2[i] = s2;
-                // 实际物理力换算 (物理过原点无截距线性模型，带连续平滑软死区模型):
-                // 硬件通道映射: 放大器3 -> s1 (指中, 受压ADC变小, k=-0.073214), 放大器2 -> s2 (指尖, 受压ADC变大, k=+0.067127)
-                double f1Raw = s1 < 0 ? (-0.073214 * s1) : 0.0;
-                double f2Raw = s2 > 0 ? ( 0.067127 * s2) : 0.0;
+                // 实际物理力换算 (双向绝对值过原点线性模型，带连续平滑软死区模型):
+                // s1 (指中, |k|=0.057908), s2 (指尖, |k|=0.107800)
+                double f1Raw = Math.Abs(0.057908 * s1);
+                double f2Raw = Math.Abs(0.107800 * s2);
                 double f1 = Math.Max(0.0, f1Raw - 0.15);
                 double f2 = Math.Max(0.0, f2Raw - 0.15);
                 double fMax = Math.Max(f1, f2);
@@ -508,6 +574,19 @@ public static class ProtocolCodec
             rawTemps[4] = waveRawTemp[1];
         }
 
+        bool hasChipTelemetry = false;
+        byte[] chipTemps = new byte[3];
+        byte[] tmcDiagFlags = new byte[3];
+        if (length >= ProtocolConstants.LenRawDebugFeedbackWithChipTemp)
+        {
+            hasChipTelemetry = true;
+            for (int i = 0; i < 3; i++)
+            {
+                chipTemps[i] = payload[52 + i];
+                tmcDiagFlags[i] = payload[55 + i];
+            }
+        }
+
         feedback = new HandRawDebugFeedback
         {
             Timestamp = DateTime.Now,
@@ -519,7 +598,10 @@ public static class ProtocolCodec
             MotorPosRaw = motorPosRaw,
             MotorTqeRaw = motorTqeRaw,
             RawTemps = rawTemps,
-            WaveRawTemp = waveRawTemp
+            WaveRawTemp = waveRawTemp,
+            HasChipTelemetry = hasChipTelemetry,
+            ChipTemps = chipTemps,
+            TmcDiagFlags = tmcDiagFlags
         };
 
         return true;

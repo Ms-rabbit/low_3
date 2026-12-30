@@ -89,6 +89,8 @@ extern volatile float g_base_lock_deg;
 void TMC_Set_Motor_Cmd(MotorControlMode_t mode, float target_val);
 void TMC_Set_DualStage_Target(float base_deg, float mid_deg);
 void TMC_Motor_Execute_1ms(void);
+void TMC_Zeroing_Execute_Now(void);
+void TMC_OuterLoop_ResetState(float current_joint_deg);
 void TMC_Get_Motor_State(int32_t *pos, int32_t *vel, int32_t *tqe);
 
 void TMC_OuterLoop_Init(void);
@@ -100,5 +102,40 @@ void TMC_OuterLoop_SetMode(OuterLoopMode_t mode);
 void TMC_Test_Direct_Run(float speed_rpm);
 void TMC_Test_Direct_Stop(void);
 void TMC_Test_Direct_Position(float target_angle_deg);
+
+/* TMC6460 驱动芯片诊断位掩码 (与主控/上位机 ProtocolConstants.TmcDiag* 完全对齐) */
+#define TMC_DIAG_GDRV_ON              0x01U /* Bit0: 硬件功率级使能中 (GDRV_ON_STATE=1) */
+#define TMC_DIAG_CHIP_TEMP_WARN       0x02U /* Bit1: 芯片结温预警 (>=130℃) */
+#define TMC_DIAG_CHIP_TEMP_SOFT_CUT   0x04U /* Bit2: 芯片结温软切断 (>=150℃) */
+#define TMC_DIAG_CHIP_HW_OVERTEMP     0x08U /* Bit3: 芯片 165℃ 硬件热关断 (OT_FAIL/TEMP_LIMIT_FAIL) */
+#define TMC_DIAG_UNEXPECTED_DISABLE   0x10U /* Bit4: 软件使能中但 GDRV_ON 异常归零 */
+#define TMC_DIAG_SHORT_OR_UV_FAULT    0x20U /* Bit5: 短路/欠压/电荷泵/电源故障 */
+#define TMC_DIAG_DRIVER_STATE_FAULT   0x40U /* Bit6: SPI 离线或有速度指令无电流静默失控 */
+#define TMC_DIAG_ANY_CHIP_EVENT       0x80U /* Bit7: CHIP.EVENTS (0x000A) 存在非零硬件故障事件位 */
+
+extern volatile uint8_t  g_tmc_chip_temp_c;
+extern volatile uint8_t  g_tmc_diag_flags;
+extern volatile uint32_t g_tmc_status_flags;
+extern volatile uint32_t g_tmc_chip_events;
+extern volatile uint32_t g_tmc_mcc_status;
+extern volatile uint8_t  g_tmc_silent_stall;
+extern volatile uint8_t  g_tmc_hw_init_ok;
+extern volatile uint8_t  g_tmc_reinit_pending;
+extern volatile uint8_t  g_motor_internal_mode;
+extern volatile uint8_t  g_motor_internal_mode_req;
+
+void TMC_Set_MotorInternalMode(uint8_t enable);
+
+/* 自动电角度零位标定 (PHI_E_OFFSET) 诊断与结果变量 */
+extern volatile uint16_t g_calibrated_phi_e_offset;
+extern volatile uint16_t g_phi_e_offset_readback;
+extern volatile int8_t   g_calibrated_spienc_dir_ok;
+extern volatile uint8_t  g_calibrated_spienc_invert;
+extern volatile int16_t  g_phi_e_calib_err_counts;
+extern volatile uint8_t  g_phi_e_calib_done;
+
+uint16_t TMC_AutoCalib_PhiE_Offset(void);
+void TMC_Apply_PhiE_Offset(uint16_t offset);
+void TMC_Poll_Diag_50ms(void);
 
 #endif /* TMC_CONTRL_H_ */

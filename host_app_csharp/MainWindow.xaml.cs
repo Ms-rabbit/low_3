@@ -49,6 +49,8 @@ public partial class MainWindow : Window
     private readonly DataLogger[] _targetAngleLoggers = new DataLogger[5]; // J1..J5 目标角度 (虚线)
     private readonly DataLogger[] _actualAngleLoggers = new DataLogger[5]; // J1..J5 实际角度 (实线)
     private readonly DataLogger[] _magEncoderLoggers = new DataLogger[5];  // J1..J5 芯片磁编码绝对角度 (KTH7823 霍尔磁编码芯片，非电机)
+    private readonly DataLogger[] _currentLoggers = new DataLogger[5];     // J1..J5 电机相电流 (mA)
+    private ScottPlot.Plottables.HorizontalLine? _currentZeroLine;
 
     // 实际物理数据 - 四图并列总览模式 DataLoggers
     private readonly DataLogger[] _overStrainLoggers = new DataLogger[6];
@@ -62,6 +64,8 @@ public partial class MainWindow : Window
     private readonly DataLogger[] _rawTempLoggers = new DataLogger[5];   // T1..T5 原始采样
     private readonly DataLogger[] _rawMotorPosLoggers = new DataLogger[3]; // M1..M3 TMC6460 32位电机内部位置脉冲
     private readonly DataLogger[] _rawMagEncoderLoggers = new DataLogger[5]; // J1..J5 KTH7823 芯片裸计数值 (0~65535)
+    private readonly DataLogger[] _rawCurrentLoggers = new DataLogger[3];  // J1..J3 TMC6460 底层原始力矩电流 Iq
+    private ScottPlot.Plottables.HorizontalLine? _rawCurrentZeroLine;
     private ScottPlot.Plottables.HorizontalLine? _rawStrainBaselineLine;
     private ScottPlot.Plottables.HorizontalLine? _overRawStrainBaselineLine;
 
@@ -79,6 +83,19 @@ public partial class MainWindow : Window
     // 控制页面内嵌迷你波形图 DataLoggers
     private readonly DataLogger[] _miniTargetLoggers = new DataLogger[5];
     private readonly DataLogger[] _miniActualLoggers = new DataLogger[5];
+    private readonly DataLogger[] _miniStrainLoggers = new DataLogger[6];
+    private readonly DataLogger[] _miniTempLoggers = new DataLogger[5];
+    private readonly DataLogger[] _miniMagLoggers = new DataLogger[5];
+    private readonly DataLogger[] _miniCurrentLoggers = new DataLogger[5];
+    private readonly DataLogger[] _miniRawMotorPosLoggers = new DataLogger[3];
+    private readonly DataLogger[] _miniRawStrainLoggers = new DataLogger[6];
+    private readonly DataLogger[] _miniRawTempLoggers = new DataLogger[5];
+    private readonly DataLogger[] _miniRawMagLoggers = new DataLogger[5];
+    private readonly DataLogger[] _miniRawCurrentLoggers = new DataLogger[3];
+    private ScottPlot.Plottables.HorizontalLine? _miniZeroBaselineLine;
+    private int _miniSensorTypeIndex = 0;
+    private int _miniJointFilterIndex = 0;
+    private bool _miniPlotInitialized = false;
 
 
 
@@ -680,6 +697,7 @@ public partial class MainWindow : Window
         PlotMiniAngle.Plot.Axes.SetLimitsY(-50, 95);
 
         PlotMiniAngle.Plot.ShowLegend(Edge.Top);
+        InitMiniExtraSensorLoggers(strainColors, tempColors);
 
         // 7. 初始化科研原始数据 - 应变片去皮滤波计数值曲线 (PlotRawStrain) - 6 通道
         SetupPlotLightStyle(PlotRawStrain, "3 指指尖应变片去皮滤波原始计数波形 (下位机直发/零基准线)", "原始计数 (Counts)");
@@ -791,6 +809,46 @@ public partial class MainWindow : Window
         PlotRawOverMag.Plot.Axes.SetLimitsX(0, 20);
         PlotRawOverMag.Plot.Axes.SetLimitsY(-10000, 65535);
 
+        // 12. 初始化单图 5 轴电机相电流示波器 (PlotCurrent)
+        SetupPlotLightStyle(PlotCurrent, "5 轴电机相电流实时监控 (J1~J3 实测 mA RMS / J4~J5 估算)", "相电流 (mA)");
+        for (int i = 0; i < 5; i++)
+        {
+            var logger = PlotCurrent.Plot.Add.DataLogger();
+            logger.Color = tempColors[i];
+            logger.LinePattern = LinePattern.Solid;
+            logger.LineWidth = 2.0f;
+            logger.LegendText = (i < 3) ? $"I-J{i+1} (Bend {i+1})" : $"I-J{i+1} (Wave {i-2} 估算)";
+            logger.ManageAxisLimits = false;
+            _currentLoggers[i] = logger;
+        }
+        PlotCurrent.Plot.Axes.SetLimitsX(0, 20);
+        PlotCurrent.Plot.Axes.SetLimitsY(-1200, 1200);
+        _currentZeroLine = PlotCurrent.Plot.Add.HorizontalLine(0.0);
+        _currentZeroLine.Color = Color.FromHex("#94A3B8");
+        _currentZeroLine.LinePattern = LinePattern.Dashed;
+        _currentZeroLine.LineWidth = 1.2f;
+        _currentZeroLine.LegendText = "0 mA 基准";
+
+        // 13. 初始化科研原始数据 - 3 轴弯曲电机底层力矩电流 Iq 示波器 (PlotRawCurrent)
+        SetupPlotLightStyle(PlotRawCurrent, "3 轴弯曲电机 TMC6460 底层原始力矩电流 Iq (MotorTqeRaw)", "原始力矩码 (Counts)");
+        for (int i = 0; i < 3; i++)
+        {
+            var logger = PlotRawCurrent.Plot.Add.DataLogger();
+            logger.Color = tempColors[i];
+            logger.LinePattern = LinePattern.Solid;
+            logger.LineWidth = 2.0f;
+            logger.LegendText = $"Iq-J{i+1} (Bend {i+1})";
+            logger.ManageAxisLimits = false;
+            _rawCurrentLoggers[i] = logger;
+        }
+        PlotRawCurrent.Plot.Axes.SetLimitsX(0, 20);
+        PlotRawCurrent.Plot.Axes.SetLimitsY(-35000, 35000);
+        _rawCurrentZeroLine = PlotRawCurrent.Plot.Add.HorizontalLine(0.0);
+        _rawCurrentZeroLine.Color = Color.FromHex("#94A3B8");
+        _rawCurrentZeroLine.LinePattern = LinePattern.Dashed;
+        _rawCurrentZeroLine.LineWidth = 1.2f;
+        _rawCurrentZeroLine.LegendText = "0 基准";
+
 
 
         // 应用初始缩放模式规则
@@ -806,6 +864,8 @@ public partial class MainWindow : Window
         PlotAngles.Refresh();
 
         PlotMagEncoder.Refresh();
+        PlotCurrent.Refresh();
+        PlotRawCurrent.Refresh();
 
     }
 
@@ -938,6 +998,8 @@ public partial class MainWindow : Window
                     SafeAddPoint(_strainLoggers[i + 3], _sampleTimeSec, f2, 1000);
                     SafeAddPoint(_overStrainLoggers[i], _sampleTimeSec, f1, 1000);
                     SafeAddPoint(_overStrainLoggers[i + 3], _sampleTimeSec, f2, 1000);
+                    SafeAddPoint(_miniStrainLoggers[i], _sampleTimeSec, f1, 1000);
+                    SafeAddPoint(_miniStrainLoggers[i + 3], _sampleTimeSec, f2, 1000);
                 }
 
                 // 驱动温度 (5 轴)
@@ -945,6 +1007,7 @@ public partial class MainWindow : Window
                 {
                     SafeAddPoint(_tempLoggers[i], _sampleTimeSec, fb.TemperaturesDegC[i], 1000);
                     SafeAddPoint(_overTempLoggers[i], _sampleTimeSec, fb.TemperaturesDegC[i], 1000);
+                    SafeAddPoint(_miniTempLoggers[i], _sampleTimeSec, fb.TemperaturesDegC[i], 1000);
                 }
 
                 // 角度跟踪与误差对比 (5 轴)
@@ -971,6 +1034,10 @@ public partial class MainWindow : Window
                     double magDeg = (i < vm.Joints.Count) ? vm.Joints[i].MagEncoderAngleDeg : fb.MagEncodersDeg[i];
                     SafeAddPoint(_magEncoderLoggers[i], _sampleTimeSec, magDeg, 1000);
                     SafeAddPoint(_overMagLoggers[i], _sampleTimeSec, magDeg, 1000);
+                    double curMa = (fb.CurrentsMa != null && i < fb.CurrentsMa.Length) ? fb.CurrentsMa[i] : 0.0;
+                    SafeAddPoint(_currentLoggers[i], _sampleTimeSec, curMa, 1000);
+                    SafeAddPoint(_miniMagLoggers[i], _sampleTimeSec, magDeg, 1000);
+                    SafeAddPoint(_miniCurrentLoggers[i], _sampleTimeSec, curMa, 1000);
                 }
 
                 // 记录至 RecordingManager 实际物理数据缓冲
@@ -984,7 +1051,8 @@ public partial class MainWindow : Window
                     fb.TemperaturesDegC,
                     fb.BoardTempDegC,
                     targetAngles,
-                    fb.AnglesDeg);
+                    fb.AnglesDeg,
+                    fb.CurrentsMa);
             }
 
             // 2. 科研原始数据后台持续采样 (去皮滤波原始计数、电机脉冲、KTH7823裸计数值)
@@ -999,6 +1067,8 @@ public partial class MainWindow : Window
                     SafeAddPoint(_rawStrainLoggers[i + 3], _sampleTimeSec, s2, 1000);
                     SafeAddPoint(_overRawStrainLoggers[i], _sampleTimeSec, s1, 1000);
                     SafeAddPoint(_overRawStrainLoggers[i + 3], _sampleTimeSec, s2, 1000);
+                    SafeAddPoint(_miniRawStrainLoggers[i], _sampleTimeSec, s1, 1000);
+                    SafeAddPoint(_miniRawStrainLoggers[i + 3], _sampleTimeSec, s2, 1000);
                 }
 
                 // 原始温度与 ADC 采样 (全 5 关节底层真实 12 位裸 ADC 码值)
@@ -1024,6 +1094,7 @@ public partial class MainWindow : Window
                     }
                     SafeAddPoint(_rawTempLoggers[i], _sampleTimeSec, tVal, 1000);
                     SafeAddPoint(_overRawTempLoggers[i], _sampleTimeSec, tVal, 1000);
+                    SafeAddPoint(_miniRawTempLoggers[i], _sampleTimeSec, tVal, 1000);
                 }
 
                 // TMC6460 电机内部脉冲 (3 轴)
@@ -1032,6 +1103,10 @@ public partial class MainWindow : Window
                     double mPos = (rawFb.MotorPosRaw != null && i < rawFb.MotorPosRaw.Length) ? rawFb.MotorPosRaw[i] : 0;
                     SafeAddPoint(_rawMotorPosLoggers[i], _sampleTimeSec, mPos, 1000);
                     SafeAddPoint(_overRawMotorLoggers[i], _sampleTimeSec, mPos, 1000);
+                    double mTqe = (rawFb.MotorTqeRaw != null && i < rawFb.MotorTqeRaw.Length) ? rawFb.MotorTqeRaw[i] : 0;
+                    SafeAddPoint(_rawCurrentLoggers[i], _sampleTimeSec, mTqe, 1000);
+                    SafeAddPoint(_miniRawMotorPosLoggers[i], _sampleTimeSec, mPos, 1000);
+                    SafeAddPoint(_miniRawCurrentLoggers[i], _sampleTimeSec, mTqe, 1000);
                 }
 
                 // KTH7823 芯片裸计数 (5 轴, 0~65535)
@@ -1040,6 +1115,7 @@ public partial class MainWindow : Window
                     double mVal = (rawFb.RawHall != null && i < rawFb.RawHall.Length) ? UnwrapMagRaw(i, rawFb.RawHall[i]) : 0.0;
                     SafeAddPoint(_rawMagEncoderLoggers[i], _sampleTimeSec, mVal, 1000);
                     SafeAddPoint(_overRawMagLoggers[i], _sampleTimeSec, mVal, 1000);
+                    SafeAddPoint(_miniRawMagLoggers[i], _sampleTimeSec, mVal, 1000);
                 }
 
                 // 记录至 RecordingManager 科研原始数据缓冲
@@ -1054,7 +1130,8 @@ public partial class MainWindow : Window
                     rawTemps,
                     targetAngles,
                     rawFb.MotorPosRaw ?? Array.Empty<int>(),
-                    actualAngles);
+                    actualAngles,
+                    rawFb.MotorTqeRaw ?? Array.Empty<short>());
             }
 
             // 3. 传感器区间录制状态刷新
@@ -1089,7 +1166,7 @@ public partial class MainWindow : Window
                         if (err > miniMaxErr) miniMaxErr = err;
                     }
                 }
-                TxtMiniMaxErr.Text = $"最大误差: {miniMaxErr:F1}°";
+                UpdateMiniPlotBottomReadout(vm, fb, rawFb);
                 try
                 {
                     PlotMiniAngle.Refresh();
@@ -1100,7 +1177,7 @@ public partial class MainWindow : Window
             // 6. 若画中画独立悬浮窗处于打开状态，同步更新
             if (_miniWindow != null && _miniWindow.IsVisible && fb != null)
             {
-                _miniWindow.UpdateTelemetry(_sampleTimeSec, vm.Joints, fb.AnglesDeg);
+                _miniWindow.UpdateTelemetry(BuildMiniWaveformSnapshot(vm, fb, rawFb));
             }
         }
     }
@@ -1191,7 +1268,10 @@ public partial class MainWindow : Window
         }
         if (RadioWaveOverview != null)
         {
+            if (RadioWaveCurrent != null) RadioWaveCurrent.Content = isRaw ? "⚡ 原始力矩Iq (3轴)" : "⚡ 相电流 (5轴)";
             RadioWaveOverview.Content = "🔲 4图同框";
+            UpdateMiniSensorComboLabels();
+            ApplyMiniPlotVisibilityAndAxes(resetY: true);
         }
 
         if (RadioWaveStrain?.IsChecked == true)
@@ -1209,6 +1289,10 @@ public partial class MainWindow : Window
         else if (RadioWaveMagEnc?.IsChecked == true)
         {
             WaveformSubTabs.SelectedIndex = isRaw ? 9 : 3;
+        }
+        else if (RadioWaveCurrent?.IsChecked == true)
+        {
+            WaveformSubTabs.SelectedIndex = isRaw ? 12 : 11;
         }
         else if (RadioWaveOverview?.IsChecked == true)
         {
@@ -1265,6 +1349,7 @@ public partial class MainWindow : Window
             1 or 7 => "temp",
             2 or 8 => "error",
             3 or 9 => "mag",
+            11 or 12 => "current",
             _ => "strain"
         };
 
@@ -1388,6 +1473,8 @@ public partial class MainWindow : Window
             case 7: PlotRawTemp?.Plot.Axes.SetLimitsY(15, 65); break;
             case 8: PlotRawMotorPos?.Plot.Axes.SetLimitsY(-100000, 100000); break;
             case 9: PlotRawMagEncoder?.Plot.Axes.SetLimitsY(-10000, 65535); break;
+            case 11: PlotCurrent?.Plot.Axes.SetLimitsY(-1200, 1200); break;
+            case 12: PlotRawCurrent?.Plot.Axes.SetLimitsY(-35000, 35000); break;
             case 10:
                 PlotRawOverStrain?.Plot.Axes.SetLimitsY(1500, 2600);
                 PlotRawOverTemp?.Plot.Axes.SetLimitsY(15, 65);
@@ -1451,6 +1538,8 @@ public partial class MainWindow : Window
             case 7: if (PlotRawTemp != null) list.Add(PlotRawTemp); break;
             case 8: if (PlotRawMotorPos != null) list.Add(PlotRawMotorPos); break;
             case 9: if (PlotRawMagEncoder != null) list.Add(PlotRawMagEncoder); break;
+            case 11: if (PlotCurrent != null) list.Add(PlotCurrent); break;
+            case 12: if (PlotRawCurrent != null) list.Add(PlotRawCurrent); break;
             case 10:
                 if (PlotRawOverStrain != null) list.Add(PlotRawOverStrain);
                 if (PlotRawOverTemp != null) list.Add(PlotRawOverTemp);
@@ -1807,6 +1896,7 @@ public partial class MainWindow : Window
         foreach (var l in _targetAngleLoggers) l?.Clear();
         foreach (var l in _actualAngleLoggers) l?.Clear();
         foreach (var l in _magEncoderLoggers) l?.Clear();
+        foreach (var l in _currentLoggers) l?.Clear();
 
         foreach (var l in _overStrainLoggers) l?.Clear();
         foreach (var l in _overTempLoggers) l?.Clear();
@@ -1818,6 +1908,7 @@ public partial class MainWindow : Window
         foreach (var l in _rawTempLoggers) l?.Clear();
         foreach (var l in _rawMotorPosLoggers) l?.Clear();
         foreach (var l in _rawMagEncoderLoggers) l?.Clear();
+        foreach (var l in _rawCurrentLoggers) l?.Clear();
         Array.Clear(_magRawInited, 0, _magRawInited.Length);
 
         foreach (var l in _overRawStrainLoggers) l?.Clear();
@@ -1827,6 +1918,7 @@ public partial class MainWindow : Window
 
         foreach (var l in _miniTargetLoggers) l?.Clear();
         foreach (var l in _miniActualLoggers) l?.Clear();
+        ClearMiniExtraSensorLoggers();
 
         ResetActiveView();
     }
@@ -1921,6 +2013,12 @@ public partial class MainWindow : Window
     {
         if (ViewModel != null) ViewModel.SelectedTabIndex = 7;
         TxtCurrentPageTitle.Text = "🎯  笛卡尔运动学与指尖控制";
+    }
+
+    private void OnNavTab9Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel != null) ViewModel.SelectedTabIndex = 8;
+        TxtCurrentPageTitle.Text = "🔧  电机内编标零与调试";
     }
 
 

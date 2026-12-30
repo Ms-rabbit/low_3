@@ -35,6 +35,14 @@
 
 /* API 接口 */
 extern volatile uint8_t g_fault_override_active;
+extern volatile uint8_t g_ota_enter_boot_pending;
+extern volatile uint8_t g_zero_calib_pending;
+extern volatile uint8_t g_flash_save_pending;
+extern volatile uint8_t g_offset_sync_pending;
+extern volatile uint8_t g_phi_e_calib_pending;
+extern volatile uint8_t g_phi_e_manual_pending;
+extern volatile uint16_t g_phi_e_manual_val;
+
 void CAN_App_Init(void);
 void CAN_Send_Sensor_FB(void);
 void CAN_Send_Motor_State_FB(void);

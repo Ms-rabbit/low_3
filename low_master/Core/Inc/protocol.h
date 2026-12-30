@@ -28,6 +28,13 @@ extern "C" {
 #define CMD_RAW_DEBUG_FEEDBACK  0x15 /* 新增：科研调试原始裸数据上报 (46B) */
 #define CMD_PARAM_ACK           0x16 /* 新增：参数读写应答帧 */
 
+/* OTA 固件升级指令集 (0x20 ~ 0x24) */
+#define CMD_OTA_START           0x20 /* 请求进入升级并擦除目标区 */
+#define CMD_OTA_DATA            0x21 /* 下发 48B 对齐固件分片 */
+#define CMD_OTA_VERIFY          0x22 /* 触发整包 CRC32 校验与提交 */
+#define CMD_OTA_REBOOT          0x23 /* 复位生效 */
+#define CMD_OTA_ACK             0x24 /* 统一 OTA 应答包 */
+
 /* 参数 ID 枚举 (CMD_PARAM_READ / CMD_PARAM_WRITE) */
 #define PARAM_ID_TELEMETRY_PERIOD   0x01 /* 上报周期 (单位: ms) */
 #define PARAM_ID_TELEMETRY_MODE     0x02 /* 上报数据类型 (1:观看, 2:调试, 3:交替) */
@@ -35,6 +42,7 @@ extern "C" {
 #define PARAM_ID_TIMEOUT_POLICY     0x04 /* 超时安全策略 (0:失能释放, 1:保持姿态, FRSAF007) */
 #define PARAM_ID_STRAIN_FAULT_POLICY 0x05 /* 应变片故障策略 (0:停止力控退回位置模式, 1:保持力控, FRSAF005) */
 #define PARAM_ID_FAULT_OVERRIDE_MASK 0x06 /* 故障码屏蔽与单指调试模式掩码 (Bit0~4: J1~J5屏蔽位, Bit7: 全局屏蔽使能) */
+#define PARAM_ID_MOTOR_INTERNAL_MODE_MASK 0x07 /* 电机内编辅助标零/调试模式掩码 (Bit0~2: J1~J3 切入 TMC6460 内环硬件位置控制，无磁铁可用) */
 
 /* 通信超时策略定义 (FRSAF007) */
 #define TIMEOUT_POLICY_DISABLE          0x00 /* 电机失能释放 */
@@ -74,6 +82,10 @@ extern "C" {
 #define PARAM_ID_HALL_ZERO_J3       0x42 /* J3 霍尔绝对零位偏置 */
 #define PARAM_ID_HALL_ZERO_J4       0x43 /* J4 霍尔绝对零位偏置 */
 #define PARAM_ID_HALL_ZERO_J5       0x44 /* J5 霍尔绝对零位偏置 */
+#define PARAM_ID_PHI_E_OFFSET_J1    0x45 /* J1 电机电角度零偏 PHI_E_OFFSET (0~65535，自动固化至从机 Flash) */
+#define PARAM_ID_PHI_E_OFFSET_J2    0x46 /* J2 电机电角度零偏 PHI_E_OFFSET (0~65535，自动固化至从机 Flash) */
+#define PARAM_ID_PHI_E_OFFSET_J3    0x47 /* J3 电机电角度零偏 PHI_E_OFFSET (0~65535，自动固化至从机 Flash) */
+#define PARAM_ID_PHI_E_AUTO_CALIB   0x48 /* 触发电机电角度自动寻零并写 Flash (val=0:全部弯曲指, 1~3:指定 J1~J3) */
 
 #define PARAM_ID_FILTER_ALPHA_WAVE  0x50 /* 侧摆霍尔低通滤波系数 Alpha (0.01, 默认 35) */
 #define PARAM_ID_FILTER_ALPHA_KTH   0x51 /* 弯曲磁编码平滑滤波系数 Alpha (0.01, 默认 30) */
@@ -130,13 +142,13 @@ extern "C" {
 #define USB_ERR_USB_TIMEOUT          (1U << 15) /* Bit 15: USB 离线超时保护 (>1000ms) */
 
 /* 关节角度软件限位 (单位: 0.01度) */
-#define JOINT_BEND_MIN_LIMIT_0_01DEG   (-11000) /* J1~J3 弯曲关节最小角度: -40.00° */
-#define JOINT_BEND_MAX_LIMIT_0_01DEG   ( 3000) /* J1~J3 弯曲关节最大角度: +90.00° */
+#define JOINT_BEND_MIN_LIMIT_0_01DEG   (-9000) /* J1~J3 弯曲关节最小角度: -90.00° */
+#define JOINT_BEND_MAX_LIMIT_0_01DEG   ( 3000) /* J1~J3 弯曲关节最大角度: +30.00° */
 #define JOINT_WAVE_MIN_LIMIT_0_01DEG   (-500)  /* J4~J5 侧摆关节最小角度: -5.00° */
 #define JOINT_WAVE_MAX_LIMIT_0_01DEG   ( 9000) /* J4~J5 侧摆关节最大角度: +90.00° */
 
 /* 关节角度软件限位 (单位: 度, float) */
-#define JOINT_BEND_MIN_LIMIT_DEG       (-110.0f)
+#define JOINT_BEND_MIN_LIMIT_DEG       (-90.0f)
 #define JOINT_BEND_MAX_LIMIT_DEG       ( 30.0f)
 #define JOINT_WAVE_MIN_LIMIT_DEG       (-5.0f)
 #define JOINT_WAVE_MAX_LIMIT_DEG       ( 90.0f)
@@ -212,6 +224,8 @@ typedef struct {
     int32_t  motor_pos[3];      /* 3 弯曲指 TMC6460 32位电机内部位置 */
     int16_t  motor_tqe[3];      /* 3 弯曲指 TMC6460 原始力矩 Iq */
     uint16_t raw_temp[5];       /* 5 关节温度传感器 12位裸 ADC 读数 (0..2: Bend, 3..4: Wave) */
+    uint8_t  chip_temp[3];      /* 3 弯曲指 TMC6460 片内结温 (°C) */
+    uint8_t  tmc_diag[3];       /* 3 弯曲指 TMC6460 精简诊断位掩码 (对齐 ProtocolConstants.TmcDiag*) */
 } Ack_RawDebug_Payload_t;
 
 /* CMD_PARAM_WRITE = 0x07: 参数写入载荷 (5 字节) */
@@ -318,6 +332,10 @@ typedef struct {
     uint16_t raw_temp[5];     /* 5 关节温度传感器 12位裸 ADC 读数 (0..2: Bend, 3..4: Wave) */
     uint8_t  stage[3];        /* 3 弯曲指当前所处阶段 (0: 基节, 1: 指中) */
     int16_t  cur_mid_p[3];    /* 3 弯曲指指中当前实际蜷缩角度 (0.01°) */
+    uint8_t  chip_temp[3];    /* 3 弯曲指 TMC6460 片内结温 (°C) */
+    uint8_t  tmc_diag[3];     /* 3 弯曲指 TMC6460 诊断位掩码 */
+    uint8_t  current_latch_mask; /* Bit 0..2: J1~J3 位置控制电流锁存; Bit 3..5: J1~J3 力控超限锁存 */
+    uint8_t  joint_enable_mask;  /* Bit 0..4: J1~J5 实际固件使能状态 (g_joint_enable[0..4]) */
 } Fb_Snapshot_t;
 
 /* ============================================================
@@ -355,6 +373,7 @@ void Protocol_SendStatusFeedback(void);
 void Protocol_SendRawDebugFeedback(void);
 void Protocol_SendTelemetry(void);
 void Protocol_SendParamAck(const Ack_Param_Payload_t *ack);
+void Protocol_SendOtaAck(const void *ack_payload);
 void Protocol_SendVersionInfo(uint8_t target_node);
 
 /** 遥测上报模式 (1: 观看, 2: 调试, 3: 交替) 与上报周期 (ms) */
@@ -379,6 +398,10 @@ extern volatile uint8_t  g_estop_active;
 extern volatile uint8_t  g_estop_mode;
 extern volatile uint16_t g_comm_timeout_limit_ms; /* FRSAF007: 通信超时判定阈值 (ms) */
 extern volatile uint8_t  g_fault_override_mask;    /* 故障码屏蔽与单指调试模式掩码 */
+extern volatile uint8_t  g_motor_internal_mode_mask; /* 电机内编辅助标零/调试模式掩码 (Bit0~2: J1~J3) */
+extern uint16_t          g_phi_e_offset[3];          /* J1~J3 从机当前电角度零偏 PHI_E_OFFSET */
+extern uint8_t           g_phi_e_calib_status[3];    /* J1~J3 电角度标定状态 (0未做/1成功/2故障/3无响应) */
+extern volatile uint8_t  g_phi_e_push_pending_mask;  /* J1~J3 电角度零偏主动回传上位机挂起掩码 */
 extern volatile uint8_t  g_comm_timeout_policy;   /* FRSAF007: 超时策略 (0:失能释放, 1:保持姿态) */
 extern volatile uint8_t  g_strain_fault_policy;   /* FRSAF005: 应变片故障策略 (0:停止力控, 1:保持) */
 extern volatile uint8_t  g_cooling_derate_active; /* FRSAF006: 散热异常降额限矩生效标志 */

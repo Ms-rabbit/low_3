@@ -7,6 +7,10 @@
 uint16_t g_hall_angle = 0;
 uint16_t g_kth7823_offset = 0U;
 
+volatile uint8_t  g_flash_phi_e_valid   = 0U;
+volatile uint16_t g_flash_phi_e_offset  = 0U;
+volatile uint8_t  g_flash_spienc_invert = 1U;
+
 /* 供 STM32CubeMonitor 实时观测波形的全局角度变量 (单位: 度 °) */
 volatile float g_hall_angle_deg = 0.0f;
 volatile float g_bend_angle = 0.0f;
@@ -21,6 +25,7 @@ static uint8_t  s_sensor_online     = 0U;
 static uint8_t  s_no_fb_cnt         = 0U;
 static uint8_t  s_disc_cnt          = 0U;
 static uint8_t  s_jump_cnt          = 0U;
+static uint8_t  s_healthy_cnt       = 0U;
 static uint8_t  s_first_sample_done = 0U;
 static uint16_t s_last_valid_raw    = 0U;
 static uint16_t s_prev_raw          = 0U;
@@ -34,16 +39,25 @@ void kth7823_read_flash_offset(void)
 	} else {
 		g_kth7823_offset = 0U;
 	}
+
+	uint64_t magic = (data >> 40) & 0xFFFFFFULL;
+	if (magic == FLASH_PHI_E_MAGIC) {
+		g_flash_phi_e_offset  = (uint16_t)((data >> 16) & 0xFFFFU);
+		g_flash_spienc_invert = (uint8_t)((data >> 32) & 0x01U);
+		g_flash_phi_e_valid   = 1U;
+	} else {
+		g_flash_phi_e_valid   = 0U;
+	}
 }
 
-void kth7823_save_zero_to_flash(uint16_t offset)
+static uint8_t kth7823_program_page63_doubleword(uint64_t double_word)
 {
-	g_kth7823_offset = offset;
-
 	HAL_FLASH_Unlock();
+	/* 关键修复：STM32G4 擦写前必须清除历史 Flash 错误标志，否则 HAL_FLASHEx_Erase 会直接报错静默失败 */
+	__HAL_FLASH_CLEAR_FLAG(FLASH_FLAG_ALL_ERRORS);
 
 	FLASH_EraseInitTypeDef EraseInitStruct;
-	uint32_t PageError;
+	uint32_t PageError = 0U;
 
 	EraseInitStruct.TypeErase = FLASH_TYPEERASE_PAGES;
 	EraseInitStruct.Banks = FLASH_BANK_1;
@@ -52,13 +66,56 @@ void kth7823_save_zero_to_flash(uint16_t offset)
 
 	if (HAL_FLASHEx_Erase(&EraseInitStruct, &PageError) != HAL_OK) {
 		HAL_FLASH_Lock();
-		return;
+		return 0U;
 	}
 
-	uint64_t double_word = (uint64_t)offset;
-	HAL_FLASH_Program(FLASH_TYPEPROGRAM_DOUBLEWORD, FLASH_USER_START_ADDR, double_word);
+	HAL_StatusTypeDef prog_status = HAL_FLASH_Program(FLASH_TYPEPROGRAM_DOUBLEWORD, FLASH_USER_START_ADDR, double_word);
 
 	HAL_FLASH_Lock();
+	return (prog_status == HAL_OK) ? 1U : 0U;
+}
+
+uint8_t kth7823_save_zero_to_flash(uint16_t offset)
+{
+	g_kth7823_offset = offset;
+	uint64_t double_word = (uint64_t)offset;
+	if (g_flash_phi_e_valid) {
+		double_word |= ((uint64_t)g_flash_phi_e_offset << 16);
+		double_word |= ((uint64_t)(g_flash_spienc_invert & 0x01U) << 32);
+		double_word |= (FLASH_PHI_E_MAGIC << 40);
+	}
+	return kth7823_program_page63_doubleword(double_word);
+}
+
+uint8_t kth7823_save_phi_e_to_flash(uint16_t phi_e_offset, uint8_t invert_dir)
+{
+	g_flash_phi_e_offset  = phi_e_offset;
+	g_flash_spienc_invert = (uint8_t)(invert_dir ? 1U : 0U);
+	g_flash_phi_e_valid   = 1U;
+
+	uint64_t double_word = (uint64_t)g_kth7823_offset;
+	double_word |= ((uint64_t)g_flash_phi_e_offset << 16);
+	double_word |= ((uint64_t)g_flash_spienc_invert << 32);
+	double_word |= (FLASH_PHI_E_MAGIC << 40);
+	return kth7823_program_page63_doubleword(double_word);
+}
+
+static void kth7823_short_delay(volatile uint32_t loops)
+{
+	while (loops-- > 0U) {
+		__NOP();
+	}
+}
+
+static void kth7823_flush_rx_fifo(void)
+{
+	while ((hspi1.Instance->SR & SPI_SR_FRLVL) != 0U) {
+		(void)*(__IO uint8_t *)&hspi1.Instance->DR;
+	}
+	if ((hspi1.Instance->SR & SPI_SR_OVR) != 0U) {
+		(void)hspi1.Instance->DR;
+		(void)hspi1.Instance->SR;
+	}
 }
 
 void kth7823_init(void)
@@ -66,12 +123,14 @@ void kth7823_init(void)
 	HAL_GPIO_WritePin(SPI1_CS_GPIO_Port, SPI1_CS_Pin, GPIO_PIN_SET);
 	g_hall_fault_status         = HALL_FAULT_NONE;
 	g_hall_fault_just_triggered = 0U;
-	g_hall_data_valid           = 1U;
+	g_hall_data_valid           = 0U; /* 须至少完成一次有效非断线采样后才置位有效 */
 	s_sensor_online             = 0U;
 	s_no_fb_cnt                 = 0U;
 	s_disc_cnt                  = 0U;
 	s_jump_cnt                  = 0U;
+	s_healthy_cnt               = 0U;
 	s_first_sample_done         = 0U;
+	s_last_valid_raw            = 0U;
 	s_prev_raw                  = 0U;
 
 	/* 上电读取 Flash 存储的标零偏置参数 */
@@ -119,23 +178,29 @@ uint16_t kth7823_read(void)
 	SET_BIT(hspi1.Instance->CR1, SPI_CR1_CPOL | SPI_CR1_CPHA);
 	SET_BIT(hspi1.Instance->CR1, SPI_CR1_SPE);
 	hspi1.Init.CLKPolarity = SPI_POLARITY_HIGH;
+	/* 等待 SCK 空闲高电平在长线束上稳定并清空残留 RX FIFO，防止首 bit 移位与错字节 */
+	kth7823_short_delay(120U);
+	kth7823_flush_rx_fifo();
 
 	HAL_GPIO_WritePin(SPI1_CS_GPIO_Port, SPI1_CS_Pin, GPIO_PIN_RESET);
-	status = HAL_SPI_TransmitReceive(&hspi1, tx, rx, sizeof(rx), 2);
+	kth7823_short_delay(60U); /* 片选建立时间 (t_CS_setup >= 1us) */
+	status = HAL_SPI_TransmitReceive(&hspi1, tx, rx, sizeof(rx), 5);
+	kth7823_short_delay(20U);
 	HAL_GPIO_WritePin(SPI1_CS_GPIO_Port, SPI1_CS_Pin, GPIO_PIN_SET);
 	
 	/* 1. 检测霍尔传感器无反馈 (SPI 通信超时/失败) */
 	if (status != HAL_OK)
 	{
+		(void)HAL_SPI_Abort(&hspi1);
+		kth7823_flush_rx_fifo();
 		sample_ok = 0U;
+		s_healthy_cnt = 0U;
 		g_hall_err_cnt++;
-		if (s_sensor_online) {
-			if (s_no_fb_cnt < 255U) {
-				s_no_fb_cnt++;
-			}
-			if (s_no_fb_cnt >= HALL_SPI_ERR_THRESHOLD) {
-				new_fault |= HALL_FAULT_NO_FEEDBACK;
-			}
+		if (s_no_fb_cnt < 255U) {
+			s_no_fb_cnt++;
+		}
+		if (s_no_fb_cnt >= HALL_SPI_ERR_THRESHOLD) {
+			new_fault |= HALL_FAULT_NO_FEEDBACK;
 		}
 	}
 	else
@@ -143,25 +208,30 @@ uint16_t kth7823_read(void)
 		s_no_fb_cnt = 0U;
 		raw_angle = ((uint16_t)rx[0] << 8) | rx[1];
 
-		/* 传感器初次上线检测：避免未贴片通道上电误判断线 */
-		if (!s_sensor_online)
+		/* 2. 断线检测: MISO 已配置内部上拉，真正断线读回 0xFFFF；0x0000 为合法 0° 物理角度，严禁误判断线 */
+		if (raw_angle == 0xFFFFU)
 		{
-			if (raw_angle != 0x0000U && raw_angle != 0xFFFFU)
-			{
-				s_sensor_online = 1U;
-				s_disc_cnt = 0U;
-				s_prev_raw = raw_angle;
+			sample_ok = 0U;
+			s_healthy_cnt = 0U;
+			g_hall_err_cnt++;
+			if (s_disc_cnt < 255U) {
+				s_disc_cnt++;
 			}
-			else
-			{
-				sample_ok = 0U;
+			if (s_disc_cnt >= HALL_STUCK_ERR_THRESHOLD) {
+				new_fault |= HALL_FAULT_DISCONNECT;
 			}
+		}
+		else if (!s_sensor_online)
+		{
+			s_sensor_online = 1U;
+			s_disc_cnt = 0U;
+			s_prev_raw = raw_angle;
 		}
 		else
 		{
 			s_disc_cnt = 0U;
 
-			/* 检测霍尔传感器数据异常 (2ms 内单步物理不可能的突变 > 45°) */
+			/* 3. 检测霍尔传感器数据异常 (2ms 内单步物理不可能的突变 > 45°) */
 			if (s_first_sample_done)
 			{
 				int16_t diff = (int16_t)(raw_angle - s_last_valid_raw);
@@ -210,11 +280,26 @@ uint16_t kth7823_read(void)
 		s_first_sample_done = 1U;
 		if (g_hall_fault_status == HALL_FAULT_NONE) {
 			g_hall_data_valid = 1U;
+			s_healthy_cnt = 0U;
+		} else {
+			/* 连续 HALL_RECOVERY_HEALTHY_CNT 次健康采样后允许自愈恢复 */
+			if (s_healthy_cnt < 255U) {
+				s_healthy_cnt++;
+			}
+			if (s_healthy_cnt >= HALL_RECOVERY_HEALTHY_CNT) {
+				g_hall_fault_status = HALL_FAULT_NONE;
+				g_hall_fault_just_triggered = 0U;
+				g_hall_data_valid = 1U;
+				s_healthy_cnt = 0U;
+			}
 		}
 	}
 
-	/* 自动转换为实际物理角度并更新全局变量，供 Monitor 实时观测波形 */
-	kth7823_raw_to_angle(s_last_valid_raw);
+	/* 仅在至少获得过一次有效采样后才换算物理角度，避免上电断线时用 0 减去 Flash 零偏算出假角度 */
+	if (s_first_sample_done)
+	{
+		kth7823_raw_to_angle(s_last_valid_raw);
+	}
 
 	return s_last_valid_raw;
 }
@@ -227,10 +312,44 @@ void kth7823_clear_fault(void)
 	s_no_fb_cnt = 0U;
 	s_disc_cnt  = 0U;
 	s_jump_cnt  = 0U;
+	s_healthy_cnt = 0U;
+	s_sensor_online = 0U;
 	s_first_sample_done = 0U;
 	g_hall_fault_status = HALL_FAULT_NONE;
 	g_hall_fault_just_triggered = 0U;
-	g_hall_data_valid = 1U;
+	g_hall_data_valid = 0U; /* 复位后等待下一次有效采样再置位有效，防止断线状态被误放行 */
+}
+
+/**
+ * @brief 在主循环上下文安全执行 KTH7823 零点标定 (带实时采样校验、Flash 落盘与立即归零)
+ * @return 1U: 标定成功; 0U: 传感器无有效采样或 Flash 写入失败
+ */
+uint8_t kth7823_apply_zero_calib(void)
+{
+	kth7823_clear_fault();
+
+	/* 最多尝试 3 次新鲜 SPI 采样，确保零偏来源于当前真实物理姿态 */
+	uint8_t got_valid = 0U;
+	for (uint8_t retry = 0U; retry < 3U; retry++) {
+		g_hall_angle = kth7823_read();
+		if (g_hall_data_valid && g_hall_fault_status == HALL_FAULT_NONE && g_hall_angle != 0xFFFFU) {
+			got_valid = 1U;
+			break;
+		}
+	}
+	if (!got_valid) {
+		return 0U;
+	}
+
+	uint8_t flash_ok = kth7823_save_zero_to_flash(g_hall_angle);
+	/* 立即重算物理角度，确保 g_hall_angle_deg / g_bend_angle 立刻归 0.0f，绝不残留标零前的大偏移角 */
+	s_last_valid_raw    = g_hall_angle;
+	s_prev_raw          = g_hall_angle;
+	s_sensor_online     = 1U;
+	s_first_sample_done = 1U;
+	g_hall_data_valid   = 1U;
+	kth7823_raw_to_angle(g_hall_angle);
+	return flash_ok;
 }
 
 /**

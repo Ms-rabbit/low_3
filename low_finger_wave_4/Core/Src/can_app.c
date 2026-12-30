@@ -6,6 +6,9 @@
 
 volatile float can_motor_target_angle = 0.0f;
 volatile uint8_t g_zero_calib_pending = 0;
+volatile uint8_t g_ota_enter_boot_pending = 0;
+#include "ota_shared.h"
+#include "ota_flash.h"
 
 // CAN 滤波器配置和启动
 void CAN_App_Init(void)
@@ -82,7 +85,7 @@ void CAN_Send_Feedback(void)
     // 1. 反馈处理后的相对角度，单位为 0.01 度 (2 字节)
     float m_angle = (float)hall_angle / 65536.0f * 360.0f;
     float o_angle = (float)hall_offset / 65536.0f * 360.0f;
-    float rel_angle = o_angle - m_angle;
+    float rel_angle = m_angle - o_angle;
     
     // 跨越处理：保证显示在 -180 ~ 180 度之间
     if (rel_angle > 180.0f) rel_angle -= 360.0f;
@@ -117,6 +120,17 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
         {
             if (RxHeader.IdType == FDCAN_STANDARD_ID)
             {
+                if (((RxHeader.Identifier >> 6U) & 0x01U) != 0U)
+                {
+                    if ((RxHeader.Identifier & 0x1FU) == CAN_DEVICE_ID &&
+                        (RxData[0] == OTA_CMD_ENTER_BOOT || RxData[0] == OTA_CMD_START))
+                    {
+                        can_motor_enable = 0U;
+                        motor_disable();
+                        g_ota_enter_boot_pending = 1U;
+                    }
+                    return;
+                }
                 // ========== 1. 处理电机控制指令 ==========
                 if (RxHeader.Identifier == CAN_ID_RX_MOTOR_CTRL)
                 {
@@ -223,6 +237,14 @@ void CAN_Send_Version_Report(void)
     TxData[0] = 0x01;
     TxData[1] = 1; TxData[2] = 0; TxData[3] = 0; // HW v1.0.0
     TxData[4] = 2; TxData[5] = 1; TxData[6] = 0; // FW v2.1.0
+    {
+        Ota_Meta_t meta;
+        if (Ota_FingerLoadMeta(&meta) && meta.app_version != 0U) {
+            TxData[4] = (uint8_t)((meta.app_version >> 16U) & 0xFFU);
+            TxData[5] = (uint8_t)((meta.app_version >> 8U)  & 0xFFU);
+            TxData[6] = (uint8_t)(meta.app_version          & 0xFFU);
+        }
+    }
     TxData[7] = 3; // dev_type: 3 (\xb2\xe0\xb0\xda\xd6\xb8\xbd\xda\xd6\xb1\xc1\xf7\xc7\xfd\xb6\xaf)
 
     uint32_t uid0 = HAL_GetUIDw0();

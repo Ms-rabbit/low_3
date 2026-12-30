@@ -66,6 +66,8 @@ enum TMC6460BusType tmc6460_getBusType(uint16_t icID) {
 //#define PHI_E_OFFSET            30000
 //b-2
 #define PHI_E_OFFSET            10500
+#define ENABLE_AUTO_PHI_E_CALIB 0
+#define PHI_E_CALIB_FLUX_MA     280.0f
 #define SPIENC_DATA_MASK        0x001FFFFF
 #define SPIENC_SEND_DATA        0x30030000
 #define SPIENC_FREQUENCY_CONFIG 29  // 1 MHz
@@ -132,6 +134,22 @@ static int32_t position_float_to_internal(double pos) {
 // 增加一个全局变量，方便你在 Debug 窗口观察真实的 SPI 底层状态
 volatile HAL_StatusTypeDef spi_real_status = HAL_OK;
 
+static inline void SPI1_ShortDelay(volatile uint32_t loops) {
+    while (loops-- > 0U) {
+        __NOP();
+    }
+}
+
+static inline void SPI1_FlushRxFifo(void) {
+    while ((hspi1.Instance->SR & SPI_SR_FRLVL) != 0U) {
+        (void)*(__IO uint8_t *)&hspi1.Instance->DR;
+    }
+    if ((hspi1.Instance->SR & SPI_SR_OVR) != 0U) {
+        (void)hspi1.Instance->DR;
+        (void)hspi1.Instance->SR;
+    }
+}
+
 /* 切换 SPI1 极性为 TMC 模式 (CPOL=LOW, CPHA=2EDGE) */
 static inline void SPI1_SwitchTo_TMC(void) {
     HAL_GPIO_WritePin(SPI1_CS_GPIO_Port, SPI1_CS_Pin, GPIO_PIN_SET); // 锁死 KTH7823 片选
@@ -140,6 +158,8 @@ static inline void SPI1_SwitchTo_TMC(void) {
     MODIFY_REG(hspi1.Instance->CR1, SPI_CR1_CPOL | SPI_CR1_CPHA, SPI_CR1_CPHA); // CPOL=0, CPHA=1
     SET_BIT(hspi1.Instance->CR1, SPI_CR1_SPE);                       // 使能 SPI
     hspi1.Init.CLKPolarity = SPI_POLARITY_LOW;                        // 同步句柄变量
+    SPI1_ShortDelay(120U);                                            // 等待 SCK 极性切换电平稳定
+    SPI1_FlushRxFifo();                                               // 清空残留 RX FIFO
 }
 
 /* 恢复 SPI1 极性为 KTH7823 模式 (CPOL=HIGH, CPHA=2EDGE) */
@@ -150,6 +170,8 @@ static inline void SPI1_SwitchTo_KTH(void) {
     SET_BIT(hspi1.Instance->CR1, SPI_CR1_CPOL | SPI_CR1_CPHA);        // CPOL=1, CPHA=1
     SET_BIT(hspi1.Instance->CR1, SPI_CR1_SPE);                       // 使能 SPI
     hspi1.Init.CLKPolarity = SPI_POLARITY_HIGH;                       // 同步句柄变量
+    SPI1_ShortDelay(120U);                                            // 等待 SCK 极性切换电平稳定
+    SPI1_FlushRxFifo();                                               // 清空残留 RX FIFO
 }
 
 void tmc6460_readWriteSPI(uint16_t icID, uint8_t *data, size_t dataLength) {
@@ -158,11 +180,17 @@ void tmc6460_readWriteSPI(uint16_t icID, uint8_t *data, size_t dataLength) {
     
     // b. 拉低 CS 片选信号，选中 TMC6460 芯片
     HAL_GPIO_WritePin(TMC_CS_GPIO_Port, TMC_CS_Pin, GPIO_PIN_RESET); 
+    SPI1_ShortDelay(40U);
     
     // c. 使用 SPI1 句柄进行数据的同时收发
-    HAL_SPI_TransmitReceive(&hspi1, data, data, dataLength, 100);
+    spi_real_status = HAL_SPI_TransmitReceive(&hspi1, data, data, dataLength, 100);
+    if (spi_real_status != HAL_OK) {
+        (void)HAL_SPI_Abort(&hspi1);
+        SPI1_FlushRxFifo();
+    }
     
     // d. 拉高 CS 片选信号，结束本次通讯
+    SPI1_ShortDelay(20U);
     HAL_GPIO_WritePin(TMC_CS_GPIO_Port, TMC_CS_Pin, GPIO_PIN_SET); 
     
     // e. 通信结束立即恢复 SPI1 为 KTH7823 模式 (CPOL=HIGH)
@@ -186,14 +214,40 @@ void TMC_Control_Init(void) {
     pos_pid.limMin = -200.0f;
     pos_pid.T = 0.001f;    // 1ms 周期
     
+    // 0. 解除 Keil ST-Link SWO 对 PB3 (SPI1_SCK) 的复用劫持，防止 Reset-and-Run 后 SPI1 时钟被锁死
+#if defined(DBGMCU) && defined(DBGMCU_CR_TRACE_IOEN)
+    CLEAR_BIT(DBGMCU->CR, DBGMCU_CR_TRACE_IOEN);
+#endif
+
     // 1. 确保 SPI 片选初始状态为高电平（不选中）
     HAL_GPIO_WritePin(TMC_CS_GPIO_Port, TMC_CS_Pin, GPIO_PIN_SET);
 
     // 2. 初始状态关闭驱动输出，确保上电时的安全
     HAL_GPIO_WritePin(DRV_EN_GPIO_Port, DRV_EN_Pin, GPIO_PIN_RESET); 
     
-    // 3. 延时一小会儿，等待 TMC6460 芯片自身上电初始化稳定
-    HAL_Delay(20); 
+    // 3. 冷上电就绪等待：必须等 TMC6460 SPI 正常且 SYS_READY=1、VM/电荷泵无欠压 (PWRUP/CP/UV_VM/PWR_FAIL 全部清零)
+    HAL_Delay(50);
+    const uint32_t tmc_ready_mask = TMC6460_CHIP_STATUS_FLAGS_SYS_READY_STATE_MASK;
+    const uint32_t tmc_pwr_bad    = TMC6460_CHIP_STATUS_FLAGS_PWRUP_FAIL_STATUS_MASK |
+                                    TMC6460_CHIP_STATUS_FLAGS_CP_FAIL_STATUS_MASK |
+                                    TMC6460_CHIP_STATUS_FLAGS_UV_VM_STATUS_MASK |
+                                    TMC6460_CHIP_STATUS_FLAGS_POWER_FAIL_STATUS_MASK;
+    uint8_t hw_ready = 0U;
+    for (uint16_t wait_i = 0U; wait_i < 250U; wait_i++) {
+        uint32_t st_chk = 0U;
+        tmc6460_readRegister(MOTOR_IC_ID, TMC6460_CHIP_STATUS_FLAGS, &st_chk);
+        if (st_chk != 0x00000000U && st_chk != 0xFFFFFFFFU) {
+            if ((st_chk & tmc_ready_mask) != 0U && (st_chk & tmc_pwr_bad) == 0U) {
+                hw_ready = 1U;
+                break;
+            }
+            if (wait_i == 5U) {
+                tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_GDRV_LP_MODE_EN_FIELD, 0U);
+                tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_GDRV_CHARGE_PUMP_EN_FIELD, 1U);
+            }
+        }
+        HAL_Delay(10);
+    }
 
     // +++ 从 c-close.c 迁移过来的初始化配置 +++
     uint16_t icID = MOTOR_IC_ID;
@@ -217,6 +271,8 @@ void TMC_Control_Init(void) {
     value = tmc6460_updateField(value, TMC6460_MCC_CONFIG_GDRV_USE_INTERNAL_R_REF_FIELD, USE_INTERNAL_R_REF);
     value = tmc6460_updateField(value, TMC6460_MCC_CONFIG_GDRV_LS_RES_ON_FIELD, LS_RES_ON); // RES_200_MOHM
     value = tmc6460_updateField(value, TMC6460_MCC_CONFIG_GDRV_SLEW_RATE_FIELD, 1); // SR_200_V_PER_US
+    value = tmc6460_updateField(value, TMC6460_MCC_CONFIG_GDRV_LP_MODE_EN_FIELD, 0);
+    value = tmc6460_updateField(value, TMC6460_MCC_CONFIG_GDRV_CHARGE_PUMP_EN_FIELD, 1);
     tmc6460_writeRegister(icID, TMC6460_MCC_CONFIG_GDRV, value);
     tmc6460_writeField(icID, TMC6460_MCC_ADC_CSA_GAIN_CSA_GAIN_FIELD, CSA_GAIN);
     tmc6460_writeField(icID, TMC6460_MCC_CONFIG_PWM_PERIOD_AUTO_KIRCHOFF_LIM_FIELD, 53084);
@@ -273,13 +329,19 @@ void TMC_Control_Init(void) {
     // +++ 配置结束 +++
 
     // IO controller configuration
-    // Feedback engine - SPI angle feedback via channel A
+    // Feedback engine - SPI angle feedback via channel A (优先加载片上 Flash 固化的精确电角度偏置与方向)
+    uint8_t  init_invert_dir = g_flash_phi_e_valid ? g_flash_spienc_invert : (uint8_t)(SPIENC_INVERT_DIRECTION ? 1U : 0U);
+    uint16_t init_phi_e_off  = g_flash_phi_e_valid ? g_flash_phi_e_offset  : (uint16_t)PHI_E_OFFSET;
+    g_calibrated_spienc_invert = init_invert_dir;
+    g_calibrated_phi_e_offset  = init_phi_e_off;
+    g_phi_e_offset_readback    = init_phi_e_off;
+
     tmc6460_writeField(icID, TMC6460_FEEDBACK_CONF_CH_A_SRC_SEL_A_FIELD, 7); // PHI_EXT_A
     uint32_t cpr_inv = ((1 << 24) / SPIENC_CPR);
-    if (SPIENC_INVERT_DIRECTION)
+    if (init_invert_dir)
         cpr_inv = (1 << 24) - cpr_inv;
     tmc6460_writeField(icID, TMC6460_FEEDBACK_CONF_CH_A_CPR_INV_A_FIELD, cpr_inv);
-    tmc6460_writeField(icID, TMC6460_FEEDBACK_PHI_E_OFFSET_FIELD, PHI_E_OFFSET);
+    tmc6460_writeField(icID, TMC6460_FEEDBACK_PHI_E_OFFSET_FIELD, init_phi_e_off);
     tmc6460_writeField(icID, TMC6460_FEEDBACK_LUT_LOOKUP_A_EN_FIELD, 0);
     tmc6460_readRegister(icID, TMC6460_FEEDBACK_OUTPUT_CONF, &value);
     value = tmc6460_updateField(value, TMC6460_FEEDBACK_OUTPUT_CONF_PHI_E_SRC_FIELD, 0); // LOOKUP_A
@@ -324,6 +386,7 @@ void TMC_Control_Init(void) {
     
     // Starting IOController
     tmc6460_writeField(icID, TMC6460_IO_CONTROLLER_COMMAND_FIELD, command);
+    HAL_Delay(20); // 等待 IO 控制器完成首批内部 SPI 编码器轮询，确保 PHI_LOOKUP_A 已就绪
 
     // Configure fast velocity meter
     value = tmc6460_updateField(0, TMC6460_FEEDBACK_VELOCITY_FRQ_CONF_VELOCITY_SYNC_SRC_FIELD, 0); // PWM_Z
@@ -366,10 +429,247 @@ void TMC_Control_Init(void) {
     tmc6460_writeField(icID, TMC6460_MCC_CONFIG_TORQUE_FF_VISC_FRIC_CONFIG_RAMP_VEL_SHIFT_FIELD, RAMP_VEL_SHIFT_VAL);
     tmc6460_writeField(icID, TMC6460_MCC_CONFIG_TORQUE_FF_VISC_FRIC_CONFIG_RAMP_VEL_GAIN_FIELD, RAMP_VEL_GAIN_VAL);
 
+    // 清除 TMC6460 上电爬升阶段锁存的历史事件标志 (CP_FAIL/UV_VM/PWR_FAIL, W1C 写1清零)
+    tmc6460_writeRegister(icID, TMC6460_CHIP_EVENTS, 0xFFFFFFFFU);
+
+    // 校验寄存器写入是否真正生效 (若 24V/VM 晚于 3.3V 上电，后续 50ms 轮询检测到就绪后会自动补跑初始化)
+    uint32_t pwm_rb = 0U;
+    tmc6460_readField(icID, TMC6460_MCC_CONFIG_PWM_PERIOD_MAX_COUNT_FIELD, &pwm_rb);
+    g_tmc_hw_init_ok = (hw_ready != 0U && pwm_rb == (uint32_t)MAX_COUNT) ? 1U : 0U;
+
+#if ENABLE_AUTO_PHI_E_CALIB
+    if (g_tmc_hw_init_ok != 0U) {
+        if (!g_flash_phi_e_valid) {
+            (void)TMC_AutoCalib_PhiE_Offset();
+            if (g_phi_e_calib_done == 1U) {
+                (void)kth7823_save_phi_e_to_flash(g_calibrated_phi_e_offset, g_calibrated_spienc_invert);
+            }
+        } else {
+            g_phi_e_calib_done = 1U;
+        }
+    }
+#else
+    if (g_flash_phi_e_valid) {
+        g_phi_e_calib_done = 1U;
+    }
+#endif
+
     // 初始化关节末端全闭环外环控制器 (五次多项式 S 型规划 + 位置 PI + 速度前馈)
     TMC_OuterLoop_Init();
 
     // +++ 初始化配置完毕，准备接收控制指令 +++
+}
+
+/* ==================================================================== */
+/* TMC6460 电角度零位 (PHI_E_OFFSET) 自动测量与写入                      */
+/* ==================================================================== */
+volatile uint16_t g_calibrated_phi_e_offset  = PHI_E_OFFSET;
+volatile uint16_t g_phi_e_offset_readback    = PHI_E_OFFSET;
+volatile int8_t   g_calibrated_spienc_dir_ok = 0;
+volatile uint8_t  g_calibrated_spienc_invert = SPIENC_INVERT_DIRECTION;
+volatile int16_t  g_phi_e_calib_err_counts   = 0;
+volatile uint8_t  g_phi_e_calib_done         = 0U;
+
+void TMC_Apply_PhiE_Offset(uint16_t offset) {
+    uint16_t icID = MOTOR_IC_ID;
+    tmc6460_writeRegister(icID, TMC6460_FOC_PID_TORQUE_FLUX_TARGET, 0U);
+    tmc6460_writeField(icID, TMC6460_MCC_CONFIG_MOTOR_MOTION_MOTION_MODE_FIELD, 0U);
+    tmc6460_writeField(icID, TMC6460_MCC_CONFIG_GDRV_DRV_EN_BIT_FIELD, 0U);
+    HAL_GPIO_WritePin(DRV_EN_GPIO_Port, DRV_EN_Pin, GPIO_PIN_RESET);
+    tmc6460_writeField(icID, TMC6460_MCC_CONFIG_MOTOR_MOTION_RAMP_USE_PHI_E_FIELD, 0U);
+    HAL_Delay(5);
+    tmc6460_writeField(icID, TMC6460_FEEDBACK_PHI_E_OFFSET_FIELD, (uint32_t)offset);
+    HAL_Delay(5);
+    uint32_t rb = 0U;
+    tmc6460_readField(icID, TMC6460_FEEDBACK_PHI_E_OFFSET_FIELD, &rb);
+    g_phi_e_offset_readback   = (uint16_t)(rb & 0xFFFFU);
+    g_calibrated_phi_e_offset = offset;
+    g_phi_e_calib_done        = 1U;
+    tmc6460_writeRegister(icID, TMC6460_CHIP_EVENTS, 0xFFFFFFFFU);
+}
+
+static uint16_t tmc_calib_read_phi_raw(uint16_t icID) {
+    uint32_t lookup_a = 0U;
+    tmc6460_readField(icID, TMC6460_FEEDBACK_CH_A_PHI_LOOKUP_A_FIELD, &lookup_a);
+    return (uint16_t)(((lookup_a & 0xFFFFU) * (uint32_t)N_POLE_PAIRS) & 0xFFFFU);
+}
+
+static void tmc_calib_set_ramp_phi(uint16_t icID, uint16_t base_ramp_phi, uint16_t target_phi) {
+    uint16_t off = (uint16_t)((target_phi - base_ramp_phi) & 0xFFFFU);
+    tmc6460_writeField(icID, TMC6460_RAMPER_PHI_E_PHI_E_OFFSET_FIELD, (uint32_t)off);
+}
+
+static void tmc_calib_step_ramp_phi(uint16_t icID, uint16_t base_ramp_phi,
+                                    uint16_t start_phi, int32_t delta_phi,
+                                    uint8_t steps, uint16_t step_ms) {
+    for (uint8_t i = 1U; i <= steps; i++) {
+        uint16_t cur = (uint16_t)((int32_t)start_phi + (delta_phi * (int32_t)i) / (int32_t)steps);
+        tmc_calib_set_ramp_phi(icID, base_ramp_phi, cur);
+        HAL_Delay(step_ms);
+    }
+}
+
+static bool tmc_calib_has_fatal_event(uint16_t icID) {
+    uint32_t ev = 0U;
+    tmc6460_readRegister(icID, TMC6460_CHIP_EVENTS, &ev);
+    return ((ev & 0x20003470U) != 0U);
+}
+
+uint16_t TMC_AutoCalib_PhiE_Offset(void) {
+    uint16_t icID = MOTOR_IC_ID;
+    uint32_t reg_val = 0U;
+    uint8_t  invert_dir = g_calibrated_spienc_invert ? 1U : 0U;
+    uint16_t final_offset = g_calibrated_phi_e_offset;
+
+    g_calibrated_spienc_dir_ok = 0;
+    g_phi_e_calib_err_counts   = 0;
+    g_phi_e_calib_done         = 0U;
+
+    const uint32_t ready_mask = TMC6460_CHIP_STATUS_FLAGS_SYS_READY_STATE_MASK;
+    const uint32_t pwr_bad    = TMC6460_CHIP_STATUS_FLAGS_PWRUP_FAIL_STATUS_MASK |
+                                TMC6460_CHIP_STATUS_FLAGS_CP_FAIL_STATUS_MASK |
+                                TMC6460_CHIP_STATUS_FLAGS_UV_VM_STATUS_MASK |
+                                TMC6460_CHIP_STATUS_FLAGS_POWER_FAIL_STATUS_MASK;
+    for (uint16_t w = 0U; w < 150U; w++) {
+        uint32_t st = 0U;
+        tmc6460_readRegister(icID, TMC6460_CHIP_STATUS_FLAGS, &st);
+        if (st != 0U && st != 0xFFFFFFFFU && (st & ready_mask) != 0U && (st & pwr_bad) == 0U) {
+            break;
+        }
+        HAL_Delay(10);
+    }
+
+    tmc6460_writeField(icID, TMC6460_FEEDBACK_PHI_E_OFFSET_FIELD, 0U);
+    tmc6460_readRegister(icID, TMC6460_MCC_CONFIG_MOTOR_MOTION, &reg_val);
+    reg_val = tmc6460_updateField(reg_val, TMC6460_MCC_CONFIG_MOTOR_MOTION_RAMP_EN_FIELD, 0U);
+    reg_val = tmc6460_updateField(reg_val, TMC6460_MCC_CONFIG_MOTOR_MOTION_RAMP_USE_PHI_E_FIELD, 1U);
+    tmc6460_writeRegister(icID, TMC6460_MCC_CONFIG_MOTOR_MOTION, reg_val);
+
+    tmc6460_writeField(icID, TMC6460_RAMPER_PHI_E_PHI_E_OFFSET_FIELD, 0U);
+    uint32_t base_ramp_raw = 0U;
+    tmc6460_readField(icID, TMC6460_RAMPER_PHI_E_PHI_E_FIELD, &base_ramp_raw);
+    uint16_t base_ramp_phi = (uint16_t)(base_ramp_raw & 0xFFFFU);
+    tmc_calib_set_ramp_phi(icID, base_ramp_phi, 0U);
+
+    tmc6460_writeRegister(icID, TMC6460_CHIP_EVENTS, 0xFFFFFFFFU);
+
+    HAL_GPIO_WritePin(DRV_EN_GPIO_Port, DRV_EN_Pin, GPIO_PIN_SET);
+    tmc6460_writeField(icID, TMC6460_MCC_CONFIG_GDRV_DRV_EN_BIT_FIELD, 1U);
+    tmc6460_writeField(icID, TMC6460_MCC_CONFIG_PWM_CHOP_FIELD, 7U);
+    tmc6460_writeRegister(icID, TMC6460_FOC_PID_TORQUE_FLUX_TARGET, 0U);
+    tmc6460_writeField(icID, TMC6460_MCC_CONFIG_MOTOR_MOTION_MOTION_MODE_FIELD, 2U);
+    HAL_Delay(15);
+    tmc6460_writeRegister(icID, TMC6460_CHIP_EVENTS, 0xFFFFFFFFU);
+
+    for (uint8_t step = 1U; step <= 10U; step++) {
+        float flux_ma = (PHI_E_CALIB_FLUX_MA * (float)step) / 10.0f;
+        int32_t flux_int = current_RMS_mA_to_internal(flux_ma);
+        tmc6460_writeField(icID, TMC6460_FOC_PID_TORQUE_FLUX_TARGET_FLUX_FIELD, (uint32_t)(flux_int & 0xFFFF));
+        HAL_Delay(15);
+        if (tmc_calib_has_fatal_event(icID)) {
+            g_phi_e_calib_done = 2U;
+            tmc6460_writeField(icID, TMC6460_FEEDBACK_PHI_E_OFFSET_FIELD, final_offset);
+            goto calib_cleanup;
+        }
+    }
+
+    HAL_Delay(200);
+    uint16_t phi_0 = tmc_calib_read_phi_raw(icID);
+
+    tmc_calib_step_ramp_phi(icID, base_ramp_phi, 0U, 16384, 8U, 15U);
+    HAL_Delay(120);
+    if (tmc_calib_has_fatal_event(icID)) {
+        g_phi_e_calib_done = 2U;
+        tmc6460_writeField(icID, TMC6460_FEEDBACK_PHI_E_OFFSET_FIELD, final_offset);
+        goto calib_cleanup;
+    }
+    uint16_t phi_p90 = tmc_calib_read_phi_raw(icID);
+    int16_t delta_p90 = (int16_t)(phi_p90 - phi_0);
+
+    if (delta_p90 > 4000) {
+        g_calibrated_spienc_dir_ok = 1;
+    } else if (delta_p90 < -4000) {
+        invert_dir = (uint8_t)(invert_dir ? 0U : 1U);
+        uint32_t cpr_inv = ((1UL << 24) / SPIENC_CPR);
+        if (invert_dir) {
+            cpr_inv = (1UL << 24) - cpr_inv;
+        }
+        tmc6460_writeField(icID, TMC6460_FEEDBACK_CONF_CH_A_CPR_INV_A_FIELD, cpr_inv);
+        HAL_Delay(5);
+        g_calibrated_spienc_dir_ok = -1;
+    } else {
+        g_calibrated_spienc_dir_ok = 0;
+        g_phi_e_calib_done = 3U;
+        tmc6460_writeField(icID, TMC6460_FEEDBACK_PHI_E_OFFSET_FIELD, final_offset);
+        goto calib_cleanup;
+    }
+
+    tmc_calib_step_ramp_phi(icID, base_ramp_phi, 16384U, -16384, 8U, 15U);
+    HAL_Delay(200);
+    uint16_t phi_from_pos = tmc_calib_read_phi_raw(icID);
+
+    tmc_calib_step_ramp_phi(icID, base_ramp_phi, 0U, -16384, 8U, 15U);
+    HAL_Delay(100);
+    tmc_calib_step_ramp_phi(icID, base_ramp_phi, 49152U, 16384, 8U, 15U);
+    HAL_Delay(200);
+    uint16_t phi_from_neg = tmc_calib_read_phi_raw(icID);
+
+    int16_t hyst_diff = (int16_t)(phi_from_neg - phi_from_pos);
+    uint16_t phi_zero = (uint16_t)((int32_t)phi_from_pos + (int32_t)(hyst_diff / 2));
+    uint16_t cand_add = (uint16_t)((65536U - (uint32_t)phi_zero) & 0xFFFFU);
+    final_offset = cand_add;
+    g_phi_e_calib_done = 1U;
+
+calib_cleanup:
+    for (int8_t step = 4; step >= 0; step--) {
+        float flux_ma = (PHI_E_CALIB_FLUX_MA * (float)step) / 5.0f;
+        int32_t flux_int = current_RMS_mA_to_internal(flux_ma);
+        tmc6460_writeField(icID, TMC6460_FOC_PID_TORQUE_FLUX_TARGET_FLUX_FIELD, (uint32_t)(flux_int & 0xFFFF));
+        HAL_Delay(10);
+    }
+    tmc6460_writeRegister(icID, TMC6460_FOC_PID_TORQUE_FLUX_TARGET, 0U);
+    tmc6460_writeField(icID, TMC6460_MCC_CONFIG_MOTOR_MOTION_MOTION_MODE_FIELD, 0U);
+    tmc6460_writeField(icID, TMC6460_MCC_CONFIG_GDRV_DRV_EN_BIT_FIELD, 0U);
+    HAL_GPIO_WritePin(DRV_EN_GPIO_Port, DRV_EN_Pin, GPIO_PIN_RESET);
+
+    tmc6460_writeField(icID, TMC6460_RAMPER_PHI_E_PHI_E_OFFSET_FIELD, 0U);
+    tmc6460_writeField(icID, TMC6460_MCC_CONFIG_MOTOR_MOTION_RAMP_USE_PHI_E_FIELD, 0U);
+    HAL_Delay(5);
+
+    tmc6460_writeField(icID, TMC6460_FEEDBACK_PHI_E_OFFSET_FIELD, (uint32_t)final_offset);
+    HAL_Delay(5);
+    if (g_phi_e_calib_done == 1U) {
+        uint32_t phi_chk_add = 0U;
+        tmc6460_readField(icID, TMC6460_FEEDBACK_PHI_E_PHI_E_FOC_FIELD, &phi_chk_add);
+        int16_t err_add = (int16_t)(phi_chk_add & 0xFFFFU);
+        int16_t best_err = err_add;
+
+        if (abs((int)err_add) > 4000) {
+            uint16_t cand_sub = (uint16_t)((65536U - (uint32_t)final_offset) & 0xFFFFU);
+            tmc6460_writeField(icID, TMC6460_FEEDBACK_PHI_E_OFFSET_FIELD, (uint32_t)cand_sub);
+            HAL_Delay(5);
+            uint32_t phi_chk_sub = 0U;
+            tmc6460_readField(icID, TMC6460_FEEDBACK_PHI_E_PHI_E_FOC_FIELD, &phi_chk_sub);
+            int16_t err_sub = (int16_t)(phi_chk_sub & 0xFFFFU);
+            if (abs((int)err_sub) < abs((int)err_add)) {
+                final_offset = cand_sub;
+                best_err = err_sub;
+            } else {
+                tmc6460_writeField(icID, TMC6460_FEEDBACK_PHI_E_OFFSET_FIELD, (uint32_t)final_offset);
+            }
+        }
+        g_phi_e_calib_err_counts = best_err;
+    }
+
+    uint32_t rb = 0U;
+    tmc6460_readField(icID, TMC6460_FEEDBACK_PHI_E_OFFSET_FIELD, &rb);
+    g_phi_e_offset_readback    = (uint16_t)(rb & 0xFFFFU);
+    g_calibrated_phi_e_offset  = final_offset;
+    g_calibrated_spienc_invert = invert_dir;
+
+    tmc6460_writeRegister(icID, TMC6460_CHIP_EVENTS, 0xFFFFFFFFU);
+
+    return g_calibrated_phi_e_offset;
 }
 
 /* ==================================================================== */
@@ -398,9 +698,12 @@ volatile float g_base_lock_deg = 0.0f;        // 锁死的基节角度 (°)
 static float s_mid_target_deg = 0.0f;         // 内部接收的最新指中目标
 static uint8_t s_slope_stall_cnt = 0;         // 动态斜率停滞确认计数
 static int8_t  s_curl_direction = 1;          // 动态识别出的蜷缩方向 (+1 或 -1)
+static int32_t s_slope_ref_motor_pos = 0;     // 动态斜率检测窗口起点电机脉冲
+static float   s_slope_ref_hall_deg  = 0.0f;  // 动态斜率检测窗口起点霍尔角度
+static uint8_t s_slope_ref_valid     = 0U;    // 动态斜率检测窗口有效标志
 
 #define PULSES_PER_JOINT_DEG 206461.0f
-#define MID_FINGER_MAX_DEG   55.0f
+#define MID_FINGER_MAX_DEG   50.0f            /* 第二阶段曲柄最大安全转角 (URDF 90°限位对应 46.6°，留余量防止超限) */
 
 volatile MotorCmd_t cmd_queue[CMD_QUEUE_SIZE];
 volatile uint8_t cmd_head = 0; // ISR 写入位置
@@ -466,6 +769,9 @@ void TMC_OuterLoop_Init(void) {
     s_mid_target_deg     = 0.0f;
     s_slope_stall_cnt    = 0;
     s_curl_direction     = 1;
+    s_slope_ref_motor_pos = 0;
+    s_slope_ref_hall_deg  = init_pos;
+    s_slope_ref_valid     = 0U;
     s_target_update_tick = 0U;
     s_last_process_tick  = 0U;
     s_prev_actual_deg    = init_pos;
@@ -480,6 +786,8 @@ void TMC_OuterLoop_SetEnable(bool enable) {
         g_outer_ctrl.current_cmd_vel = 0.0f;
         g_outer_ctrl.scurve.is_planning = false;
         s_in_deadband = false;
+        s_slope_stall_cnt = 0;
+        s_slope_ref_valid = 0U;
     }
 }
 
@@ -490,10 +798,61 @@ void TMC_OuterLoop_SetMode(OuterLoopMode_t mode) {
     s_in_deadband = false;
 }
 
+static float wrap_deg_180(float deg) {
+    while (deg > 180.0f)  deg -= 360.0f;
+    while (deg < -180.0f) deg += 360.0f;
+    return deg;
+}
+
+void TMC_OuterLoop_ResetState(float current_joint_deg) {
+    g_outer_ctrl.scurve.start_pos       = current_joint_deg;
+    g_outer_ctrl.scurve.target_pos      = current_joint_deg;
+    g_outer_ctrl.scurve.delta_pos       = 0.0f;
+    g_outer_ctrl.scurve.elapsed_time_s  = 0.0f;
+    g_outer_ctrl.scurve.is_planning     = false;
+    g_outer_ctrl.scurve.current_ref_pos = current_joint_deg;
+    g_outer_ctrl.scurve.current_ref_vel = 0.0f;
+
+    g_outer_ctrl.integral_err           = 0.0f;
+    g_outer_ctrl.current_cmd_vel        = 0.0f;
+
+    s_user_target_deg     = current_joint_deg;
+    s_applied_target_deg  = current_joint_deg;
+    g_finger_stage        = FINGER_STAGE_BASE;
+    g_mid_target_deg      = 0.0f;
+    g_mid_actual_deg      = 0.0f;
+    g_motor_stage2_zero   = 0;
+    g_base_lock_deg       = current_joint_deg;
+    s_mid_target_deg      = 0.0f;
+    s_slope_stall_cnt     = 0U;
+    s_curl_direction      = -1;
+    s_slope_ref_motor_pos = 0;
+    s_slope_ref_hall_deg  = current_joint_deg;
+    s_slope_ref_valid     = 0U;
+    s_prev_actual_deg     = current_joint_deg;
+    s_filtered_joint_vel  = 0.0f;
+    s_in_deadband         = false;
+}
+
+void TMC_Zeroing_Execute_Now(void) {
+    /* 清空历史指令队列，防止队列中滞留的旧 STOP/POSITION 指令覆盖或干扰标零 */
+    cmd_tail = cmd_head;
+    s_current_target_pos = 0;
+    TMC_OuterLoop_ResetState(0.0f);
+    s_in_deadband = true;
+
+    // 将 0 写入实际位置寄存器 FOC.PID_POSITION_ACTUAL (0x155)，实现机械零点直接清零
+    tmc6460_writeRegister(MOTOR_IC_ID, 0x155 /* TMC6460_FOC_PID_POSITION_ACTUAL */, 0);
+    // 关键：同时将目标位置、Ramper起始位置以及速度目标全部清零，消除误差阶跃，杜绝标零瞬间电机暴冲与卡顿！
+    tmc6460_writeRegister(MOTOR_IC_ID, TMC6460_FOC_PID_POSITION_TARGET, 0);
+    tmc6460_writeRegister(MOTOR_IC_ID, 0x1D1 /* TMC6460_RAMPER_POSITION */, 0);
+    tmc6460_writeRegister(MOTOR_IC_ID, TMC6460_FOC_PID_VELOCITY_TARGET, 0);
+}
+
 void TMC_OuterLoop_Plan(float current_joint_deg, float target_joint_deg) {
     QuinticScurve_t *sc = &g_outer_ctrl.scurve;
     sc->start_pos  = current_joint_deg;
-    float eff_target = (target_joint_deg < -40.0f) ? -40.0f : target_joint_deg;
+    float eff_target = (target_joint_deg < -45.0f) ? -45.0f : target_joint_deg;
     sc->target_pos = eff_target;
     sc->delta_pos  = eff_target - current_joint_deg;
 
@@ -552,8 +911,11 @@ void TMC_OuterLoop_Process(float actual_joint_deg, uint32_t current_tick) {
     float dt = (float)dt_ms * 0.001f;
     if (dt > 0.05f) dt = 0.002f; // 防止上电或大延时跳变导致积分发散
 
-    // 1. 关节实际角速度计算与滤波 (提供阻尼，消除末端冲过头与反弹)
-    float raw_joint_vel = (actual_joint_deg - s_prev_actual_deg) / dt;
+    // 1. 关节实际角速度计算与滤波 (含 ±180° 环形差值保护与尖峰限幅，防止标零或过界时微分爆表)
+    float delta_joint_deg = wrap_deg_180(actual_joint_deg - s_prev_actual_deg);
+    float raw_joint_vel = delta_joint_deg / dt;
+    if (raw_joint_vel > 500.0f)  raw_joint_vel = 500.0f;
+    if (raw_joint_vel < -500.0f) raw_joint_vel = -500.0f;
     s_prev_actual_deg = actual_joint_deg;
     s_filtered_joint_vel = (0.75f * s_filtered_joint_vel) + (0.25f * raw_joint_vel);
 
@@ -573,20 +935,65 @@ void TMC_OuterLoop_Process(float actual_joint_deg, uint32_t current_tick) {
 
         // =============================================================
         // 1. 动态斜率检测与阶段切换逻辑 (第一阶段 -> 第二阶段)
+        //    基于真实运动学耦合关系 (Δhall / Δmotor_deg)：
+        //    第一阶段自由转动时 Δhall ≈ Δmotor_deg (比值 ≈ 1.0)；
+        //    基节靠死在掌心平台瞬间 (无论实际物理限位在 -35° 还是 -40°)，
+        //    电机继续向内卷曲转动而基节霍尔不再变化 (|Δhall/Δmotor| < 0.30)，
+        //    立即切入第二阶段并回溯起点零点，彻底消除依赖固定 -40° 导致的漏切/超限！
         // =============================================================
         if (g_finger_stage == FINGER_STAGE_BASE) {
-            /* 严格防误切：必须实际角度已到达底座平台附近 (<= -37.5°) 且速度减缓贴平，才切入第二阶段 */
-            if (s_user_target_deg < -40.0f && actual_joint_deg <= -37.5f && fabsf(s_filtered_joint_vel) < 6.0f) {
-                if (++s_slope_stall_cnt >= 4) {
-                    g_finger_stage = FINGER_STAGE_MID;
-                    g_motor_stage2_zero = current_motor_pos;
-                    g_base_lock_deg = actual_joint_deg;
-                    s_curl_direction = -1;
-                    s_slope_stall_cnt = 0;
-                    g_outer_ctrl.integral_err = 0.0f;
+            bool want_curl_inward = (s_user_target_deg < actual_joint_deg - 1.0f) && (actual_joint_deg <= -25.0f);
+            if (want_curl_inward) {
+                if (!s_slope_ref_valid) {
+                    s_slope_ref_motor_pos = current_motor_pos;
+                    s_slope_ref_hall_deg  = actual_joint_deg;
+                    s_slope_ref_valid     = 1U;
+                    s_slope_stall_cnt     = 0;
+                } else {
+                    float d_motor_deg = (float)(current_motor_pos - s_slope_ref_motor_pos) / PULSES_PER_JOINT_DEG;
+                    float d_hall_deg  = actual_joint_deg - s_slope_ref_hall_deg;
+
+                    if (d_motor_deg <= -0.60f) {
+                        /* 电机已向内转动 >= 0.60°，检查基节霍尔是否已贴平台停滞 */
+                        if (fabsf(d_hall_deg) < 0.20f) {
+                            /* 传动斜率 |Δhall / Δmotor| < 0.33：确认基节已靠死平台，切入第二阶段 */
+                            g_finger_stage      = FINGER_STAGE_MID;
+                            g_motor_stage2_zero = s_slope_ref_motor_pos; /* 回溯至窗口起点，零误差不漏计卷曲行程 */
+                            g_base_lock_deg     = s_slope_ref_hall_deg;  /* 记录真实物理平台锁死角度 */
+                            s_curl_direction    = -1;
+                            s_slope_stall_cnt   = 0;
+                            s_slope_ref_valid   = 0U;
+                            g_outer_ctrl.integral_err = 0.0f;
+                        } else {
+                            /* 基节仍随电机同步转动 (仍在第一阶段)，滑动更新参考窗口 */
+                            s_slope_ref_motor_pos = current_motor_pos;
+                            s_slope_ref_hall_deg  = actual_joint_deg;
+                            s_slope_stall_cnt     = 0;
+                        }
+                    } else if (d_motor_deg > 0.30f) {
+                        /* 电机反转张开，重置参考窗口 */
+                        s_slope_ref_motor_pos = current_motor_pos;
+                        s_slope_ref_hall_deg  = actual_joint_deg;
+                        s_slope_stall_cnt     = 0;
+                    }
+                }
+
+                /* 兜底保护：若极低速缓慢贴近平台且速度已归零，也安全切入第二阶段 */
+                if (g_finger_stage == FINGER_STAGE_BASE &&
+                    s_user_target_deg < -40.0f && actual_joint_deg <= -38.0f && fabsf(s_filtered_joint_vel) < 3.0f) {
+                    if (++s_slope_stall_cnt >= 6) {
+                        g_finger_stage      = FINGER_STAGE_MID;
+                        g_motor_stage2_zero = current_motor_pos;
+                        g_base_lock_deg     = actual_joint_deg;
+                        s_curl_direction    = -1;
+                        s_slope_stall_cnt   = 0;
+                        s_slope_ref_valid   = 0U;
+                        g_outer_ctrl.integral_err = 0.0f;
+                    }
                 }
             } else {
                 s_slope_stall_cnt = 0;
+                s_slope_ref_valid = 0U;
             }
         }
 
@@ -601,17 +1008,21 @@ void TMC_OuterLoop_Process(float actual_joint_deg, uint32_t current_tick) {
                 g_mid_actual_deg = (float)pulse_offset / PULSES_PER_JOINT_DEG;
             }
 
-            bool want_retract = (s_user_target_deg >= -40.0f);
+            /* 以实际物理平台锁死角度 g_base_lock_deg 作为连续切换基准，消除 -40° 硬编码死区与跳变 */
+            float lock_ref_deg = g_base_lock_deg;
+            bool want_retract = (s_user_target_deg >= lock_ref_deg);
             if (want_retract && (pulse_offset <= 400)) {
-                g_finger_stage = FINGER_STAGE_BASE;
-                g_mid_actual_deg = 0.0f;
+                g_finger_stage    = FINGER_STAGE_BASE;
+                g_mid_actual_deg  = 0.0f;
+                s_slope_ref_valid = 0U;
+                s_slope_stall_cnt = 0;
                 TMC_OuterLoop_Plan(actual_joint_deg, s_user_target_deg);
                 return;
             }
 
-            float curl_deg = -40.0f - s_user_target_deg;
-            if (curl_deg < 0.0f)  curl_deg = 0.0f;
-            if (curl_deg > 70.0f) curl_deg = 70.0f;
+            float curl_deg = lock_ref_deg - s_user_target_deg;
+            if (curl_deg < 0.0f) curl_deg = 0.0f;
+            if (curl_deg > MID_FINGER_MAX_DEG) curl_deg = MID_FINGER_MAX_DEG;
 
             int32_t target_delta_pulse = (int32_t)(curl_deg * PULSES_PER_JOINT_DEG) * (int32_t)s_curl_direction;
             int32_t target_motor_pos = g_motor_stage2_zero + target_delta_pulse;
@@ -670,10 +1081,10 @@ void TMC_OuterLoop_Process(float actual_joint_deg, uint32_t current_tick) {
             sc->current_ref_vel = 0.0f;
         }
 
-        // 3. 误差计算与死区迟滞判定 (策略 B：单指到 3.0° 死区即停，平时不找角度，被外力掰偏超过 5.0° 才拉回)
-        float err = sc->current_ref_pos - actual_joint_deg;
+        // 3. 误差计算与死区迟滞判定 (含 ±180° 环形过零保护，防止跨越边界时误差突变 ±360° 飞车)
+        float err = wrap_deg_180(sc->current_ref_pos - actual_joint_deg);
         float abs_err = (err >= 0.0f) ? err : -err;
-        float final_err = s_user_target_deg - actual_joint_deg;
+        float final_err = wrap_deg_180(s_user_target_deg - actual_joint_deg);
         float abs_final_err = (final_err >= 0.0f) ? final_err : -final_err;
 
         // 防超调核心保护：一旦实际角度已到达或跨过参考目标位置 (err 与前馈速度反向)，立即截断速度前馈，严禁把手指推过头
@@ -829,44 +1240,129 @@ void TMC_Set_DualStage_Target(float base_deg, float mid_deg) {
     cmd_head = next_head;
 }
 
+volatile uint8_t g_motor_internal_mode     = 0U;
+volatile uint8_t g_motor_internal_mode_req = 0U;
+
+void TMC_Set_MotorInternalMode(uint8_t enable) {
+    uint8_t en = enable ? 1U : 0U;
+    g_motor_internal_mode_req = en;
+    if (en == g_motor_internal_mode) {
+        return;
+    }
+    g_motor_internal_mode = en;
+    if (en) {
+        /* 切入电机内部磁编码硬件位置闭环 (MOTION_MODE=4, 绕过 KTH7823 外环, 支持无磁铁微调/辅助标零) */
+        g_outer_ctrl.mode   = OUTER_LOOP_MODE_DISABLED;
+        g_outer_ctrl.enable = false;
+        g_finger_stage      = FINGER_STAGE_BASE;
+        /* 内编模式采用温和 Ramper 速度/加速度 (25 RPM ≈ 3.75°/s 手指, A/D=8000)，彻底杜绝快拖滑块电流尖峰触发 SHRT_FAIL 掉使能 */
+        tmc6460_writeRegister(MOTOR_IC_ID, 0x1C6 /* TMC6460_RAMPER_A_MAX */, 8000U);
+        tmc6460_writeRegister(MOTOR_IC_ID, 0x1C9 /* TMC6460_RAMPER_D_MAX */, 8000U);
+        tmc6460_writeRegister(MOTOR_IC_ID, 0x1CE /* TMC6460_RAMPER_V_MAX */, 250000U);
+        if (s_current_mode == MOTOR_MODE_POSITION) {
+            int32_t cur_pos = 0;
+            tmc6460_writeRegister(MOTOR_IC_ID, TMC6460_CHIP_EVENTS, 0xFFFFFFFFU);
+            HAL_GPIO_WritePin(DRV_EN_GPIO_Port, DRV_EN_Pin, GPIO_PIN_SET);
+            tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_GDRV_DRV_EN_BIT_FIELD, 1U);
+            tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_PWM_CHOP_FIELD, 7U);
+            tmc6460_readRegister(MOTOR_IC_ID, TMC6460_FOC_PID_POSITION_ACTUAL, (uint32_t *)&cur_pos);
+            tmc6460_writeRegister(MOTOR_IC_ID, TMC6460_FOC_PID_VELOCITY_TARGET, 0U);
+            tmc6460_writeRegister(MOTOR_IC_ID, 0x1D1 /* TMC6460_RAMPER_POSITION */, (uint32_t)cur_pos);
+            tmc6460_writeRegister(MOTOR_IC_ID, TMC6460_FOC_PID_POSITION_TARGET, (uint32_t)cur_pos);
+            tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_MOTION_MODE_FIELD, 4U);
+            tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_RAMP_EN_FIELD, 1U);
+            tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_RAMP_MODE_FIELD, 0U);
+            tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_TORQUE_FF_COULOMB_FRICTION_EN_FIELD, 0U);
+            tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_TORQUE_FF_ACC_EN_FIELD, 0U);
+            tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_VELOCITY_FF_EN_FIELD, 0U);
+            s_current_target_pos = cur_pos;
+        } else {
+            s_current_target_pos = 0x7FFFFFFF;
+        }
+    } else {
+        /* 退出电机内环模式，无缝切回 KTH7823 末端全闭环 (清除事件锁存、关闭前馈并恢复功率级，彻底避免切回后卡死) */
+        extern volatile float g_hall_angle_deg;
+        g_outer_ctrl.mode = OUTER_LOOP_MODE_S_CURVE_VELOCITY;
+        TMC_OuterLoop_ResetState(g_hall_angle_deg);
+        s_user_target_deg = g_hall_angle_deg;
+        s_in_deadband = false;
+        s_current_target_pos = 0x7FFFFFFF;
+        tmc6460_writeRegister(MOTOR_IC_ID, 0x1C6 /* TMC6460_RAMPER_A_MAX */, RAMP_A_MAX_VAL);
+        tmc6460_writeRegister(MOTOR_IC_ID, 0x1C9 /* TMC6460_RAMPER_D_MAX */, RAMP_D_MAX_VAL);
+        tmc6460_writeRegister(MOTOR_IC_ID, 0x1CE /* TMC6460_RAMPER_V_MAX */, RAMP_V_MAX_VAL);
+        tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_TORQUE_FF_COULOMB_FRICTION_EN_FIELD, 0U);
+        tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_TORQUE_FF_ACC_EN_FIELD, 0U);
+        tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_VELOCITY_FF_EN_FIELD, 0U);
+        if (s_current_mode == MOTOR_MODE_POSITION) {
+            tmc6460_writeRegister(MOTOR_IC_ID, TMC6460_CHIP_EVENTS, 0xFFFFFFFFU);
+            HAL_GPIO_WritePin(DRV_EN_GPIO_Port, DRV_EN_Pin, GPIO_PIN_SET);
+            tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_GDRV_DRV_EN_BIT_FIELD, 1U);
+            tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_PWM_CHOP_FIELD, 7U);
+            tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_RAMP_EN_FIELD, 0U);
+            tmc6460_writeRegister(MOTOR_IC_ID, TMC6460_FOC_PID_VELOCITY_TARGET, 0U);
+            tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_MOTION_MODE_FIELD, 3U);
+            g_outer_ctrl.enable = true;
+        }
+    }
+}
+
 void TMC_Motor_Execute_1ms(void) {
+    /* 1ms 主循环安全执行 CAN 中断请求的模式切换 (严禁在 ISR 内操作 SPI) */
+    if (g_motor_internal_mode_req != g_motor_internal_mode) {
+        TMC_Set_MotorInternalMode(g_motor_internal_mode_req);
+    }
     // 如果头尾相等，说明没有新指令
     if (cmd_head == cmd_tail) {
         return; 
     }
 
-    MotorControlMode_t mode_copy;
-    float target_copy;
+    MotorControlMode_t mode_copy = MOTOR_MODE_NONE;
+    float target_copy = 0.0f;
+    bool has_zeroing = false;
     
-    // 队列可能在 1ms 内积压了多个指令，我们把它们全读出来，只执行最新的那个
+    // 队列可能在 1ms 内积压了多个指令；若包含 ZEROING 严禁被同周期的 STOP/POSITION 静默覆盖吞掉
     while (cmd_head != cmd_tail) {
-        mode_copy = cmd_queue[cmd_tail].mode;
-        target_copy = cmd_queue[cmd_tail].target_val;
+        MotorControlMode_t m = cmd_queue[cmd_tail].mode;
+        float tv = cmd_queue[cmd_tail].target_val;
         s_mid_target_deg = cmd_queue[cmd_tail].target_mid_val;
         g_mid_target_deg = s_mid_target_deg;
         
         // 更新 tail 指针 (单字节写入是原子的)
         cmd_tail = (cmd_tail + 1) % CMD_QUEUE_SIZE;
+
+        if (m == MOTOR_MODE_ZEROING) {
+            has_zeroing = true;
+        }
+        mode_copy = m;
+        target_copy = tv;
+    }
+
+    if (has_zeroing) {
+        TMC_Zeroing_Execute_Now();
+        if (mode_copy == MOTOR_MODE_ZEROING) {
+            return;
+        }
     }
     
     // 后续逻辑全部使用局部的 mode_copy 和 target_copy
     switch(mode_copy) {
-        case MOTOR_MODE_STOP:
+        case MOTOR_MODE_STOP: {
+            extern volatile float g_hall_angle_deg;
             s_current_mode = MOTOR_MODE_STOP;
             g_outer_ctrl.enable = false;
             s_current_target_pos = 0x7FFFFFFF;
-            g_outer_ctrl.scurve.is_planning = false;
-            g_outer_ctrl.integral_err = 0.0f;
-            g_outer_ctrl.current_cmd_vel = 0.0f;
+            TMC_OuterLoop_ResetState(g_hall_angle_deg);
             // 1. 目标力矩直接清零
             tmc6460_writeRegister(MOTOR_IC_ID, TMC6460_FOC_PID_TORQUE_FLUX_TARGET, 0);
             // 2. 运动模式切换为 0: PWM_OFF (彻底关闭 PWM 引擎与控制级联，输出进入三态 Tristate 高阻抗完全卸力)
+            tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_RAMP_EN_FIELD, 0U);
             tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_MOTION_MODE_FIELD, 0);
             // 3. 关闭门极驱动寄存器使能
             tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_GDRV_DRV_EN_BIT_FIELD, 0);
             // 4. 将硬件 DRV_EN 引脚拉低，彻底断开硬件功率驱动
             HAL_GPIO_WritePin(DRV_EN_GPIO_Port, DRV_EN_Pin, GPIO_PIN_RESET);
             break;
+        }
             
         case MOTOR_MODE_TORQUE: {
             s_current_mode = MOTOR_MODE_TORQUE;
@@ -905,8 +1401,9 @@ void TMC_Motor_Execute_1ms(void) {
         }
         
         case MOTOR_MODE_POSITION: {
-            // 固件内置软件限位：弯曲关节限位 [-45.0°, +45.0°]，超限拒绝执行运动指令
-            if (target_copy < -110.0f || target_copy > 90.0f) {
+            // 电机内编调试模式允许 [-360°, +360°]；正常模式允许 [-180°, +180°] 以便重装磁铁未标零时使能就地保位
+            float lim_deg = (g_motor_internal_mode != 0U) ? 360.0f : 180.0f;
+            if (target_copy < -lim_deg || target_copy > lim_deg) {
                 break;
             }
 
@@ -923,11 +1420,15 @@ void TMC_Motor_Execute_1ms(void) {
 
                 // 首次切入位置模式 (唤醒功率级并无缝对齐)
                 if (s_current_mode != MOTOR_MODE_POSITION) {
+                    extern volatile float g_hall_angle_deg;
+                    /* 首次使能切入位置闭环前，彻底清零残留的二阶段/斜率/微分历史状态 */
+                    TMC_OuterLoop_ResetState(g_hall_angle_deg);
                     s_user_target_deg = target_copy;
                     s_target_update_tick = now;
 
-                    // 1. 唤醒并使能 TMC6460 功率门极
+                    // 1. 清除 TMC6460 历史锁存事件并唤醒功率门极 (避免触发保护后必须按硬件复位键)
                     g_outer_ctrl.enable = true;
+                    tmc6460_writeRegister(MOTOR_IC_ID, TMC6460_CHIP_EVENTS, 0xFFFFFFFFU);
                     HAL_GPIO_WritePin(DRV_EN_GPIO_Port, DRV_EN_Pin, GPIO_PIN_SET);
                     tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_GDRV_DRV_EN_BIT_FIELD, 1);
                     tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_PWM_CHOP_FIELD, 7); // CENTERED
@@ -937,8 +1438,7 @@ void TMC_Motor_Execute_1ms(void) {
                     tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_MOTION_MODE_FIELD, 3);
 
                     // 3. 规划从当前手指磁编码实际角度到新目标的轨迹
-                    extern volatile float g_hall_angle_deg;
-                    float initial_diff = target_copy - g_hall_angle_deg;
+                    float initial_diff = wrap_deg_180(target_copy - g_hall_angle_deg);
                     if (fabsf(initial_diff) > g_outer_ctrl.deadband_enter) {
                         TMC_OuterLoop_Plan(g_hall_angle_deg, target_copy);
                     } else {
@@ -976,8 +1476,10 @@ void TMC_Motor_Execute_1ms(void) {
                         if (v_stream < -g_outer_ctrl.max_vel_deg_s) v_stream = -g_outer_ctrl.max_vel_deg_s;
 
                         sc->current_ref_vel = (0.40f * sc->current_ref_vel) + (0.60f * v_stream);
-                        sc->current_ref_pos = target_copy;
-                        sc->target_pos      = target_copy;
+                        /* 第一阶段流式参考位置限幅至平台附近，防止进入第二阶段前误差累积导致高速猛冲超限 */
+                        float eff_stream_ref = (target_copy < -45.0f) ? -45.0f : target_copy;
+                        sc->current_ref_pos = eff_stream_ref;
+                        sc->target_pos      = eff_stream_ref;
                         sc->is_planning     = false;
                     } else {
                         // 【离散阶跃模式】：上位机未做插补或目标突变，在 MCU 内启动完整的五次多项式 S 型规划
@@ -999,25 +1501,31 @@ void TMC_Motor_Execute_1ms(void) {
             // 将浮点角度 (度) 转换为内部脉冲计数
             int32_t position_internal = position_float_to_internal(target_copy);
             
-            // 【关键保护 1】：如果当前已处于位置模式，且目标位置与当前执行目标一致：
+            // 【关键保护 1】：如果当前已处于位置模式，且目标位置与当前执行目标一致，且未发生异常退使能：
             // 直接退出！绝不产生任何 SPI 阻塞，绝不打断 TMC6460 硬件轨迹规划器 (Ramper)
-            if (s_current_mode == MOTOR_MODE_POSITION && position_internal == s_current_target_pos) {
+            if (s_current_mode == MOTOR_MODE_POSITION &&
+                position_internal == s_current_target_pos &&
+                (g_tmc_diag_flags & TMC_DIAG_UNEXPECTED_DISABLE) == 0U) {
                 break;
             }
             
-            // 【关键保护 2】：如果当前已处于位置模式，但目标位置发生了改变（例如用户拖动了滑块）：
+            // 【关键保护 2】：如果当前已处于位置模式，且未发生异常退使能，仅目标位置改变：
             // 仅单次向 PID_POSITION_TARGET 写入新目标，绝不能清零速度或重置 Ramper，确保运动平滑变轨！
-            if (s_current_mode == MOTOR_MODE_POSITION) {
+            // 仅在 50ms 诊断确认运行期间 GDRV_ON 真实异常掉落 (UNEXPECTED_DISABLE==1) 时，才落入下方执行单次唤醒恢复！
+            if (s_current_mode == MOTOR_MODE_POSITION &&
+                (g_tmc_diag_flags & TMC_DIAG_UNEXPECTED_DISABLE) == 0U) {
                 s_current_target_pos = position_internal;
                 tmc6460_writeRegister(MOTOR_IC_ID, TMC6460_FOC_PID_POSITION_TARGET, position_internal);
                 break;
             }
             
-            // 【模式切换一次性初始化】：从 STOP / 速度 / 力矩等模式首次切入位置模式
+            // 【模式切换一次性初始化 / 异常掉使能单次唤醒】：从 STOP / 速度 / 力矩或确认掉使能态切入内编位置模式
+            g_tmc_diag_flags &= (uint8_t)~TMC_DIAG_UNEXPECTED_DISABLE;
             s_current_mode = MOTOR_MODE_POSITION;
             s_current_target_pos = position_internal;
             
-            // 0. 拉高硬件 DRV_EN 引脚，唤醒功率门极
+            // 0. 清除 TMC6460 历史锁存事件并拉高硬件 DRV_EN 引脚，唤醒功率门极
+            tmc6460_writeRegister(MOTOR_IC_ID, TMC6460_CHIP_EVENTS, 0xFFFFFFFFU);
             HAL_GPIO_WritePin(DRV_EN_GPIO_Port, DRV_EN_Pin, GPIO_PIN_SET);
 
             // 1. 使能驱动
@@ -1029,9 +1537,12 @@ void TMC_Motor_Execute_1ms(void) {
             // 3. 首次切入位置模式时将目标速度清零，消除切入瞬间的历史残留干扰
             tmc6460_writeRegister(MOTOR_IC_ID, TMC6460_FOC_PID_VELOCITY_TARGET, 0); 
             
-            // 4. 同步 Ramper 的起始位置为当前编码器实际物理位置，防止因外力拨动导致轨迹从旧位置起跳
+            // 4. 同步 Ramper 的起始位置为当前编码器实际物理位置，并设置温和的内编 Ramper 限速/限加
             int32_t current_actual_pos = 0;
             tmc6460_readRegister(MOTOR_IC_ID, TMC6460_FOC_PID_POSITION_ACTUAL, (uint32_t*)&current_actual_pos);
+            tmc6460_writeRegister(MOTOR_IC_ID, 0x1C6 /* TMC6460_RAMPER_A_MAX */, 8000U);
+            tmc6460_writeRegister(MOTOR_IC_ID, 0x1C9 /* TMC6460_RAMPER_D_MAX */, 8000U);
+            tmc6460_writeRegister(MOTOR_IC_ID, 0x1CE /* TMC6460_RAMPER_V_MAX */, 250000U);
             tmc6460_writeRegister(MOTOR_IC_ID, 0x1D1 /* TMC6460_RAMPER_POSITION */, current_actual_pos);
 
             // 5. 设置为位置模式 (MOTION_MODE = 4)
@@ -1043,10 +1554,10 @@ void TMC_Motor_Execute_1ms(void) {
             // 7. 将 Ramp 发生器配置为位置剖面模式 (RAMP_MODE = 0)
             tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_RAMP_MODE_FIELD, 0); 
             
-            // +++ 力矩前馈配置 (使能温和静摩擦补偿与速度前馈，彻底关闭加速度前馈以防冲力堵转) +++
-            tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_TORQUE_FF_COULOMB_FRICTION_EN_FIELD, 1);
-            tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_TORQUE_FF_ACC_EN_FIELD, 0); // 彻底关闭加速度力矩前馈！消除暴冲、打齿咔哒声与反冲堵转
-            tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_VELOCITY_FF_EN_FIELD, 1);
+            // 关闭前馈避免内编大步跃迁电流尖峰触发 SHRT_FAIL 掉使能
+            tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_TORQUE_FF_COULOMB_FRICTION_EN_FIELD, 0);
+            tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_TORQUE_FF_ACC_EN_FIELD, 0);
+            tmc6460_writeField(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MOTOR_MOTION_VELOCITY_FF_EN_FIELD, 0);
 
             // 8. 写入目标位置到 FOC.PID_POSITION_TARGET 寄存器
             tmc6460_writeRegister(MOTOR_IC_ID, TMC6460_FOC_PID_POSITION_TARGET, position_internal);
@@ -1054,22 +1565,7 @@ void TMC_Motor_Execute_1ms(void) {
         }
         
         case MOTOR_MODE_ZEROING: {
-            s_current_target_pos = 0; // 置零后强制刷新下一次位置目标为0
-            s_user_target_deg    = 0.0f;
-            s_applied_target_deg = 0.0f;
-            g_outer_ctrl.scurve.is_planning     = false;
-            g_outer_ctrl.scurve.start_pos       = 0.0f;
-            g_outer_ctrl.scurve.target_pos      = 0.0f;
-            g_outer_ctrl.scurve.current_ref_pos = 0.0f;
-            g_outer_ctrl.scurve.current_ref_vel = 0.0f;
-            g_outer_ctrl.integral_err           = 0.0f;
-            g_outer_ctrl.current_cmd_vel        = 0.0f;
-            // 将 0 写入实际位置寄存器 FOC.PID_POSITION_ACTUAL (0x155)，实现机械零点直接清零
-            tmc6460_writeRegister(MOTOR_IC_ID, 0x155 /* TMC6460_FOC_PID_POSITION_ACTUAL */, 0);
-            // 关键：同时将目标位置、Ramper起始位置以及速度目标全部清零，消除误差阶跃，杜绝标零瞬间电机暴冲与卡顿！
-            tmc6460_writeRegister(MOTOR_IC_ID, TMC6460_FOC_PID_POSITION_TARGET, 0);
-            tmc6460_writeRegister(MOTOR_IC_ID, 0x1D1 /* TMC6460_RAMPER_POSITION */, 0);
-            tmc6460_writeRegister(MOTOR_IC_ID, TMC6460_FOC_PID_VELOCITY_TARGET, 0);
+            TMC_Zeroing_Execute_Now();
             break;
         }
         
@@ -1096,6 +1592,146 @@ void TMC_Get_Motor_State(int32_t *pos, int32_t *vel, int32_t *tqe) {
         // [31:16] 为有符号转矩实际电流 Iq，在 LS_RES_ON=0 时换算为实际 mA RMS (系数 27.594411f)
         int16_t torque_raw = (int16_t)(((*tqe) >> 16) & 0xFFFF);
         debug_tmc_current_ma = (float)torque_raw / 27.594411f;
+    }
+}
+
+/* ==================================================================== */
+/* TMC6460 片内诊断轮询 (50ms 周期，4 步分时避免 SPI1 总线拥堵)           */
+/* ==================================================================== */
+volatile uint8_t  g_tmc_chip_temp_c  = 0U;
+volatile uint8_t  g_tmc_diag_flags   = 0U;
+volatile uint32_t g_tmc_status_flags = 0U;
+volatile uint32_t g_tmc_chip_events  = 0U;
+volatile uint32_t g_tmc_mcc_status   = 0U;
+volatile uint8_t  g_tmc_silent_stall = 0U;
+volatile uint8_t  g_tmc_hw_init_ok   = 0U;
+volatile uint8_t  g_tmc_reinit_pending = 0U;
+
+void TMC_Poll_Diag_50ms(void) {
+    static uint8_t s_step = 0U;
+    static uint8_t s_enable_ticks = 0U;
+    static uint8_t s_silent_stall_ticks = 0U;
+    static uint8_t s_spi_fail_ticks = 0U;
+
+    const bool is_running = ((g_outer_ctrl.enable || g_motor_internal_mode != 0U) &&
+                             (s_current_mode == MOTOR_MODE_POSITION || s_current_mode == MOTOR_MODE_VELOCITY));
+    if (is_running) {
+        if (s_enable_ticks < 255U) s_enable_ticks++;
+    } else {
+        s_enable_ticks = 0U;
+        g_tmc_diag_flags &= (uint8_t)~TMC_DIAG_UNEXPECTED_DISABLE;
+    }
+
+    /* 检测“有速度指令但无电流”静默失控 (连续 >= 500ms: 10 * 50ms) */
+    if (is_running && (fabsf(g_outer_ctrl.current_cmd_vel) > 20.0f) && (fabsf(debug_tmc_current_ma) < 5.0f)) {
+        if (s_silent_stall_ticks < 255U) s_silent_stall_ticks++;
+        if (s_silent_stall_ticks >= 10U) {
+            g_tmc_silent_stall = 1U;
+            g_tmc_diag_flags |= TMC_DIAG_DRIVER_STATE_FAULT;
+        }
+    } else {
+        s_silent_stall_ticks = 0U;
+        g_tmc_silent_stall = 0U;
+        if (s_spi_fail_ticks < 4U) {
+            g_tmc_diag_flags &= (uint8_t)~TMC_DIAG_DRIVER_STATE_FAULT;
+        }
+    }
+
+    uint8_t step = s_step;
+    s_step = (uint8_t)((s_step + 1U) & 0x03U);
+
+    if (step == 0U) {
+        /* Step 0: 读取 0x0084 ADC.TEMP_RAW ([31:16] 有符号片内结温 TEMP_INT) */
+        uint32_t temp_raw = 0U;
+        tmc6460_readRegister(MOTOR_IC_ID, TMC6460_ADC_TEMP_RAW, &temp_raw);
+        if (temp_raw != 0x00000000U && temp_raw != 0xFFFFFFFFU) {
+            int16_t temp_int = (int16_t)((temp_raw >> 16U) & 0xFFFFU);
+            float tj = ((float)temp_int * (1.25f / 32768.0f) - 0.622f) * (1250.0f / 3.0f);
+            if (tj < 0.0f) tj = 0.0f;
+            if (tj > 250.0f) tj = 250.0f;
+            g_tmc_chip_temp_c = (uint8_t)(tj + 0.5f);
+            if (tj >= 130.0f) {
+                g_tmc_diag_flags |= TMC_DIAG_CHIP_TEMP_WARN;
+            } else if (tj < 120.0f) {
+                g_tmc_diag_flags &= (uint8_t)~TMC_DIAG_CHIP_TEMP_WARN;
+            }
+            if (tj >= 150.0f) {
+                g_tmc_diag_flags |= TMC_DIAG_CHIP_TEMP_SOFT_CUT;
+            } else if (tj < 120.0f) {
+                g_tmc_diag_flags &= (uint8_t)~TMC_DIAG_CHIP_TEMP_SOFT_CUT;
+            }
+        }
+    } else if (step == 1U) {
+        /* Step 1: 读取 0x0009 CHIP.STATUS_FLAGS */
+        uint32_t flags = 0U;
+        tmc6460_readRegister(MOTOR_IC_ID, TMC6460_CHIP_STATUS_FLAGS, &flags);
+        g_tmc_status_flags = flags;
+        if (flags == 0xFFFFFFFFU || flags == 0x00000000U) {
+            if (s_spi_fail_ticks < 255U) s_spi_fail_ticks++;
+            if (s_spi_fail_ticks >= 4U) {
+                g_tmc_diag_flags |= TMC_DIAG_DRIVER_STATE_FAULT;
+                g_tmc_diag_flags &= (uint8_t)~TMC_DIAG_GDRV_ON;
+            }
+        } else {
+            s_spi_fail_ticks = 0U;
+            if ((flags & TMC6460_CHIP_STATUS_FLAGS_GDRV_ON_STATE_MASK) != 0U) {
+                g_tmc_diag_flags |= TMC_DIAG_GDRV_ON;
+                g_tmc_diag_flags &= (uint8_t)~TMC_DIAG_UNEXPECTED_DISABLE;
+            } else {
+                g_tmc_diag_flags &= (uint8_t)~TMC_DIAG_GDRV_ON;
+                if (is_running && s_enable_ticks >= 4U) {
+                    g_tmc_diag_flags |= TMC_DIAG_UNEXPECTED_DISABLE;
+                }
+            }
+            const uint32_t ot_mask = TMC6460_CHIP_STATUS_FLAGS_OT_FAIL_STATUS_MASK |
+                                     TMC6460_CHIP_STATUS_FLAGS_TEMP_LIMIT_FAIL_STATUS_MASK;
+            if ((flags & ot_mask) != 0U) {
+                g_tmc_diag_flags |= TMC_DIAG_CHIP_HW_OVERTEMP;
+            } else {
+                g_tmc_diag_flags &= (uint8_t)~TMC_DIAG_CHIP_HW_OVERTEMP;
+            }
+            const uint32_t short_uv_mask = TMC6460_CHIP_STATUS_FLAGS_SHRT_FAIL_STATUS_MASK |
+                                           TMC6460_CHIP_STATUS_FLAGS_UV_VM_STATUS_MASK |
+                                           TMC6460_CHIP_STATUS_FLAGS_CP_FAIL_STATUS_MASK |
+                                           TMC6460_CHIP_STATUS_FLAGS_POWER_FAIL_STATUS_MASK;
+            if ((flags & short_uv_mask) != 0U) {
+                g_tmc_diag_flags |= TMC_DIAG_SHORT_OR_UV_FAULT;
+            } else {
+                g_tmc_diag_flags &= (uint8_t)~TMC_DIAG_SHORT_OR_UV_FAULT;
+            }
+            const uint32_t pwr_bad_chk = TMC6460_CHIP_STATUS_FLAGS_PWRUP_FAIL_STATUS_MASK |
+                                         TMC6460_CHIP_STATUS_FLAGS_CP_FAIL_STATUS_MASK |
+                                         TMC6460_CHIP_STATUS_FLAGS_UV_VM_STATUS_MASK |
+                                         TMC6460_CHIP_STATUS_FLAGS_POWER_FAIL_STATUS_MASK;
+            if (!g_tmc_hw_init_ok &&
+                (flags & TMC6460_CHIP_STATUS_FLAGS_SYS_READY_STATE_MASK) != 0U &&
+                (flags & pwr_bad_chk) == 0U) {
+                g_tmc_reinit_pending = 1U;
+            }
+        }
+    } else if (step == 2U) {
+        /* Step 2: 读取 0x000A CHIP.EVENTS (仅关注真实故障/过温预警位，过滤正常状态位) */
+        uint32_t events = 0U;
+        tmc6460_readRegister(MOTOR_IC_ID, TMC6460_CHIP_EVENTS, &events);
+        g_tmc_chip_events = events;
+        if (s_current_mode == MOTOR_MODE_STOP &&
+            events != 0xFFFFFFFFU &&
+            (events & TMC6460_CHIP_EVENTS_RST_EVENT_MASK) != 0U) {
+            tmc6460_writeRegister(MOTOR_IC_ID, TMC6460_CHIP_EVENTS, 0xFFFFFFFFU);
+            g_tmc_hw_init_ok = 0U;
+            g_tmc_reinit_pending = 1U;
+        }
+        const uint32_t real_ev_mask = 0x20003470U; /* CP/UV_VM/PWR/TEMP_LIMIT/SHRT/OT/OVERTEMP_WARN */
+        if (events != 0xFFFFFFFFU && (events & real_ev_mask) != 0U) {
+            g_tmc_diag_flags |= TMC_DIAG_ANY_CHIP_EVENT;
+        } else {
+            g_tmc_diag_flags &= (uint8_t)~TMC_DIAG_ANY_CHIP_EVENT;
+        }
+    } else {
+        /* Step 3: 读取 0x0105 MCC_STATUS */
+        uint32_t mcc_st = 0U;
+        tmc6460_readRegister(MOTOR_IC_ID, TMC6460_MCC_CONFIG_MCC_STATUS, &mcc_st);
+        g_tmc_mcc_status = mcc_st;
     }
 }
 

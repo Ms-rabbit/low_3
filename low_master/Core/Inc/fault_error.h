@@ -107,6 +107,9 @@ typedef enum {
     FAULT_MOTOR_TEMP_DERATE     = 0x0302U, /* [BR-GL-070][一级严重P0] 电机降额高温 (绕组≥120℃) */
     FAULT_MOTOR_TEMP_CUTOFF     = 0x0303U, /* [BR-GL-071][一级严重P0] 电机切断超温 (绕组≥130℃) */
     FAULT_BUS_VOLTAGE_ABNORMAL  = 0x0304U, /* [BR-GL-072][二级一般P1] 母线电压异常 */
+    FAULT_DRIVER_CHIP_TEMP_WARN = 0x0305U, /* [三级告警]   TMC6460 驱动芯片高温预警 (>=130℃) */
+    FAULT_DRIVER_CHIP_OT_CUTOFF = 0x0306U, /* [一级严重P0] TMC6460 驱动芯片过温失能 (>=150℃软切断/165℃硬件热关断) */
+    FAULT_DRIVER_CHIP_FAULT     = 0x0307U, /* [一级严重P0] TMC6460 驱动芯片异常失能/无电流静默失控 */
 
     /* 0x04XX 运动超程与堵转过载大类 */
     FAULT_JOINT_POS_OVERLIMIT   = 0x0401U, /* [BR-GL-073][一级严重P0] 关节正向超程限位 */

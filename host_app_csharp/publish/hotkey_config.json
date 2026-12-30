@@ -1,5 +1,5 @@
 ﻿{
-  "IsEnabled": true,
+  "IsEnabled": false,
   "TriggerKey": "Ctrl\u002BAlt\u002BShift\u002BF9",
   "DoublePressWindowMs": 350
 }

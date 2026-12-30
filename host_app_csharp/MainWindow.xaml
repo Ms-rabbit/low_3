@@ -503,6 +503,8 @@
                                  Click="OnNavTab7Click"/>
                                 <RadioButton x:Name="NavTab8" Style="{StaticResource NavRadioBtn}" Content="🎯  笛卡尔运动学与指尖控制" 
                                              Click="OnNavTab8Click"/>
+                    <RadioButton x:Name="NavTab9" Style="{StaticResource NavRadioBtn}" Content="🔧  电机内编标零与调试" 
+                                 Click="OnNavTab9Click"/>
                 </StackPanel>
             </DockPanel>
         </Border>
@@ -762,21 +764,47 @@
                                     <Grid.RowDefinitions>
                                         <RowDefinition Height="Auto"/>
                                         <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
                                         <RowDefinition Height="*"/>
                                     </Grid.RowDefinitions>
 
                                     <!-- 卡片顶头工具行 -->
-                                    <DockPanel Grid.Row="0" Margin="0,0,0,10">
+                                    <DockPanel Grid.Row="0" Margin="0,0,0,8">
                                         <TextBlock DockPanel.Dock="Left" Text="🎮 关节直接控制" FontSize="13" FontWeight="Bold" Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center"/>
                                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                                            <CheckBox IsChecked="{Binding IsInterpolationEnabled, Mode=TwoWay}" Content="平滑加减速插补" FontWeight="SemiBold" Foreground="{StaticResource PrimaryBlue}" FontSize="11" Margin="0,0,8,0" ToolTip="根据设定速度与加速度平滑过渡"/>
-                                            <Button Style="{StaticResource SecondaryBtn}" Content="重置限速" Padding="6,2" FontSize="10" Margin="0,0,10,0" Command="{Binding ResetDefaultMotionLimitsCommand}" ToolTip="恢复默认限速 (45°/s, 90°/s²)"/>
-                                            <TextBlock Text="J1~J3 弯曲 | J4~J5 侧摆" Foreground="{StaticResource TextMuted}" FontSize="11" VerticalAlignment="Center"/>
+                                            <CheckBox IsChecked="{Binding IsPositionCurrentGuardEnabled, Mode=TwoWay}" Content="🛡️ 过流关使能" FontWeight="SemiBold" Foreground="#B45309" FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0" ToolTip="可开可关：开启后 J1~J3 任意手指相电流超过给定阈值并持续 120ms，自动关闭该手指使能卸力"/>
+                                            <TextBox Text="{Binding PositionCurrentProtectMa, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Width="46" Height="20" FontSize="11" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" Margin="0,0,2,0" ToolTip="自定义过流断使能阈值 (mA, 范围 50~1200)"/>
+                                            <TextBlock Text="mA" Foreground="#B45309" FontSize="10" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                            <Border Background="#FEF3C7" BorderBrush="#FDE68A" BorderThickness="1" CornerRadius="4" Padding="5,1" VerticalAlignment="Center" Margin="0,0,8,0">
+                                                <TextBlock Text="{Binding PositionCurrentGuardStatusText}" Foreground="#92400E" FontSize="10" FontWeight="SemiBold"/>
+                                            </Border>
+                                            <CheckBox IsChecked="{Binding IsInterpolationEnabled, Mode=TwoWay}" Content="平滑加减速插补" FontWeight="SemiBold" Foreground="{StaticResource PrimaryBlue}" FontSize="11" VerticalAlignment="Center" Margin="0,0,8,0" ToolTip="根据设定速度与加速度平滑过渡"/>
+                                            <Button Style="{StaticResource SecondaryBtn}" Content="重置限速" Padding="6,2" FontSize="10" Margin="0,0,8,0" Command="{Binding ResetDefaultMotionLimitsCommand}" ToolTip="恢复默认限速 (45°/s, 90°/s²)"/>
                                         </StackPanel>
                                     </DockPanel>
 
+                                    <!-- 电机内编模式接管时的被动只读提示横幅 -->
+                                    <Border Grid.Row="1" Background="#EFF6FF" BorderBrush="#93C5FD" BorderThickness="1" CornerRadius="6" Padding="10,6" Margin="0,0,0,8">
+                                        <Border.Style>
+                                            <Style TargetType="Border">
+                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsMotorInternalDebugMode}" Value="True">
+                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Border.Style>
+                                        <DockPanel>
+                                            <Button DockPanel.Dock="Right" Style="{StaticResource PrimaryBtn}" Content="⏹ 禁用内编并恢复运动控制" Padding="10,3" FontSize="11"
+                                                    Command="{Binding DisableAllMotorInternalModeCommand}"/>
+                                            <TextBlock Text="🔧 电机内编辅助标零模式已激活：本页滑块与控制已转为被动只读，请前往【电机内编标零与调试】页操作，调试完成后点右侧按钮恢复。"
+                                                       FontSize="11" FontWeight="SemiBold" Foreground="#1E40AF" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,10,0"/>
+                                        </DockPanel>
+                                    </Border>
+
                                     <!-- 组联动控制面板 (三指弯曲同步 / 双侧摆同步) -->
-                                    <Border Grid.Row="1" Background="#F8FAFC" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="8" Padding="10,7" Margin="0,0,0,8">
+                                    <Border Grid.Row="2" IsEnabled="{Binding IsRegularBendControlEnabled}" Background="#F8FAFC" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="8" Padding="10,7" Margin="0,0,0,8">
                                         <Grid>
                                             <Grid.RowDefinitions>
                                                 <RowDefinition Height="Auto"/>
@@ -837,7 +865,7 @@
                                         </Grid>
                                     </Border>
 
-                                    <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                                    <ScrollViewer Grid.Row="3" IsEnabled="{Binding IsRegularBendControlEnabled}" VerticalScrollBarVisibility="Auto">
                                         <ItemsControl ItemsSource="{Binding Joints}">
                                             <ItemsControl.ItemTemplate>
                                                 <DataTemplate>
@@ -886,6 +914,9 @@
                                                                                         </MultiDataTrigger.Conditions>
                                                                                         <Setter Property="Background" Value="#DCFCE7"/>
                                                                                     </MultiDataTrigger>
+                                                                                    <DataTrigger Binding="{Binding IsCurrentLatched}" Value="True">
+                                                                                        <Setter Property="Background" Value="#FFEDD5"/>
+                                                                                    </DataTrigger>
                                                                                 </Style.Triggers>
                                                                             </Style>
                                                                         </Border.Style>
@@ -919,6 +950,9 @@
                                                                                             </MultiDataTrigger.Conditions>
                                                                                             <Setter Property="Foreground" Value="#059669"/>
                                                                                         </MultiDataTrigger>
+                                                                                        <DataTrigger Binding="{Binding IsCurrentLatched}" Value="True">
+                                                                                            <Setter Property="Foreground" Value="#C2410C"/>
+                                                                                        </DataTrigger>
                                                                                     </Style.Triggers>
                                                                                 </Style>
                                                                             </TextBlock.Style>
@@ -1109,14 +1143,39 @@
                                     <ctrl:HandVisualControl x:Name="HandVisual"/>
                                 </Grid>
 
-                                <!-- 视图 2: 实时波形跟踪小框 -->
+                                <!-- 视图 2: 实时波形跟踪小框 (支持全部传感器切换) -->
                                 <Grid x:Name="PanelMiniWave" Grid.Row="1" Visibility="Collapsed">
                                     <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
                                         <RowDefinition Height="*"/>
                                         <RowDefinition Height="Auto"/>
                                     </Grid.RowDefinitions>
-                                    <sp:WpfPlot x:Name="PlotMiniAngle" Grid.Row="0"/>
-                                    <Border Grid.Row="1" Background="#F8FAFC" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="4" Padding="8,4" Margin="0,6,0,0">
+                                    <Border Grid.Row="0" Background="#F8FAFC" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="6" Padding="6,4" Margin="0,0,0,6">
+                                        <DockPanel LastChildFill="False">
+                                            <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                                                <TextBlock Text="传感器:" Foreground="#64748B" FontSize="11" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                                <ComboBox x:Name="CmbMiniSensorType" SelectionChanged="OnMiniSensorTypeChanged" Width="148" Height="24" VerticalContentAlignment="Center" FontSize="11" Margin="0,0,8,0">
+                                                    <ComboBoxItem Content="📐 角度与误差 (5轴)" IsSelected="True"/>
+                                                    <ComboBoxItem Content="🌊 指尖接触力 (6通道)"/>
+                                                    <ComboBoxItem Content="🌡️ 驱动温度 (5轴)"/>
+                                                    <ComboBoxItem Content="🧲 芯片磁编码 (5轴)"/>
+                                                    <ComboBoxItem Content="⚡ 电机相电流 (5轴)"/>
+                                                </ComboBox>
+                                                <TextBlock Text="通道:" Foreground="#64748B" FontSize="11" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                                <ComboBox x:Name="CmbMiniJointFilter" SelectionChanged="OnMiniJointFilterChanged" Width="88" Height="24" VerticalContentAlignment="Center" FontSize="11">
+                                                    <ComboBoxItem Content="全部" IsSelected="True"/>
+                                                    <ComboBoxItem Content="J1 弯曲1"/>
+                                                    <ComboBoxItem Content="J2 弯曲2"/>
+                                                    <ComboBoxItem Content="J3 弯曲3"/>
+                                                    <ComboBoxItem Content="J4 侧摆1"/>
+                                                    <ComboBoxItem Content="J5 侧摆2"/>
+                                                </ComboBox>
+                                            </StackPanel>
+                                            <Button DockPanel.Dock="Right" Style="{StaticResource SecondaryBtn}" Content="🔄 复位" Padding="6,2" FontSize="10" Click="OnMiniPlotResetClick"/>
+                                        </DockPanel>
+                                    </Border>
+                                    <sp:WpfPlot x:Name="PlotMiniAngle" Grid.Row="1"/>
+                                    <Border Grid.Row="2" Background="#F8FAFC" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="4" Padding="8,4" Margin="0,6,0,0">
                                         <DockPanel>
                                             <TextBlock x:Name="TxtMiniStatus" Text="J1~J5 目标(虚线) vs 实际(实线) | 40Hz 采样" Foreground="{StaticResource TextSecondary}" FontSize="11" VerticalAlignment="Center"/>
                                             <TextBlock x:Name="TxtMiniMaxErr" DockPanel.Dock="Right" Text="误差: 0.0°" Foreground="{StaticResource PrimaryBlue}" FontWeight="Bold" FontSize="11" HorizontalAlignment="Right" VerticalAlignment="Center"/>
@@ -1215,6 +1274,129 @@
                                                 <Button Grid.Column="2" Style="{StaticResource PrimaryBtn}" Content="执行抓取" Command="{Binding ExecuteGraspCommand}" VerticalAlignment="Center" Padding="14,8"/>
                                             </Grid>
                                         </Border>
+                                    </Grid>
+                                </Border>
+
+                                <!-- 1.5 临时电流抓持控制卡片 (先张开至+20° -> 慢速闭合 -> 电流原位指令锁存不回退) -->
+                                <Border Background="{StaticResource CardBg}" BorderBrush="#F59E0B" BorderThickness="1" CornerRadius="8" Padding="14,12" Margin="0,0,0,10">
+                                    <Grid>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="Auto"/>
+                                        </Grid.RowDefinitions>
+
+                                        <!-- 标题与状态 -->
+                                        <DockPanel Grid.Row="0" Margin="0,0,0,8">
+                                            <TextBlock DockPanel.Dock="Left" Text="⚡ 临时电流抓持模式 (先张开 +20° 再闭合锁位)" FontSize="13" FontWeight="Bold" Foreground="#B45309" VerticalAlignment="Center"/>
+                                            <Border DockPanel.Dock="Right" Background="#FEF3C7" BorderBrush="#FDE68A" BorderThickness="1" CornerRadius="4" Padding="6,2">
+                                                <TextBlock Text="{Binding CurrentGraspStatusText}" FontSize="11" FontWeight="SemiBold" Foreground="#92400E"/>
+                                            </Border>
+                                        </DockPanel>
+
+                                        <!-- 手指参与勾选 + 防误判开关 -->
+                                        <WrapPanel Grid.Row="1" VerticalAlignment="Center" Margin="0,0,0,6">
+                                            <TextBlock Text="参与手指:" FontSize="11" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center" Margin="0,0,6,2"/>
+                                            <CheckBox IsChecked="{Binding CurrentGraspEnableJ1, Mode=TwoWay}" Content="J1" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,8,2"/>
+                                            <CheckBox IsChecked="{Binding CurrentGraspEnableJ2, Mode=TwoWay}" Content="J2" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,8,2"/>
+                                            <CheckBox IsChecked="{Binding CurrentGraspEnableJ3, Mode=TwoWay}" Content="J3" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,14,2"/>
+                                            <CheckBox IsChecked="{Binding CurrentGraspDisableOnLatch, Mode=TwoWay}" Content="锁位后自动失能" FontSize="11" FontWeight="SemiBold" Foreground="#DC2626" VerticalAlignment="Center" Margin="0,0,12,2" ToolTip="开启后触发电流锁位立即单指失能卸力，防止继续顶压过流；点「松开」或「开始抓取」自动重新使能"/>
+                                            <CheckBox IsChecked="{Binding CurrentGraspUseDeltaBaseline, Mode=TwoWay}" Content="自动扣空载基线(ΔI)" FontSize="11" FontWeight="SemiBold" Foreground="#B45309" VerticalAlignment="Center" Margin="0,0,12,2" ToolTip="开启后闭合起步自动采集各指空载摩擦电流作为基线，仅按触碰增量 ΔI 触发锁位，支持 20~100mA 轻柔抓握且不受 J1/J2/J3 阻力差异影响"/>
+                                            <CheckBox IsChecked="{Binding CurrentGraspUsePosErrGuard, Mode=TwoWay}" Content="叠加位置误差/低速防误判" FontSize="11" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center" Margin="0,0,0,2" ToolTip="开启后除电流达标外，还需满足跟踪误差≥1.5°或转速≤5°/s"/>
+                                        </WrapPanel>
+
+                                        <!-- 预抓侧摆角设置 (保持当前侧摆 OR 启动抓取时五关节同步到位预设侧摆角) -->
+                                        <Border Grid.Row="2" Background="#F8FAFC" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="6" Padding="8,5" Margin="0,0,0,8">
+                                            <WrapPanel VerticalAlignment="Center">
+                                                <TextBlock Text="预抓侧摆(J4/J5):" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                                <CheckBox IsChecked="{Binding CurrentGraspKeepCurrentWave, Mode=TwoWay}" Content="保持当前侧摆" FontSize="11" FontWeight="SemiBold" Foreground="#0F766E" VerticalAlignment="Center" Margin="0,0,10,0" ToolTip="勾选后直接沿用你手动摆好的 J4/J5 侧摆角；取消勾选则在抓取前自动将 J4/J5 同步转到右侧设定角度"/>
+                                                <Button Style="{StaticResource SecondaryBtn}" Content="0° 平行" Command="{Binding SetCurrentGraspWavePresetCommand}" CommandParameter="0" Padding="7,2" FontSize="10" Margin="0,0,4,0" ToolTip="平行对握 / 圆柱包络构型"/>
+                                                <Button Style="{StaticResource SecondaryBtn}" Content="30° 三指" Command="{Binding SetCurrentGraspWavePresetCommand}" CommandParameter="30" Padding="7,2" FontSize="10" Margin="0,0,4,0" ToolTip="三指对心球抓构型"/>
+                                                <Button Style="{StaticResource SecondaryBtn}" Content="60° 对捏" Command="{Binding SetCurrentGraspWavePresetCommand}" CommandParameter="60" Padding="7,2" FontSize="10" Margin="0,0,8,0" ToolTip="两指精捏构型"/>
+                                                <TextBlock Text="自定义:" FontSize="11" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                                <TextBox Text="{Binding CurrentGraspWaveAngleDeg, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, StringFormat='{}{0:F0}'}" Width="40" FontSize="11" FontWeight="Bold" TextAlignment="Center" VerticalContentAlignment="Center" Padding="2,1" Margin="0,0,4,0" ToolTip="输入预抓侧摆角 (-5°~90°)，取消勾选「保持当前侧摆」时生效"/>
+                                                <TextBlock Text="°" FontSize="11" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center"/>
+                                            </WrapPanel>
+                                        </Border>
+
+                                        <!-- 3指实时滤波电流与锁位状态行 (独立一行，彻底无遮挡) -->
+                                        <UniformGrid Grid.Row="3" Columns="3" Margin="0,0,0,8">
+                                            <Border Background="#F8FAFC" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="4" Padding="6,3" Margin="0,0,6,0">
+                                                <TextBlock Text="{Binding CurrentGraspJ1Text}" FontSize="10" FontWeight="SemiBold" Foreground="#DC2626" TextTrimming="CharacterEllipsis"/>
+                                            </Border>
+                                            <Border Background="#F8FAFC" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="4" Padding="6,3" Margin="0,0,6,0">
+                                                <TextBlock Text="{Binding CurrentGraspJ2Text}" FontSize="10" FontWeight="SemiBold" Foreground="#EA580C" TextTrimming="CharacterEllipsis"/>
+                                            </Border>
+                                            <Border Background="#F8FAFC" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="4" Padding="6,3">
+                                                <TextBlock Text="{Binding CurrentGraspJ3Text}" FontSize="10" FontWeight="SemiBold" Foreground="#D97706" TextTrimming="CharacterEllipsis"/>
+                                            </Border>
+                                        </UniformGrid>
+
+                                        <!-- 4 个核心可调参数滑块 -->
+                                        <Grid Grid.Row="4" Margin="0,0,0,10">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+
+                                            <Border Grid.Column="0" Background="#FFFBEB" BorderBrush="#FDE68A" BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="0,0,6,0">
+                                                <StackPanel>
+                                                    <DockPanel>
+                                                        <TextBlock Text="触发阈值" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}"/>
+                                                        <TextBlock Text="{Binding CurrentGraspThresholdMa, StringFormat='{}{0} mA'}" FontSize="11" FontWeight="Bold" Foreground="#B45309" HorizontalAlignment="Right"/>
+                                                    </DockPanel>
+                                                    <Slider Minimum="20" Maximum="800" SmallChange="5" LargeChange="20" Value="{Binding CurrentGraspThresholdMa, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsMoveToPointEnabled="True" Margin="0,4,0,0" ToolTip="ΔI模式下表示相对空载基线的触碰增量 (轻柔物体建议 30~80mA)；关闭ΔI模式表示绝对电流阈值"/>
+                                                </StackPanel>
+                                            </Border>
+
+                                            <Border Grid.Column="1" Background="#F8FAFC" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="0,0,6,0">
+                                                <StackPanel>
+                                                    <DockPanel>
+                                                        <TextBlock Text="防抖持续" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}"/>
+                                                        <TextBlock Text="{Binding CurrentGraspHoldMs, StringFormat='{}{0} ms'}" FontSize="11" FontWeight="Bold" Foreground="{StaticResource PrimaryBlue}" HorizontalAlignment="Right"/>
+                                                    </DockPanel>
+                                                    <Slider Minimum="10" Maximum="400" SmallChange="10" LargeChange="20" Value="{Binding CurrentGraspHoldMs, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsMoveToPointEnabled="True" Margin="0,4,0,0" ToolTip="触达阈值后会先悬停不再继续下压，默认 40ms 即可快速锁位"/>
+                                                </StackPanel>
+                                            </Border>
+
+                                            <Border Grid.Column="2" Background="#F8FAFC" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="0,0,6,0">
+                                                <StackPanel>
+                                                    <DockPanel>
+                                                        <TextBlock Text="闭合速度" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}"/>
+                                                        <TextBlock Text="{Binding CurrentGraspCloseSpeedDegS, StringFormat='{}{0:F0} °/s'}" FontSize="11" FontWeight="Bold" Foreground="#0D9488" HorizontalAlignment="Right"/>
+                                                    </DockPanel>
+                                                    <Slider Minimum="3" Maximum="40" SmallChange="1" LargeChange="5" Value="{Binding CurrentGraspCloseSpeedDegS, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsMoveToPointEnabled="True" Margin="0,4,0,0" ToolTip="恒定慢速闭合可大幅降低空载加速电流干扰"/>
+                                                </StackPanel>
+                                            </Border>
+
+                                            <Border Grid.Column="3" Background="#F8FAFC" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="6" Padding="8,6">
+                                                <StackPanel>
+                                                    <DockPanel>
+                                                        <TextBlock Text="额外预紧" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}"/>
+                                                        <TextBlock Text="{Binding CurrentGraspPreloadDeg, StringFormat='{}{0:F1}°'}" FontSize="11" FontWeight="Bold" Foreground="#7C3AED" HorizontalAlignment="Right"/>
+                                                    </DockPanel>
+                                                    <Slider Minimum="0" Maximum="5" SmallChange="0.5" LargeChange="1" Value="{Binding CurrentGraspPreloadDeg, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsMoveToPointEnabled="True" Margin="0,4,0,0" ToolTip="默认 0° 即原位锁存触发时刻的指令力矩（不回退）；调大可额外加紧"/>
+                                                </StackPanel>
+                                            </Border>
+                                        </Grid>
+
+                                        <!-- 操作按钮条 + 一键录包 (WrapPanel 自适应换行，绝不遮挡) -->
+                                        <WrapPanel Grid.Row="5" VerticalAlignment="Center">
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" IsEnabled="{Binding IsConnected}" Margin="0,0,10,4">
+                                                <Button Style="{StaticResource PrimaryBtn}" Background="#D97706" BorderBrush="#B45309" Content="⚡ 开始抓取 (先张+20°)" Command="{Binding StartCurrentGraspCommand}" Padding="10,6" FontSize="11" Margin="0,0,6,0"/>
+                                                <Button Style="{StaticResource SecondaryBtn}" Content="⏹️ 停止/保持" Command="{Binding StopCurrentGraspCommand}" Padding="8,6" FontSize="11" Margin="0,0,6,0"/>
+                                                <Button Style="{StaticResource SecondaryBtn}" Content="🖐️ 松开 (+20°)" Command="{Binding ReleaseCurrentGraspCommand}" Padding="8,6" FontSize="11"/>
+                                            </StackPanel>
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,4">
+                                                <Button Style="{StaticResource SuccessBtn}" Content="📦 录为纯位置包" Command="{Binding RecordPositionGraspPackCommand}" Padding="9,6" FontSize="11" Margin="0,0,6,0" ToolTip="将本次侧摆角 + 锁存弯曲指令角一键生成 4 步纯位置抓取序列（预备→预接触→夹紧→释放），适合固定物体高速稳定复现"/>
+                                                <Button Style="{StaticResource PrimaryBtn}" Background="#7C3AED" BorderBrush="#6D28D9" Content="⚡ 录为混合包" Command="{Binding RecordHybridGraspPackCommand}" Padding="9,6" FontSize="11" ToolTip="将本次侧摆预备位 + 电流抓握参数一键生成 3 步混合序列（摆手型→自适应电流锁位→释放），适配同类不同尺寸物体"/>
+                                            </StackPanel>
+                                        </WrapPanel>
                                     </Grid>
                                 </Border>
 
@@ -1412,6 +1594,7 @@
                                     <RadioButton x:Name="RadioWaveTemp" Style="{StaticResource WaveNavRadioBtn}" GroupName="WaveTabsGroup" Content="🌡️ 驱动温度 (5轴)" Click="OnWaveTabSelected"/>
                                     <RadioButton x:Name="RadioWaveAngle" Style="{StaticResource WaveNavRadioBtn}" GroupName="WaveTabsGroup" Content="📐 角度与误差 (5轴)" Click="OnWaveTabSelected"/>
                                     <RadioButton x:Name="RadioWaveMagEnc" Style="{StaticResource WaveNavRadioBtn}" GroupName="WaveTabsGroup" Content="🧲 芯片磁编码 (5轴)" Click="OnWaveTabSelected"/>
+                                    <RadioButton x:Name="RadioWaveCurrent" Style="{StaticResource WaveNavRadioBtn}" GroupName="WaveTabsGroup" Content="⚡ 相电流 (5轴)" Click="OnWaveTabSelected"/>
                                     <RadioButton x:Name="RadioWaveOverview" Style="{StaticResource WaveNavRadioBtn}" GroupName="WaveTabsGroup" Content="🔲 4图同框" Click="OnWaveTabSelected"/>
                                     <RadioButton x:Name="RadioWaveRawDebug" Style="{StaticResource WaveNavRadioBtn}" GroupName="WaveTabsGroup" Content="📋 底层指标卡片" Click="OnWaveTabSelected"/>
                                 </StackPanel>
@@ -1982,6 +2165,61 @@
                                 </Grid>
                             </TabItem>
 
+                            <!-- SUB-PAGE 11: 5 轴电机相电流实时监控 (实际物理数据) -->
+                            <TabItem>
+                                <Grid>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="*"/>
+                                        <RowDefinition Height="Auto"/>
+                                    </Grid.RowDefinitions>
+
+                                    <Border Grid.Row="0" Background="{StaticResource CardBg}" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="8" Padding="6">
+                                        <sp:WpfPlot x:Name="PlotCurrent" PreviewMouseWheel="OnPlotPreviewMouseWheel"/>
+                                    </Border>
+
+                                    <!-- 实时相电流指标读数栏 -->
+                                    <Border Grid.Row="1" Background="#FFFFFF" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="6" Padding="12,6" Margin="0,6,0,0">
+                                        <DockPanel>
+                                            <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                                                <TextBlock Text="⚡ 电机相电流实时读数:" Foreground="#475569" FontWeight="Bold" FontSize="11" Margin="0,0,10,0"/>
+                                                <TextBlock Text="{Binding Joints[0].CurrentMa, StringFormat='I-J1: {0} mA'}" Foreground="#DC2626" FontWeight="SemiBold" FontSize="11" Margin="0,0,12,0"/>
+                                                <TextBlock Text="{Binding Joints[1].CurrentMa, StringFormat='I-J2: {0} mA'}" Foreground="#EA580C" FontWeight="SemiBold" FontSize="11" Margin="0,0,12,0"/>
+                                                <TextBlock Text="{Binding Joints[2].CurrentMa, StringFormat='I-J3: {0} mA'}" Foreground="#D97706" FontWeight="SemiBold" FontSize="11" Margin="0,0,12,0"/>
+                                                <TextBlock Text="{Binding Joints[3].CurrentMa, StringFormat='I-J4: {0} mA'}" Foreground="#059669" FontWeight="SemiBold" FontSize="11" Margin="0,0,12,0"/>
+                                                <TextBlock Text="{Binding Joints[4].CurrentMa, StringFormat='I-J5: {0} mA'}" Foreground="#2563EB" FontWeight="SemiBold" FontSize="11" Margin="0,0,12,0"/>
+                                            </StackPanel>
+                                            <TextBlock DockPanel.Dock="Right" Text="J1~J3: TMC6460 实测相电流 (mA RMS) | J4~J5: 侧摆估算电流 | 保护参考: 降力 900mA / 堵转 1050mA" Foreground="#64748B" FontSize="11" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                        </DockPanel>
+                                    </Border>
+                                </Grid>
+                            </TabItem>
+
+                            <!-- SUB-PAGE 12: TMC6460 底层原始力矩电流 Iq 波形 (科研原始数据) -->
+                            <TabItem>
+                                <Grid>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="*"/>
+                                        <RowDefinition Height="Auto"/>
+                                    </Grid.RowDefinitions>
+
+                                    <Border Grid.Row="0" Background="{StaticResource CardBg}" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="8" Padding="6">
+                                        <sp:WpfPlot x:Name="PlotRawCurrent" PreviewMouseWheel="OnPlotPreviewMouseWheel"/>
+                                    </Border>
+
+                                    <Border Grid.Row="1" Background="#FFFFFF" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="6" Padding="12,6" Margin="0,6,0,0">
+                                        <DockPanel>
+                                            <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                                                <TextBlock Text="⚡ 底层原始力矩电流 Iq:" Foreground="#475569" FontWeight="Bold" FontSize="11" Margin="0,0,10,0"/>
+                                                <TextBlock Text="{Binding MotorTqeJ1, StringFormat='Iq-J1: {0}'}" Foreground="#DC2626" FontWeight="SemiBold" FontSize="11" Margin="0,0,12,0"/>
+                                                <TextBlock Text="{Binding MotorTqeJ2, StringFormat='Iq-J2: {0}'}" Foreground="#EA580C" FontWeight="SemiBold" FontSize="11" Margin="0,0,12,0"/>
+                                                <TextBlock Text="{Binding MotorTqeJ3, StringFormat='Iq-J3: {0}'}" Foreground="#D97706" FontWeight="SemiBold" FontSize="11" Margin="0,0,12,0"/>
+                                            </StackPanel>
+                                            <TextBlock DockPanel.Dock="Right" Text="TMC6460 底层原始力矩寄存器 Iq (约 27.59 counts/mA)" Foreground="#64748B" FontSize="11" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                        </DockPanel>
+                                    </Border>
+                                </Grid>
+                            </TabItem>
+
                         </TabControl>
                     </Grid>
                 </TabItem>
@@ -2001,36 +2239,77 @@
                                     <RowDefinition Height="Auto"/>
                                     <RowDefinition Height="*"/>
                                     <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
                                 </Grid.RowDefinitions>
 
                                 <Grid Grid.Row="0" Margin="0,0,0,10">
                                     <StackPanel Orientation="Horizontal">
-                                        <TextBlock Text="动作序列编排器 (巡回单手指展示 / 多步自定义)" FontSize="14" FontWeight="Bold" Foreground="{StaticResource TextPrimary}"/>
+                                        <TextBlock Text="动作序列编排器 (连续巡回 / 单步点动控制)" FontSize="14" FontWeight="Bold" Foreground="{StaticResource TextPrimary}"/>
                                         <TextBlock Text="{Binding SequenceSteps.Count, StringFormat=' (共 {0} 步)'}" FontSize="12" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center" Margin="6,0,0,0"/>
                                     </StackPanel>
-                                    <TextBlock HorizontalAlignment="Right" Text="{Binding CurrentSequenceStepIndex, StringFormat='正在执行步骤: {0}'}" Foreground="{StaticResource PrimaryBlue}" FontWeight="Bold" FontSize="12"/>
+                                    <TextBlock HorizontalAlignment="Right" Text="{Binding CurrentSequenceStepIndex, StringFormat='当前步骤: {0}'}" Foreground="{StaticResource PrimaryBlue}" FontWeight="Bold" FontSize="12"/>
                                 </Grid>
 
                                 <!-- 高对比度清晰表格 -->
                                 <Border Grid.Row="1" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="4">
-                                    <DataGrid ItemsSource="{Binding SequenceSteps}" AutoGenerateColumns="False" 
+                                    <DataGrid ItemsSource="{Binding SequenceSteps}"
+                                              SelectedItem="{Binding SelectedSequenceStep, Mode=TwoWay}"
+                                              SelectionMode="Single"
+                                              AutoGenerateColumns="False" 
                                               CanUserAddRows="False" Background="#FFFFFF" Foreground="#0F172A"
                                               BorderThickness="0" GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#E2E8F0">
                                         <DataGrid.Columns>
-                                            <DataGridTextColumn Header="步骤" Binding="{Binding StepIndex}" IsReadOnly="True" Width="55"/>
-                                            <DataGridTextColumn Header="J1弯曲(°)" Binding="{Binding AngleJ1}" Width="85"/>
-                                            <DataGridTextColumn Header="J2弯曲(°)" Binding="{Binding AngleJ2}" Width="85"/>
-                                            <DataGridTextColumn Header="J3弯曲(°)" Binding="{Binding AngleJ3}" Width="85"/>
-                                            <DataGridTextColumn Header="J4侧摆(°)" Binding="{Binding AngleJ4}" Width="85"/>
-                                            <DataGridTextColumn Header="J5侧摆(°)" Binding="{Binding AngleJ5}" Width="85"/>
-                                            <DataGridTextColumn Header="速度" Binding="{Binding Speed}" Width="70"/>
-                                            <DataGridTextColumn Header="到位驻留(ms)" Binding="{Binding DelayMs}" Width="105"/>
+                                            <DataGridTextColumn Header="步骤" Binding="{Binding StepIndex}" IsReadOnly="True" Width="44"/>
+                                            <DataGridTextColumn Header="模式" Binding="{Binding ModeDisplayText}" IsReadOnly="True" Width="92"/>
+                                            <DataGridTextColumn Header="J1弯曲(°)" Binding="{Binding AngleJ1}" Width="68"/>
+                                            <DataGridTextColumn Header="J2弯曲(°)" Binding="{Binding AngleJ2}" Width="72"/>
+                                            <DataGridTextColumn Header="J3弯曲(°)" Binding="{Binding AngleJ3}" Width="72"/>
+                                            <DataGridTextColumn Header="J4侧摆(°)" Binding="{Binding AngleJ4}" Width="72"/>
+                                            <DataGridTextColumn Header="J5侧摆(°)" Binding="{Binding AngleJ5}" Width="72"/>
+                                            <DataGridTextColumn Header="速度" Binding="{Binding Speed}" Width="56"/>
+                                            <DataGridTextColumn Header="驻留(ms)" Binding="{Binding DelayMs}" Width="76"/>
+                                            <DataGridTemplateColumn Header="单步触发" Width="74">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <Button Style="{StaticResource SuccessBtn}"
+                                                                Content="▶ 执行"
+                                                                FontSize="11" Padding="8,2" Margin="2"
+                                                                Command="{Binding DataContext.ExecuteSingleStepCommand, RelativeSource={RelativeSource AncestorType=DataGrid}}"
+                                                                CommandParameter="{Binding}"
+                                                                ToolTip="点击立即执行本行设定好的动作，到位后保持姿态"/>
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
                                         </DataGrid.Columns>
                                     </DataGrid>
                                 </Border>
 
+                                <!-- 单步控制区：点一下执行一个设定好的动作，到位后停止保持 -->
+                                <Border Grid.Row="2" Background="#F0FDF4" BorderBrush="#BBF7D0" BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="0,10,0,0">
+                                    <StackPanel>
+                                        <DockPanel Margin="0,0,0,6">
+                                            <TextBlock DockPanel.Dock="Left" Text="🎯 单步动作控制 (点一下做一步，到位后保持)" FontSize="12" FontWeight="Bold" Foreground="#065F46" VerticalAlignment="Center"/>
+                                            <TextBlock DockPanel.Dock="Right" Text="{Binding SingleStepStatusText}" FontSize="11" Foreground="#047857" VerticalAlignment="Center" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis"/>
+                                        </DockPanel>
+                                        <WrapPanel>
+                                            <Button Style="{StaticResource SuccessBtn}" Content="⏭️ 单步执行 (下一步)"
+                                                    Command="{Binding StepNextSequenceCommand}" Margin="0,0,8,2"
+                                                    ToolTip="每点一次依次执行序列中的下一个预设动作，到位后自动停止并保持姿态"/>
+                                            <Button Style="{StaticResource SecondaryBtn}" Content="⏮️ 上一步"
+                                                    Command="{Binding StepPrevSequenceCommand}" Margin="0,0,8,2"
+                                                    ToolTip="执行上一个预设动作步骤，到位后保持姿态"/>
+                                            <Button Style="{StaticResource SecondaryBtn}" Content="▶ 执行选中步"
+                                                    Command="{Binding ExecuteSelectedStepCommand}" Margin="0,0,8,2"
+                                                    ToolTip="执行表格中当前高亮选中的那一步动作"/>
+                                            <Button Style="{StaticResource SecondaryBtn}" Content="↺ 复位到第1步"
+                                                    Command="{Binding ResetSingleStepCommand}" Margin="0,0,0,2"
+                                                    ToolTip="将单步执行指针复位，下次点击【单步执行】将从第 1 步开始"/>
+                                        </WrapPanel>
+                                    </StackPanel>
+                                </Border>
+
                                 <!-- 序列控制按钮 -->
-                                <WrapPanel Grid.Row="2" Margin="0,12,0,0">
+                                <WrapPanel Grid.Row="3" Margin="0,10,0,0">
                                     <Button Style="{StaticResource PrimaryBtn}" Content="▶️ 开始执行序列" 
                                             Command="{Binding RunSequenceCommand}" Margin="0,0,8,4" 
                                             ToolTip="执行动作序列：上位机实时闭环判断各关节实际角度到达目标位置后再进入下一步驻留延时"/>
@@ -2039,6 +2318,9 @@
                                     <Button Style="{StaticResource SecondaryBtn}" Content="➕ 添加步骤" 
                                             Command="{Binding AddSequenceStepCommand}" Margin="0,0,8,4"
                                             ToolTip="在动作序列末尾增加一个新动作步骤"/>
+                                    <Button Style="{StaticResource SecondaryBtn}" Content="📸 捕捉当前姿态" 
+                                            Command="{Binding CaptureCurrentPoseToSequenceCommand}" Margin="0,0,8,4"
+                                            ToolTip="将当前五关节指令姿态（含电流锁存角）直接追加为动作序列的新一步"/>
                                     <Button Style="{StaticResource SecondaryBtn}" Content="➖ 删除步骤" 
                                             Command="{Binding RemoveSequenceStepCommand}" Margin="0,0,8,4"
                                             ToolTip="删除序列最后一个动作步骤"/>
@@ -2120,6 +2402,28 @@
                                             <Button Style="{StaticResource PrimaryBtn}" Content="🔍 查询全手版本与UID" Command="{Binding QueryAllNodesVersionCommand}" Padding="12,4" FontSize="11"/>
                                         </StackPanel>
                                     </DockPanel>
+                                    <!-- 在线 OTA 固件升级与升级结果校验标志位控制栏 -->
+                                    <Border Background="#F0FDF4" BorderBrush="#BBF7D0" BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="0,0,0,12">
+                                        <StackPanel>
+                                            <DockPanel>
+                                                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <TextBlock Text="🚀 在线 OTA 固件升级:" FontSize="11.5" FontWeight="Bold" Foreground="#166534" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                                    <ComboBox ItemsSource="{Binding OtaTargetOptions}" SelectedIndex="{Binding SelectedOtaTargetIndex}" Width="195" FontSize="11" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                                    <Button Style="{StaticResource PrimaryBtn}" Content="📂 选择 .ota 并升级" Command="{Binding StartOtaUpgradeCommand}" Padding="12,4" FontSize="11" Margin="0,0,8,0"/>
+                                                    <Button Style="{StaticResource SecondaryBtn}" Content="🔍 回读校验" Command="{Binding VerifyOtaNodeCommand}" Padding="10,4" FontSize="11" Margin="0,0,10,0" ToolTip="主动向当前所选目标节点发送版本查询，实时核对在线版本号与 OTA 标志位"/>
+                                                </StackPanel>
+                                                <TextBlock DockPanel.Dock="Right" Text="{Binding OtaProgressPercent, StringFormat='{}{0:F0}%'}" FontSize="11" FontWeight="Bold" Foreground="#15803D" VerticalAlignment="Center" Margin="8,0,0,0" Width="34" TextAlignment="Right"/>
+                                                <ProgressBar Minimum="0" Maximum="100" Value="{Binding OtaProgressPercent}" Height="10" VerticalAlignment="Center" Foreground="#16A34A" Background="#DCFCE7"/>
+                                            </DockPanel>
+                                            <!-- OTA 成功测试标志位状态条 -->
+                                            <DockPanel Margin="0,7,0,0">
+                                                <Border DockPanel.Dock="Left" Background="{Binding OtaVerifyBadgeBg}" BorderBrush="{Binding OtaVerifyBadgeBorder}" BorderThickness="1" CornerRadius="4" Padding="8,2" VerticalAlignment="Center" Margin="0,0,10,0">
+                                                    <TextBlock Text="{Binding OtaVerifyBadgeText}" Foreground="{Binding OtaVerifyBadgeFg}" FontSize="11" FontWeight="Bold"/>
+                                                </Border>
+                                                <TextBlock Text="{Binding OtaVerifyDetailText}" Foreground="#334155" FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding OtaVerifyDetailText}"/>
+                                            </DockPanel>
+                                        </StackPanel>
+                                    </Border>
                                     <Separator Background="{StaticResource BorderLight}" Margin="0,0,0,12"/>
                                     <!-- 6节点版本卡片网格 (主控 + 3弯曲 + 2侧摆) -->
                                     <ItemsControl ItemsSource="{Binding DeviceNodesVersionList}">
@@ -2397,6 +2701,52 @@
                                         </StackPanel>
                                     </Border>
 
+
+                                    <!-- ⑤ 电机电角度偏置零点 (PHI_E_OFFSET，自动寻零并写入片上 Flash) -->
+                                    <Border Background="#F8FAFC" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="6" Padding="12,10" Margin="0,0,0,10">
+                                        <StackPanel>
+                                            <Grid Margin="0,0,0,8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Grid.Column="0" VerticalAlignment="Center" Text="⑤ 电机电角度偏置零点 (TMC6460 PHI_E_OFFSET，自动测算并写入从机 Flash Page 63)" FontWeight="Bold" FontSize="12" Foreground="{StaticResource TextPrimary}"/>
+                                                <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
+                                                    <Button Style="{StaticResource SecondaryBtn}" Content="🔍 全部自动寻零写Flash" Command="{Binding AutoCalibPhiEOffsetCommand}" CommandParameter="0" Padding="10,3" FontSize="10.5" Margin="0,0,6,0" ToolTip="自动驱动 J1~J3 轻微微摆 ±2.25° 测算精确电角度偏置并写入从机 Flash"/>
+                                                    <Button Style="{StaticResource PrimaryBtn}" Content="💾 手动下发写Flash" Command="{Binding ApplyPhiEOffsetCommand}" Padding="10,3" FontSize="10.5" ToolTip="将下方输入的 J1~J3 PHI_E_OFFSET 直接写入 TMC6460 并固化到从机 Flash"/>
+                                                </StackPanel>
+                                            </Grid>
+                                            <UniformGrid Columns="3">
+                                                <Border Background="#FFFFFF" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="5" Padding="8,6" Margin="0,0,8,0">
+                                                    <StackPanel>
+                                                        <DockPanel Margin="0,0,0,4">
+                                                            <Button DockPanel.Dock="Right" Style="{StaticResource SecondaryBtn}" Content="🔍 自动找零写Flash" Command="{Binding AutoCalibPhiEOffsetCommand}" CommandParameter="1" Padding="7,2" FontSize="10"/>
+                                                            <TextBlock Text="J1 (拇指弯曲)" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center"/>
+                                                        </DockPanel>
+                                                        <TextBox Text="{Binding PhiEOffsetJ1, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Height="26" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" FontSize="11"/>
+                                                    </StackPanel>
+                                                </Border>
+                                                <Border Background="#FFFFFF" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="5" Padding="8,6" Margin="0,0,8,0">
+                                                    <StackPanel>
+                                                        <DockPanel Margin="0,0,0,4">
+                                                            <Button DockPanel.Dock="Right" Style="{StaticResource SecondaryBtn}" Content="🔍 自动找零写Flash" Command="{Binding AutoCalibPhiEOffsetCommand}" CommandParameter="2" Padding="7,2" FontSize="10"/>
+                                                            <TextBlock Text="J2 (食指弯曲)" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center"/>
+                                                        </DockPanel>
+                                                        <TextBox Text="{Binding PhiEOffsetJ2, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Height="26" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" FontSize="11"/>
+                                                    </StackPanel>
+                                                </Border>
+                                                <Border Background="#FFFFFF" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="5" Padding="8,6">
+                                                    <StackPanel>
+                                                        <DockPanel Margin="0,0,0,4">
+                                                            <Button DockPanel.Dock="Right" Style="{StaticResource SecondaryBtn}" Content="🔍 自动找零写Flash" Command="{Binding AutoCalibPhiEOffsetCommand}" CommandParameter="3" Padding="7,2" FontSize="10"/>
+                                                            <TextBlock Text="J3 (中指弯曲)" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center"/>
+                                                        </DockPanel>
+                                                        <TextBox Text="{Binding PhiEOffsetJ3, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Height="26" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" FontSize="11"/>
+                                                    </StackPanel>
+                                                </Border>
+                                            </UniformGrid>
+                                        </StackPanel>
+                                    </Border>
 
                                     <!-- 存储与掉电保存技术说明 -->
                                     <Border Background="#F1F5F9" CornerRadius="6" Padding="12,8">
@@ -2818,7 +3168,7 @@
                                     <StackPanel>
                                         <TextBlock Text="• 主控架构: STM32G474RET6 (170MHz)" Foreground="{StaticResource TextSecondary}" FontSize="11" Margin="0,0,0,4"/>
                                         <TextBlock Text="• 接口标准: USB 2.0 Custom HID (64B/帧)" Foreground="{StaticResource TextSecondary}" FontSize="11" Margin="0,0,0,4"/>
-                                        <TextBlock Text="• 内部总线: 双路 RS-485 + CAN 冗余" Foreground="{StaticResource TextSecondary}" FontSize="11" Margin="0,0,0,4"/>
+                                        <TextBlock Text="• 内部总线: CAN FD (1M/5Mbps)" Foreground="{StaticResource TextSecondary}" FontSize="11" Margin="0,0,0,4"/>
                                         <TextBlock Text="• 遥测通道: 5轴位置 + 5轴温度 + 6路应变" Foreground="{StaticResource TextSecondary}" FontSize="11"/>
                                     </StackPanel>
                                 </Border>
@@ -3370,6 +3720,182 @@
                             </Grid>
                         </Border>
                     </Grid>
+                </TabItem>
+
+                <!-- ============================== PAGE 9: 电机内编辅助标零与无磁铁调试 ============================== -->
+                <TabItem>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel Margin="0,0,4,10">
+                            <Border Background="{StaticResource CardBg}" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="10" Padding="16,12" Margin="0,0,0,12">
+                                <DockPanel>
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <CheckBox IsChecked="{Binding IsMotorInternalDebugMode, Mode=TwoWay}"
+                                                  Content="🔧 激活电机内编辅助控制 (运动控制页将转为被动)"
+                                                  FontSize="12" FontWeight="Bold" Foreground="#2563EB" VerticalAlignment="Center" Margin="0,0,12,0"
+                                                  ToolTip="勾选后全弯曲指切换至 TMC6460 原生硬件位置环 (1圈=1858149脉冲=9.0°手指)，运动控制页自动锁定为被动只读；取消勾选或点右侧按钮无缝恢复运动控制"/>
+                                        <Button Style="{StaticResource PrimaryBtn}" Content="↩️ 禁用内编并回到运动控制" Padding="14,7" FontSize="12"
+                                                Command="{Binding DisableAllMotorInternalModeCommand}"
+                                                ToolTip="关闭全部手指的电机内编控制，无缝恢复正常霍尔末端全闭环并切回运动控制界面"/>
+                                    </StackPanel>
+                                    <StackPanel>
+                                        <TextBlock Text="🔧 电机内部磁编码辅助标零 &amp; 无磁铁调试界面" FontSize="15" FontWeight="Bold" Foreground="{StaticResource TextPrimary}"/>
+                                        <TextBlock Text="采用原版 TMC6460 硬件位置闭环 (MOTION_MODE=4，电机转 1 圈 = 1858149 脉冲 = 手指转 9.0°，40:1 减速比)：激活后运动控制页自动转为被动，调试标零完成后禁用即可回到正常运动控制。"
+                                                   FontSize="11.5" Foreground="{StaticResource TextSecondary}" TextWrapping="Wrap" Margin="0,4,16,0"/>
+                                    </StackPanel>
+                                </DockPanel>
+                            </Border>
+
+                            <ItemsControl ItemsSource="{Binding BendJoints}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Background="{StaticResource CardBg}" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="10" Padding="16,14" Margin="0,0,0,12">
+                                            <Grid>
+                                                <Grid.RowDefinitions>
+                                                    <RowDefinition Height="Auto"/>
+                                                    <RowDefinition Height="Auto"/>
+                                                    <RowDefinition Height="Auto"/>
+                                                </Grid.RowDefinitions>
+
+                                                <DockPanel Grid.Row="0" Margin="0,0,0,10">
+                                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                                        <Button Padding="12,5" FontSize="11.5" Margin="0,0,8,0"
+                                                                Command="{Binding DataContext.ToggleMotorInternalModeCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                CommandParameter="{Binding}">
+                                                            <Button.Style>
+                                                                <Style TargetType="Button" BasedOn="{StaticResource SecondaryBtn}">
+                                                                    <Setter Property="Content" Value="▶ 开启电机内编控制"/>
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsMotorInternalMode}" Value="True">
+                                                                            <Setter Property="Content" Value="⏹ 禁用电机内编控制 (切回霍尔)"/>
+                                                                            <Setter Property="Background" Value="#DBEAFE"/>
+                                                                            <Setter Property="Foreground" Value="#1D4ED8"/>
+                                                                            <Setter Property="BorderBrush" Value="#93C5FD"/>
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </Button.Style>
+                                                        </Button>
+                                                        <Button Style="{StaticResource PrimaryBtn}" Content="⚡ 独立使能(原位锁)" Padding="10,5" FontSize="11.5" Margin="0,0,6,0"
+                                                                Command="{Binding DataContext.EnableJointCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                CommandParameter="{Binding}"/>
+                                                        <Button Style="{StaticResource SecondaryBtn}" Content="🔌 失能卸力" Padding="10,5" FontSize="11.5" Margin="0,0,6,0"
+                                                                Command="{Binding DataContext.DisableJointCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                CommandParameter="{Binding}"/>
+                                                        <Button Style="{StaticResource SecondaryBtn}" Content="🎯 设为机械零位(标零)" Padding="10,5" FontSize="11.5"
+                                                                Command="{Binding DataContext.ZeroCalibJointCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                CommandParameter="{Binding Index}"/>
+                                                    </StackPanel>
+
+                                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding Name}" FontSize="14" FontWeight="Bold" Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                                        <Border CornerRadius="5" Padding="8,3" VerticalAlignment="Center">
+                                                            <Border.Style>
+                                                                <Style TargetType="Border">
+                                                                    <Setter Property="Background" Value="#F1F5F9"/>
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsMotorInternalMode}" Value="True">
+                                                                            <Setter Property="Background" Value="#DBEAFE"/>
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </Border.Style>
+                                                            <TextBlock Text="{Binding MotorInternalModeText}" FontSize="11" FontWeight="SemiBold" Foreground="#1E40AF"/>
+                                                        </Border>
+                                                    </StackPanel>
+                                                </DockPanel>
+
+                                                <Grid Grid.Row="1" Margin="0,0,0,12">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                    </Grid.ColumnDefinitions>
+
+                                                    <Border Grid.Column="0" Background="#EFF6FF" BorderBrush="#BFDBFE" BorderThickness="1" CornerRadius="6" Padding="10,6" Margin="0,0,8,0">
+                                                        <StackPanel>
+                                                            <TextBlock Text="内编换算角度 (1圈=9.0°，无磁铁可用)" FontSize="10.5" Foreground="#1D4ED8"/>
+                                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Bottom">
+                                                                <TextBlock Text="{Binding MotorInternalAngleText}" FontSize="18" FontWeight="Bold" Foreground="#1E3A8A" Margin="0,0,8,0"/>
+                                                                <TextBlock Text="{Binding MotorInternalRevsText}" FontSize="12" FontWeight="SemiBold" Foreground="#2563EB" VerticalAlignment="Bottom" Margin="0,0,0,2"/>
+                                                            </StackPanel>
+                                                        </StackPanel>
+                                                    </Border>
+
+                                                    <Border Grid.Column="1" Background="#F8FAFC" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="6" Padding="10,6" Margin="0,0,8,0">
+                                                        <StackPanel>
+                                                            <TextBlock Text="TMC6460 原始脉冲 (counts)" FontSize="10.5" Foreground="{StaticResource TextSecondary}"/>
+                                                            <TextBlock Text="{Binding RawMotorPos}" FontSize="16" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}"/>
+                                                        </StackPanel>
+                                                    </Border>
+
+                                                    <Border Grid.Column="2" Background="#F8FAFC" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="6" Padding="10,6" Margin="0,0,8,0">
+                                                        <StackPanel>
+                                                            <TextBlock Text="外部霍尔 KTH7823 角度 (参考)" FontSize="10.5" Foreground="{StaticResource TextSecondary}"/>
+                                                            <TextBlock Text="{Binding CurrentAngleDeg, StringFormat={}{0:F1}°}" FontSize="16" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}"/>
+                                                        </StackPanel>
+                                                    </Border>
+
+                                                    <Border Grid.Column="3" Background="#F8FAFC" BorderBrush="{StaticResource BorderLight}" BorderThickness="1" CornerRadius="6" Padding="10,6">
+                                                        <StackPanel>
+                                                            <TextBlock Text="当前状态 / 电流" FontSize="10.5" Foreground="{StaticResource TextSecondary}"/>
+                                                            <StackPanel Orientation="Horizontal">
+                                                                <TextBlock Text="{Binding JointEnableStatusText}" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" Margin="0,2,8,0"/>
+                                                                <TextBlock Text="{Binding CurrentMa, StringFormat={}{0} mA}" FontSize="13" Foreground="{StaticResource TextSecondary}" Margin="0,2,0,0"/>
+                                                            </StackPanel>
+                                                        </StackPanel>
+                                                    </Border>
+                                                </Grid>
+
+                                                <Grid Grid.Row="2">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+
+                                                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0">
+                                                        <TextBlock Text="内编目标:" FontSize="12" Foreground="{StaticResource TextSecondary}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                                        <TextBlock Text="{Binding MotorInternalTargetDeg, StringFormat={}{0:F1}°}" FontSize="13" FontWeight="Bold" Foreground="#1D4ED8" Width="56" VerticalAlignment="Center"/>
+                                                    </StackPanel>
+
+                                                    <Slider Grid.Column="1" Minimum="-180" Maximum="180" TickFrequency="1" IsSnapToTickEnabled="False"
+                                                            Value="{Binding MotorInternalTargetDeg, Mode=TwoWay}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+
+                                                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                                        <Button Style="{StaticResource SecondaryBtn}" Content="-10°" Padding="7,4" FontSize="11" Margin="0,0,4,0"
+                                                                Command="{Binding DataContext.JogMotorInternalMinus10Command, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                CommandParameter="{Binding}"/>
+                                                        <Button Style="{StaticResource SecondaryBtn}" Content="-5°" Padding="7,4" FontSize="11" Margin="0,0,4,0"
+                                                                Command="{Binding DataContext.JogMotorInternalMinus5Command, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                CommandParameter="{Binding}"/>
+                                                        <Button Style="{StaticResource SecondaryBtn}" Content="-1°" Padding="7,4" FontSize="11" Margin="0,0,4,0"
+                                                                Command="{Binding DataContext.JogMotorInternalMinus1Command, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                CommandParameter="{Binding}"/>
+                                                        <Button Style="{StaticResource SecondaryBtn}" Content="+1°" Padding="7,4" FontSize="11" Margin="0,0,4,0"
+                                                                Command="{Binding DataContext.JogMotorInternalPlus1Command, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                CommandParameter="{Binding}"/>
+                                                        <Button Style="{StaticResource SecondaryBtn}" Content="+5°" Padding="7,4" FontSize="11" Margin="0,0,4,0"
+                                                                Command="{Binding DataContext.JogMotorInternalPlus5Command, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                CommandParameter="{Binding}"/>
+                                                        <Button Style="{StaticResource SecondaryBtn}" Content="+10°" Padding="7,4" FontSize="11" Margin="0,0,8,0"
+                                                                Command="{Binding DataContext.JogMotorInternalPlus10Command, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                CommandParameter="{Binding}"/>
+                                                        <Button Style="{StaticResource PrimaryBtn}" Content="下发目标" Padding="10,4" FontSize="11.5" Margin="0,0,4,0"
+                                                                Command="{Binding DataContext.ApplyMotorInternalTargetCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                CommandParameter="{Binding}"/>
+                                                        <Button Style="{StaticResource SecondaryBtn}" Content="对齐当前" Padding="8,4" FontSize="11"
+                                                                Command="{Binding DataContext.SyncMotorInternalTargetToCurrentCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                CommandParameter="{Binding}"/>
+                                                    </StackPanel>
+                                                </Grid>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </ScrollViewer>
                 </TabItem>
 
             </TabControl>

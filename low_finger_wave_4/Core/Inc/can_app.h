@@ -36,7 +36,8 @@ extern volatile uint8_t can_motor_enable;
 extern volatile uint8_t can_motor_dir;
 extern volatile uint8_t can_motor_pwm;
 extern volatile float can_motor_target_angle;
-extern volatile uint8_t g_zero_calib_pending; // 异步标零请求挂起标志位 (移出中断到前台主循环执行)
+extern volatile uint8_t g_zero_calib_pending;
+extern volatile uint8_t g_ota_enter_boot_pending; // 异步标零请求挂起标志位 (移出中断到前台主循环执行)
 
 // 函数声明
 void CAN_App_Init(void);

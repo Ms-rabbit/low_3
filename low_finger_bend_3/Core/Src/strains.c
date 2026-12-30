@@ -83,6 +83,9 @@ Strains_StatusTypeDef Strains_Init(Strains_HandleTypeDef *hs) {
     hs->fault_status = STRAIN_FAULT_NONE;
     hs->stuck_extreme_cnt = 0;
     hs->saturate_cnt = 0;
+    hs->stuck_mid_cnt = 0;
+    hs->last_raw_adc = 0;
+    hs->stuck_flat_cnt = 0;
 
     /* 
      * 2. 初始化 EKF 滤波器参数
@@ -205,6 +208,8 @@ uint8_t  hstrains2_connected = 1; /* 1: 通道2已连接应变片, 0: 未连接/
 #define STRAIN_ADC_SAT_LOW_TH       60U     /* 负向满量程受力饱和阈值 */
 #define STRAIN_ADC_SAT_HIGH_TH      4040U   /* 正向满量程受力饱和阈值 */
 #define STRAIN_FAULT_DEBOUNCE_CNT   20U     /* 连续 20 次 (20ms) 异常判定故障，消除瞬态尖峰 */
+#define STRAIN_MID_DEBOUNCE_CNT     200U    /* 连续 200 次 (200ms) 严格卡死在 2048 且零噪声波动判定断线假平衡故障 */
+#define STRAIN_FLAT_DEBOUNCE_CNT    500U    /* 连续 500 次 (500ms) 原始 ADC 毫无变化判定传感器死锁/断线 */
 
 uint8_t Strains_CheckFaults(Strains_HandleTypeDef *hs, uint16_t adc_val)
 {
@@ -219,6 +224,26 @@ uint8_t Strains_CheckFaults(Strains_HandleTypeDef *hs, uint16_t adc_val)
         }
     } else {
         if (hs->stuck_extreme_cnt > 0) hs->stuck_extreme_cnt--;
+    }
+
+    /* 1.5 中轨 2048 死锁 & 持续无变化断线检测:
+     * 注意: 硬件 DAC 校准目标本身就是 TARGET=2048，正常应变片会在 2048 附近带热噪声波动 (σ ≈ 5.4 counts)！
+     * 绝不能仅因 adc_val 落在 2047~2049 就判坏，必须同时满足"连续完全无变化(零噪声)"才判定为 2048 假平衡/断线 */
+    if (adc_val == hs->last_raw_adc) {
+        if (hs->stuck_flat_cnt < 65535U) hs->stuck_flat_cnt++;
+        if (adc_val == 2048U) {
+            if (hs->stuck_mid_cnt < 65535U) hs->stuck_mid_cnt++;
+        } else {
+            hs->stuck_mid_cnt = 0U;
+        }
+        if (hs->stuck_mid_cnt >= STRAIN_MID_DEBOUNCE_CNT ||
+            hs->stuck_flat_cnt >= STRAIN_FLAT_DEBOUNCE_CNT) {
+            current_fault |= STRAIN_FAULT_OPEN_CIRCUIT;
+        }
+    } else {
+        hs->last_raw_adc = adc_val;
+        hs->stuck_flat_cnt = 0U;
+        hs->stuck_mid_cnt = 0U;
     }
 
     /* 2. 信号受力满量程溢出饱和检测 (带防抖与自愈恢复) */
@@ -250,9 +275,9 @@ uint8_t Strains_CheckFaults(Strains_HandleTypeDef *hs, uint16_t adc_val)
 
 void Strains_Process(void) {
     uint8_t f1 = Strains_CheckFaults(&hstrains1, strain1_val);
-    uint8_t f2 = 0U;
-    if (hstrains2_connected) {
-        f2 = Strains_CheckFaults(&hstrains2, strain2_val);
+    uint8_t f2 = Strains_CheckFaults(&hstrains2, strain2_val);
+    if (!hstrains2_connected) {
+        f2 |= (STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL);
     }
     
     g_strain_fault_status = (f1 & 0x0F) | ((f2 & 0x0F) << 4);
@@ -285,6 +310,16 @@ void Strains_Hardware_Calibrate(void)
     HAL_DAC_SetValue(&hdac1, DAC_CHANNEL_1, DAC_ALIGN_12B_R, 3000);
     HAL_Delay(30);
     uint16_t adc1_v2 = strain1_val;
+
+    /* 检测通道1连通性: 若 DAC 1000 vs 3000 毫无响应 (adc1_diff < 15)，判定断路/2048假平衡 */
+    int16_t adc1_diff = (int16_t)adc1_v2 - (int16_t)adc1_v1;
+    if (adc1_diff < 0) adc1_diff = -adc1_diff;
+    if (adc1_diff < 15) {
+        hstrains1.fault_status |= (STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL);
+        hstrains1.stuck_mid_cnt = STRAIN_MID_DEBOUNCE_CNT;
+        g_strain_fault_status |= (STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL);
+        g_strain_fault_just_triggered = 1U;
+    }
 
     /* 若 DAC 增大导致 ADC 增大，则为同相特性 (polarity = 1)；反之则为反相特性 (polarity = -1) */
     int8_t polarity1 = (adc1_v2 > adc1_v1) ? 1 : -1;
@@ -336,13 +371,16 @@ void Strains_Hardware_Calibrate(void)
     int16_t adc2_diff = (int16_t)adc2_v2 - (int16_t)adc2_v1;
     if (adc2_diff < 0) adc2_diff = -adc2_diff;
 
-    if (adc2_diff < 15 && (adc2_v1 <= STRAIN_ADC_OPEN_LOW_TH || adc2_v1 >= STRAIN_ADC_OPEN_HIGH_TH))
+    if (adc2_diff < 15)
     {
-        /* S2 未接入物理应变片，标记禁用，不执行二分搜索，不报断路故障 */
+        /* S2 对 DAC 调节无响应 (断路/开路/2048假平衡/未接入): 明确标记断路与校准失败故障 */
         hstrains2_connected = 0;
-        hstrains2.fault_status = STRAIN_FAULT_NONE;
+        hstrains2.fault_status = (STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL);
+        hstrains2.stuck_mid_cnt = STRAIN_MID_DEBOUNCE_CNT;
+        g_strain_fault_status |= ((STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL) << 4);
+        g_strain_fault_just_triggered = 1U;
         dac2_value = dac1_value;
-        hstrains2.zero_offset = 0.0f;
+        hstrains2.zero_offset = 2048.0f;
     }
     else
     {

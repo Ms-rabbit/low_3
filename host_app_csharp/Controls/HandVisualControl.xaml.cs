@@ -439,8 +439,8 @@ public partial class HandVisualControl : UserControl
             bool c3 = isContacted != null && isContacted.Length >= 3 && isContacted[2];
 
             static double CalcQuickForce(short s1, short s2) {
-                double f1 = s1 < 0 ? (-0.073214 * s1) : 0.0;
-                double f2 = s2 > 0 ? ( 0.067127 * s2) : 0.0;
+                double f1 = Math.Abs(0.057908 * s1);
+                double f2 = Math.Abs(0.107800 * s2);
                 double maxVal = Math.Max(f1, f2);
                 return Math.Max(0.0, maxVal - 0.15);
             }

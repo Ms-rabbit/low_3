@@ -106,6 +106,32 @@ void SensorConv_Init(void)
     }
 }
 
+void SensorConv_ResetBendFilter(uint8_t bend_idx)
+{
+    if (bend_idx < 3U) {
+        s_kth7823_filtered_deg[bend_idx] = 0.0f;
+        s_kth7823_inited[bend_idx] = 0U;
+    } else {
+        for (int i = 0; i < 3; i++) {
+            s_kth7823_filtered_deg[i] = 0.0f;
+            s_kth7823_inited[i] = 0U;
+        }
+    }
+}
+
+void SensorConv_ResetWaveFilter(uint8_t wave_idx)
+{
+    if (wave_idx < 2U) {
+        s_wave_filtered_deg001[wave_idx] = 0.0f;
+        s_wave_inited[wave_idx] = 0U;
+    } else {
+        for (int i = 0; i < 2; i++) {
+            s_wave_filtered_deg001[i] = 0.0f;
+            s_wave_inited[i] = 0U;
+        }
+    }
+}
+
 /**
  * @brief  TMC6460 电机 32 位原始脉冲转物理实际关节角度 (用于正常电机闭环位置控制)
  * @param  motor_pos: TMC6460 real_pos (32位有符号整数)
@@ -280,12 +306,9 @@ float SensorConv_ProcessStrain1Mid(int16_t strain1, uint8_t joint_idx)
         flt->quiet_ticks = 0;
     }
 
-    /* 重新以最新自愈零点解算有效受压偏差 (受压为负) */
+    /* 重新以最新自愈零点按双向绝对值解算作用力 (屏蔽贴片/通道极性差异) */
     float s1_eff = (float)med_s1 - flt->drift_zero_offset;
-    if (s1_eff >= 0.0f) {
-        return 0.0f;
-    }
-    float f_linear = STRAIN1_MID_K_GAIN * s1_eff;
+    float f_linear = fabsf(STRAIN1_MID_K_GAIN * s1_eff);
 
     /* --- 第 3 层: 连续平滑软死区模型 (Soft-Knee) --- */
     if (f_linear <= STRAIN_SOFT_DEADBAND_N) {
@@ -330,12 +353,9 @@ float SensorConv_ProcessStrain2Tip(int16_t strain2, uint8_t joint_idx)
         flt->quiet_ticks = 0;
     }
 
-    /* 重新以最新自愈零点解算有效受压偏差 (受压为正) */
+    /* 重新以最新自愈零点按双向绝对值解算作用力 (屏蔽贴片/通道极性差异) */
     float s2_eff = (float)med_s2 - flt->drift_zero_offset;
-    if (s2_eff <= 0.0f) {
-        return 0.0f;
-    }
-    float f_linear = STRAIN2_TIP_K_GAIN * s2_eff;
+    float f_linear = fabsf(STRAIN2_TIP_K_GAIN * s2_eff);
 
     /* --- 第 3 层: 连续平滑软死区模型 (Soft-Knee) --- */
     if (f_linear <= STRAIN_SOFT_DEADBAND_N) {

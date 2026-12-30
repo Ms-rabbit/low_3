@@ -59,4 +59,19 @@ public sealed class HandRawDebugFeedback
     /// 2 侧摆指温度传感器原始 ADC 码值 (向下兼容)
     /// </summary>
     public ushort[] WaveRawTemp { get; init; } = new ushort[2];
+
+    /// <summary>
+    /// 是否包含扩展的 TMC6460 驱动芯片结温与诊断状态字段 (Payload >= 58B)
+    /// </summary>
+    public bool HasChipTelemetry { get; init; }
+
+    /// <summary>
+    /// 3 弯曲指 TMC6460 驱动芯片结温 (°C, 0~255, 与电机 NTC 温度分离)
+    /// </summary>
+    public byte[] ChipTemps { get; init; } = new byte[3];
+
+    /// <summary>
+    /// 3 弯曲指 TMC6460 驱动芯片实时诊断状态位 (见 ProtocolConstants.TmcDiag*)
+    /// </summary>
+    public byte[] TmcDiagFlags { get; init; } = new byte[3];
 }

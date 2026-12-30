@@ -37,7 +37,40 @@ public partial class JointState : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(DisplayMotorText))]
+    [NotifyPropertyChangedFor(nameof(MotorInternalRevs))]
+    [NotifyPropertyChangedFor(nameof(MotorInternalRevsText))]
+    [NotifyPropertyChangedFor(nameof(MotorInternalAngleDeg))]
+    [NotifyPropertyChangedFor(nameof(MotorInternalAngleText))]
     private int _rawMotorPos;
+
+    /// <summary>
+    /// 电机内部磁编码累计圈数 (1 圈 = 1858149 pulses = 手指弯曲 9.0°)
+    /// </summary>
+    public double MotorInternalRevs => IsWaveJoint ? 0.0 : RawMotorPos / 1858149.0;
+
+    public string MotorInternalRevsText => IsWaveJoint ? "--" : $"{MotorInternalRevs:F2} 圈";
+
+    /// <summary>
+    /// 基于 TMC6460 电机内部磁编码换算的手指关节角度 (°) (电机转 1 圈 = 1858149 脉冲 = 手指转 9.0°, 40:1 减速比)
+    /// </summary>
+    public double MotorInternalAngleDeg => IsWaveJoint ? 0.0 : (RawMotorPos / 1858149.0) * 9.0;
+
+    public string MotorInternalAngleText => IsWaveJoint ? "--" : $"{MotorInternalAngleDeg:F1}°";
+
+    /// <summary>
+    /// 是否启用电机内编辅助标零/无磁铁调试模式 (TMC6460 硬件内环位置闭环，绕过外部霍尔)
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(MotorInternalModeText))]
+    private bool _isMotorInternalMode;
+
+    public string MotorInternalModeText => IsMotorInternalMode ? "电机内环辅助中" : "正常霍尔闭环";
+
+    /// <summary>
+    /// 电机内编调试模式下的目标角度 (°)
+    /// </summary>
+    [ObservableProperty]
+    private double _motorInternalTargetDeg;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(DisplayMotorText))]
@@ -149,6 +182,13 @@ public partial class JointState : ObservableObject
     [NotifyPropertyChangedFor(nameof(JointEnableStatusText))]
     [NotifyPropertyChangedFor(nameof(MotionStatusText))]
     private bool _isJointEnabled;
+
+    /// <summary>
+    /// 位置控制一级电流锁存状态 (主控 g_joint_derated 且非力控触发)
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(MotionStatusText))]
+    private bool _isCurrentLatched;
 
     public string JointEnableStatusText => IsJointEnabled ? "闭环使能" : "卸力释放";
 
@@ -313,8 +353,10 @@ public partial class JointState : ObservableObject
         {
             if (!IsJointEnabled) return "已卸力";
 
-            // 第二阶段欠驱动卷曲判定 (方案 A + 方案 B 融合)
-            bool isStage2Target = !IsWaveJoint && TargetAngleDeg < -40.0;
+            if (IsCurrentLatched) return "🔒 电流锁存";
+
+            // 第二阶段欠驱动卷曲判定 (优先使用下位机动态斜率上报的 IsStage2Active)
+            bool isStage2Target = !IsWaveJoint && (IsStage2Active || TargetAngleDeg < -40.0);
             if (isStage2Target)
             {
                 return IsReached ? "已到位 (第二阶段卷曲)" : "第二阶段卷曲中...";

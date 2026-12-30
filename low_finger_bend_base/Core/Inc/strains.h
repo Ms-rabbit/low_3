@@ -40,6 +40,9 @@ typedef struct {
     uint8_t  fault_status;        // 当前通道故障状态 (STRAIN_FAULT_xxx 位掩码)
     uint16_t stuck_extreme_cnt;   // 极值卡死计数器 (用于断路/断线防抖)
     uint16_t saturate_cnt;        // 信号饱和计数器 (用于饱和防抖)
+    uint16_t stuck_mid_cnt;       // 2048 中轨死锁计数器 (用于断线假平衡防抖)
+    uint16_t last_raw_adc;        // 上一次采样 ADC 原值 (用于持续无变化死锁检测)
+    uint16_t stuck_flat_cnt;      // 数值持续无变化计数器 (用于传感器卡死/断线防抖)
 
     // --- 滤波器通道号 ---
     uint8_t  ch_id;           // 绑定的传感器通道号 (0~3)
@@ -48,6 +51,7 @@ typedef struct {
 /* 全局句柄声明，供其他文件调用 */
 extern Strains_HandleTypeDef hstrains1;
 extern Strains_HandleTypeDef hstrains2;
+extern uint8_t hstrains2_connected;
 
 /* 全局应变片故障状态与触发脉冲 (低4位S1, 高4位S2) */
 extern volatile uint8_t g_strain_fault_status;
@@ -57,8 +61,12 @@ extern volatile uint8_t g_strain_fault_just_triggered;
 /* 把它们拖进 CubeMonitor 即可实时观察与调试 */
 extern volatile float tune_q;
 extern volatile float tune_r;
+extern volatile float tune_r1;
+extern volatile float tune_r2;
 extern volatile uint32_t adc1_debug_cnt;
 extern volatile uint32_t adc2_debug_cnt;
+extern uint32_t dac1_value;
+extern uint32_t dac2_value;
 
 /* ================= 常用调用接口 ================= */
 
@@ -104,4 +112,4 @@ void Strains_Hardware_Calibrate(void);
  */
 void Strains_Process(void);
 
-#endif /* STRAINS_H */
+#endif /* STRAINS_H */

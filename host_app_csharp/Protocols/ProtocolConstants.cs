@@ -32,6 +32,19 @@ public static class ProtocolConstants
     public const byte CmdRawDebugFeedback = 0x15; // 科研调试原始数据上报 (46B)
     public const byte CmdParamAck = 0x16;         // 参数读写应答包
 
+    // OTA 固件升级命令集 (0x20 ~ 0x24)
+    public const byte CmdOtaStart = 0x20;         // 请求进入 OTA 模式并擦除目标区 (15B)
+    public const byte CmdOtaData = 0x21;          // 下发 48B 对齐固件分片 (4B+N)
+    public const byte CmdOtaVerify = 0x22;        // 触发整包 CRC32 校验与提交 (1B)
+    public const byte CmdOtaReboot = 0x23;        // 复位目标节点生效 (1B)
+    public const byte CmdOtaAck = 0x24;           // 下位机统一 OTA 应答包 (6B)
+    public const int OtaDataChunkSize = 48;       // 单包有效固件载荷上限 (严格 8 字节双字对齐)
+
+    // 目标板硬件类型标识 (对齐 ota_shared.h)
+    public const ushort HwTypeMasterG474 = 0x01;
+    public const ushort HwTypeFingerBend = 0x02;
+    public const ushort HwTypeFingerWave = 0x03;
+
     public const byte DataTypeObserve = 0x01;     // 直接观看业务数据区分码
     public const byte DataTypeRawDebug = 0x02;    // 科研调试原始数据区分码
 
@@ -77,6 +90,10 @@ public static class ProtocolConstants
     public const byte ParamIdCommTimeoutLimit = 0x03; // 通信超时判定阈值 (单位: ms)
     public const byte ParamIdTimeoutPolicy     = 0x04; // 超时安全策略 (0:失能释放, 1:保持抓取姿态就地锁止, FRSAF007)
     public const byte ParamIdStrainFaultPolicy = 0x05; // 应变片故障策略 (0:停止力控退回位置模式, 1:保持力控, FRSAF005)
+    public const byte ParamIdMotorInternalModeMask = 0x07; // 电机内编辅助标零/无磁铁调试模式掩码 (Bit0~2: J1~J3)
+    public const double MotorPulsesPerRev = 1858149.0;     // TMC6460 电机每转一圈脉冲数 (360°电机 = 9.0°手指, 40:1 减速比)
+    public const double BendDegPerMotorRev = 9.0;          // 电机转一圈对应手指弯曲 9.0°
+    public const double MotorPulsesPerJointDeg = 206461.0; // TMC6460 40:1 减速比换算: 1° 关节角 = 1858149 / 9 = 206461 pulses
     public const byte ParamIdForceLimitAll     = 0x10; // 最大夹持力上限 (mN)
     public const byte ParamIdForceKpAll        = 0x11; // 力控刚度 (0.01 N/°)
     public const byte ParamIdForceSensAll      = 0x12; // 微力灵敏度 (mN)
@@ -99,6 +116,10 @@ public static class ProtocolConstants
     public const byte ParamIdHallZeroJ3        = 0x42; // J3 霍尔绝对零位偏置
     public const byte ParamIdHallZeroJ4        = 0x43; // J4 霍尔绝对零位偏置
     public const byte ParamIdHallZeroJ5        = 0x44; // J5 霍尔绝对零位偏置
+    public const byte ParamIdPhiEOffsetJ1      = 0x45; // J1 电机电角度零偏 PHI_E_OFFSET (自动写从机 Flash)
+    public const byte ParamIdPhiEOffsetJ2      = 0x46; // J2 电机电角度零偏 PHI_E_OFFSET (自动写从机 Flash)
+    public const byte ParamIdPhiEOffsetJ3      = 0x47; // J3 电机电角度零偏 PHI_E_OFFSET (自动写从机 Flash)
+    public const byte ParamIdPhiEAutoCalib     = 0x48; // 触发电机电角度自动寻零并写 Flash (val=0:全部弯曲指, 1~3:指定 J1~J3)
     public const byte ParamIdFilterAlphaWave   = 0x50; // 侧摆滤波系数 Alpha (0.01, 默认 35)
     public const byte ParamIdFilterAlphaKth    = 0x51; // 弯曲滤波系数 Alpha (0.01, 默认 30)
     public const byte ParamIdFilterAlphaTemp   = 0x52; // 温度滤波系数 Alpha (0.01, 默认 15)
@@ -124,6 +145,7 @@ public static class ProtocolConstants
     public const int LenStatusFeedbackDualStage = 58; // 双阶段直接观看数据完整载荷 (55B + 3B mid angles = 58B)
     public const int LenRawDebugFeedbackLegacy = 46; // 历史科研调试原始数据载荷长度 (仅含侧摆2路裸ADC)
     public const int LenRawDebugFeedback = 52;       // 科研调试原始数据载荷长度 (含区分位/预留位/5路原始霍尔/6路裸应变片/3路电机/5路裸温度ADC = 52B)
+    public const int LenRawDebugFeedbackWithChipTemp = 58; // 扩展科研调试原始数据载荷长度 (+3路TMC6460芯片结温 +3路TMC6460诊断状态位 = 58B)
 
     // 状态反馈最小包长 (Header 2B + Len 1B + Cmd 1B + Payload 47B + CRC 2B = 53B)
     public const int MinFeedbackFrameLength = 53;
@@ -177,6 +199,19 @@ public static class ProtocolConstants
     public const ushort FaultMotorTempDerate    = 0x0302; // [一级严重P0] 电机降额高温 (绕组>=120℃)
     public const ushort FaultMotorTempCutoff    = 0x0303; // [一级严重P0] 电机切断超温 (绕组>=130℃)
     public const ushort FaultBusVoltageAbnormal = 0x0304; // [二级一般P1] 母线电压异常
+    public const ushort FaultDriverChipTempWarn = 0x0305; // [三级告警]   TMC6460 驱动芯片高温预警 (>=130℃)
+    public const ushort FaultDriverChipOtCutoff = 0x0306; // [一级严重P0] TMC6460 驱动芯片过温失能 (>=150℃软切断/165℃硬件热关断)
+    public const ushort FaultDriverChipFault    = 0x0307; // [一级严重P0] TMC6460 驱动芯片异常失能 (GDRV_ON归零/短路/欠压)
+
+    // TMC6460 驱动芯片精简诊断位掩码 (与固件 tmc6460_diag 对齐)
+    public const byte TmcDiagGdrvOn             = 0x01; // Bit0: 硬件功率级使能中 (GDRV_ON_STATE=1)
+    public const byte TmcDiagChipTempWarn       = 0x02; // Bit1: 芯片结温预警 (>=130℃)
+    public const byte TmcDiagChipTempSoftCutoff = 0x04; // Bit2: 芯片结温软切断 (>=150℃)
+    public const byte TmcDiagChipHwOvertemp     = 0x08; // Bit3: 芯片 165℃ 硬件热关断 (OT_FAIL/TEMP_LIMIT_FAIL)
+    public const byte TmcDiagUnexpectedDisable  = 0x10; // Bit4: 软件使能中但 GDRV_ON 异常归零
+    public const byte TmcDiagShortOrUvFault     = 0x20; // Bit5: 短路/欠压/电荷泵故障
+    public const byte TmcDiagDriverStateFault   = 0x40; // Bit6: 驱动处于 ControlState::Fault (含 SPI 离线)
+    public const byte TmcDiagAnyChipEvent       = 0x80; // Bit7: CHIP.EVENTS (0x000A) 存在非零硬件事件位
     public const ushort FaultJointPosOverlimit  = 0x0401; // [一级严重P0] 关节正向超程限位
     public const ushort FaultMotorStallOverload = 0x0402; // [一级严重P0] 电机堵转过载 (FRSAF008)
 
@@ -199,6 +234,13 @@ public static class ProtocolConstants
     public const ushort ErrCoolingSysFault      = 0x0502; // [FAULT] 水冷散热异常限矩 (FRSAF006)
     public const ushort ErrCanBusOff            = 0x0601;
     public const ushort ErrCmdTimeout           = 0x0602; // [WARN]  指令/通信超时 (FRSAF007)
+    public const ushort ErrNotInOtaMode         = 0x0204;
+    public const ushort ErrOtaHwMismatch        = 0x0701;
+    public const ushort ErrOtaCrcFail           = 0x0702;
+    public const ushort ErrOtaFlashWrite        = 0x0703;
+    public const ushort ErrOtaBootRollback      = 0x0704;
+    public const ushort ErrOtaNotAllow          = 0x0705;
+    public const ushort ErrOtaSizeInvalid       = 0x0706;
     public const ushort ErrFlashReadWrite       = 0x0801;
     public const ushort ErrEsdSurgeDetect       = 0x0802;
 }

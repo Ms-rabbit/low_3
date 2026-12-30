@@ -1,10 +1,10 @@
-﻿[
+[
   {
     "StepIndex": 1,
     "AngleJ1": 25,
     "AngleJ2": 25,
     "AngleJ3": 25,
-    "MidJ1": 20,
+    "MidJ1": 0,
     "MidJ2": 0,
     "MidJ3": 0,
     "AngleJ4": 45,
@@ -14,9 +14,9 @@
   },
   {
     "StepIndex": 2,
-    "AngleJ1": -45,
-    "AngleJ2": -45,
-    "AngleJ3": -45,
+    "AngleJ1": -15,
+    "AngleJ2": -15,
+    "AngleJ3": -15,
     "MidJ1": 0,
     "MidJ2": 0,
     "MidJ3": 0,

@@ -12,11 +12,11 @@ public sealed class StrainChannelFilter
 {
     private const int MedianWindowSize = 7;
     private const double EmaAlpha = 0.20;
-    private const double QuietForceAbsThresholdN = 1.50;
-    private const double QuietDeltaCountsThreshold = 3.0;
-    private const int QuietTicksRequired = 20; // ~1.0s @ 20Hz
-    private const double DriftLearnRate = 0.04;
-    private const double SoftDeadbandN = 0.30;
+    private const double QuietForceAbsThresholdN = 0.45;
+    private const double QuietDeltaCountsThreshold = 1.5;
+    private const int QuietTicksRequired = 60; // ~3.0s @ 20Hz，避免稳态按压测力被误当成温漂吞掉
+    private const double DriftLearnRate = 0.005;
+    private const double SoftDeadbandN = 0.15;
 
     private readonly double _kGain;
     private readonly bool _isNegativeActing;
@@ -94,17 +94,9 @@ public sealed class StrainChannelFilter
             _quietTicks = 0;
         }
 
-        // 第 3 层: 物理方向判定 + 连续平滑软死区模型 (Soft-Knee)
+        // 第 3 层: 双向绝对值力解算 + 连续平滑软死区模型 (Soft-Knee)
         double eff = _emaVal - _driftZeroOffset;
-        double fLinear = 0.0;
-        if (_isNegativeActing && eff < 0.0)
-        {
-            fLinear = _kGain * eff; // k < 0, eff < 0 => fLinear > 0
-        }
-        else if (!_isNegativeActing && eff > 0.0)
-        {
-            fLinear = _kGain * eff; // k > 0, eff > 0 => fLinear > 0
-        }
+        double fLinear = Math.Abs(_kGain * eff);
 
         if (fLinear <= SoftDeadbandN)
         {

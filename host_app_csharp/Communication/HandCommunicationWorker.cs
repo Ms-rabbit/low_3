@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Threading;
+using System.Threading.Tasks;
 using HandHostApp.Protocols;
 using HandHostApp.Protocols.Models;
 
@@ -29,6 +30,13 @@ public sealed class HandCommunicationWorker : IDisposable
 
     // 优先命令队列 (使能、失能、清错、校零 - 仅用于 USB 直连模式)
     private readonly ConcurrentQueue<byte[]> _priorityCommandQueue = new();
+
+    // OTA 独占升级模式队列与同步信号量 (暂停常规 40Hz 轮询，释放全速 1kHz USB HID 带宽)
+    private volatile bool _otaModeActive = false;
+    private readonly ConcurrentQueue<byte[]> _otaTxQueue = new();
+    private readonly ConcurrentQueue<OtaAckFeedback> _otaAckQueue = new();
+    private readonly SemaphoreSlim _otaAckSignal = new(0, 64);
+    public bool IsOtaModeActive => _otaModeActive;
 
     // 最新目标角度缓存 (5 关节: 0..2 弯曲, 3..4 侧摆)
     private readonly short[] _latestTargets = new short[5];
@@ -353,6 +361,205 @@ public sealed class HandCommunicationWorker : IDisposable
         _priorityCommandQueue.Enqueue(frame);
     }
 
+    private async Task<OtaAckFeedback> SendOtaAndWaitAckAsync(
+        byte[] frame,
+        byte expectTargetId,
+        byte expectCmd,
+        ushort expectSeq,
+        int timeoutMs,
+        int maxRetries,
+        CancellationToken ct)
+    {
+        for (int attempt = 0; attempt <= maxRetries; attempt++)
+        {
+            while (_otaAckQueue.TryDequeue(out _)) { }
+            while (_otaAckSignal.CurrentCount > 0) { await _otaAckSignal.WaitAsync(0, ct); }
+
+            _otaTxQueue.Enqueue(frame);
+            var sw = Stopwatch.StartNew();
+
+            while (sw.ElapsedMilliseconds < timeoutMs)
+            {
+                int remain = Math.Max(1, timeoutMs - (int)sw.ElapsedMilliseconds);
+                bool signaled = await _otaAckSignal.WaitAsync(remain, ct);
+                if (!signaled) break;
+
+                while (_otaAckQueue.TryDequeue(out var ack))
+                {
+                    if (ack.TargetId == expectTargetId && ack.CmdEcho == expectCmd &&
+                        (expectCmd != ProtocolConstants.CmdOtaData || ack.Seq == expectSeq))
+                    {
+                        return ack;
+                    }
+                }
+            }
+        }
+
+        throw new TimeoutException(
+            $"节点 {expectTargetId} 响应 OTA 指令 0x{expectCmd:X2} (Seq={expectSeq}) 超时（已重试 {maxRetries} 次）。");
+    }
+
+    public static string FormatOtaError(ushort errCode) => errCode switch
+    {
+        ProtocolConstants.ErrOk => "执行成功",
+        ProtocolConstants.ErrNotInOtaMode => "节点未处于 OTA 模式 (0x0204)",
+        ProtocolConstants.ErrCmdTimeout => "CAN FD 从节点应答超时 (0x0602)",
+        ProtocolConstants.ErrOtaHwMismatch => "固件与目标板硬件类型不匹配，已拦截刷写 (0x0701)",
+        ProtocolConstants.ErrOtaCrcFail => "Flash 固件镜像 CRC32 校验失败 (0x0702)",
+        ProtocolConstants.ErrOtaFlashWrite => "片上 Flash 擦除或 64-bit 编程失败 (0x0703)",
+        ProtocolConstants.ErrOtaBootRollback => "启动异常触发自动回滚 (0x0704)",
+        ProtocolConstants.ErrOtaNotAllow => "当前状态拒绝升级（请确认电机已失能卸力, 0x0705）",
+        ProtocolConstants.ErrOtaSizeInvalid => "固件大小超出目标分区上限 (0x0706)",
+        _ => $"未知错误码 (0x{errCode:X4})"
+    };
+
+    /// <summary>
+    /// 完整执行单节点 (0=Master, 1~3=Bend, 4~5=Wave) OTA 固件升级流程，返回解析后的镜像包信息供重启后回读校验
+    /// </summary>
+    public async Task<OtaImagePackage> RunOtaUpgradeAsync(
+        byte targetNodeId,
+        string otaFilePath,
+        IProgress<OtaProgressInfo>? progress = null,
+        CancellationToken ct = default)
+    {
+        if (ActiveChannel != CommunicationChannel.DirectUsb || !_hidService.IsConnected)
+        {
+            throw new InvalidOperationException("OTA 固件升级要求处于【原生 USB HID 直连】且设备已连接状态！");
+        }
+
+        OtaImagePackage pkg = OtaImagePackage.LoadFromFile(otaFilePath);
+        ushort expectedHw = OtaImagePackage.GetExpectedHwTypeForNode(targetNodeId);
+        if (expectedHw == 0 || pkg.HwType != expectedHw)
+        {
+            throw new InvalidOperationException(
+                $"防呆拦截：所选固件硬件类型 (0x{pkg.HwType:X2}) 与目标节点 ID={targetNodeId} 所需类型 (0x{expectedHw:X2}) 不匹配！");
+        }
+
+        // 1. 先通过正常通道强制下发全手停机失能，确保电机彻底切断功率输出
+        progress?.Report(new OtaProgressInfo
+        {
+            TargetId = targetNodeId,
+            StageText = "正在下发全手停机失能安全联锁指令...",
+            Percent = 2.0,
+            SentBytes = 0,
+            TotalBytes = pkg.FirmwareBytes.Length
+        });
+        _priorityCommandQueue.Enqueue(ProtocolCodec.BuildSysCtrlFrame(ProtocolConstants.SysCtrlDisable, ProtocolConstants.JointMaskAll));
+        await Task.Delay(90, ct);
+
+        while (_otaTxQueue.TryDequeue(out _)) { }
+        _otaModeActive = true;
+        var transferSw = Stopwatch.StartNew();
+
+        try
+        {
+            // 2. 发送 CMD_OTA_START (擦除目标 Flash 分区)
+            progress?.Report(new OtaProgressInfo
+            {
+                TargetId = targetNodeId,
+                StageText = targetNodeId == 0
+                    ? "正在擦除主控板 Bank2 Download 分区..."
+                    : $"正在唤醒节点 {targetNodeId} 进入 Bootloader 并擦除 App 分区...",
+                Percent = 6.0,
+                SentBytes = 0,
+                TotalBytes = pkg.FirmwareBytes.Length
+            });
+
+            byte[] startFrame = ProtocolCodec.BuildOtaStartFrame(
+                targetNodeId, pkg.ImageSize, pkg.HwType, pkg.FwVersion, pkg.ImageCrc32);
+            var startAck = await SendOtaAndWaitAckAsync(
+                startFrame, targetNodeId, ProtocolConstants.CmdOtaStart, 0, timeoutMs: 4000, maxRetries: 2, ct);
+            if (!startAck.IsOk)
+            {
+                throw new InvalidOperationException($"OTA 启动被拒绝：{FormatOtaError(startAck.ErrCode)}");
+            }
+
+            // 3. 按 48 字节分片流式下发 CMD_OTA_DATA (单包 200ms 超时 + 3 次重传)
+            int totalBytes = pkg.FirmwareBytes.Length;
+            int totalChunks = (totalBytes + ProtocolConstants.OtaDataChunkSize - 1) / ProtocolConstants.OtaDataChunkSize;
+            transferSw.Restart();
+
+            for (int seq = 0; seq < totalChunks; seq++)
+            {
+                ct.ThrowIfCancellationRequested();
+                int offset = seq * ProtocolConstants.OtaDataChunkSize;
+                int len = Math.Min(ProtocolConstants.OtaDataChunkSize, totalBytes - offset);
+                byte[] dataFrame = ProtocolCodec.BuildOtaDataFrame(
+                    targetNodeId, (ushort)seq, pkg.FirmwareBytes.AsSpan(offset, len));
+
+                var dataAck = await SendOtaAndWaitAckAsync(
+                    dataFrame, targetNodeId, ProtocolConstants.CmdOtaData, (ushort)seq, timeoutMs: 200, maxRetries: 3, ct);
+                if (!dataAck.IsOk)
+                {
+                    throw new InvalidOperationException(
+                        $"分片 #{seq}/{totalChunks} 写入失败：{FormatOtaError(dataAck.ErrCode)}");
+                }
+
+                if ((seq % 16 == 0) || (seq + 1 == totalChunks))
+                {
+                    int sent = offset + len;
+                    double kbps = (sent / 1024.0) / Math.Max(0.05, transferSw.Elapsed.TotalSeconds);
+                    double pct = 8.0 + (sent * 80.0 / totalBytes);
+                    progress?.Report(new OtaProgressInfo
+                    {
+                        TargetId = targetNodeId,
+                        StageText = $"正在传输固件 ({sent / 1024.0:F1} / {totalBytes / 1024.0:F1} KB, {kbps:F1} KB/s)...",
+                        Percent = pct,
+                        SentBytes = sent,
+                        TotalBytes = totalBytes
+                    });
+                }
+            }
+
+            // 4. 发送 CMD_OTA_VERIFY 触发片上整包 CRC32 校验与 Meta 提交
+            progress?.Report(new OtaProgressInfo
+            {
+                TargetId = targetNodeId,
+                StageText = "正在执行片上 Flash 整包 CRC32 校验与元数据提交...",
+                Percent = 91.0,
+                SentBytes = totalBytes,
+                TotalBytes = totalBytes
+            });
+
+            byte[] verifyFrame = ProtocolCodec.BuildOtaVerifyFrame(targetNodeId);
+            var verifyAck = await SendOtaAndWaitAckAsync(
+                verifyFrame, targetNodeId, ProtocolConstants.CmdOtaVerify, 0, timeoutMs: 2000, maxRetries: 2, ct);
+            if (!verifyAck.IsOk)
+            {
+                throw new InvalidOperationException($"整包校验未通过：{FormatOtaError(verifyAck.ErrCode)}");
+            }
+
+            // 5. 发送 CMD_OTA_REBOOT 触发目标板重启切换新固件
+            progress?.Report(new OtaProgressInfo
+            {
+                TargetId = targetNodeId,
+                StageText = targetNodeId == 0
+                    ? "正在重启主控板并由 Bootloader 执行双区搬运生效..."
+                    : $"正在重启指节节点 {targetNodeId} 引导新固件...",
+                Percent = 95.0,
+                SentBytes = totalBytes,
+                TotalBytes = totalBytes
+            });
+
+            byte[] rebootFrame = ProtocolCodec.BuildOtaRebootFrame(targetNodeId);
+            try
+            {
+                await SendOtaAndWaitAckAsync(
+                    rebootFrame, targetNodeId, ProtocolConstants.CmdOtaReboot, 0, timeoutMs: 400, maxRetries: 0, ct);
+            }
+            catch (TimeoutException)
+            {
+                // 节点软复位瞬间连接可能先于回包断开，属正常现象
+            }
+        }
+        finally
+        {
+            _otaModeActive = false;
+        }
+
+        return pkg;
+    }
+
     private void UsbWorkerLoop()
     {
         bool lastConnectionState = false;
@@ -403,29 +610,37 @@ public sealed class HandCommunicationWorker : IDisposable
                 }
             }
 
-            // 2. 准备本周期下发的 64 字节报文 (恒定 40Hz 心跳帧驱动，激活下位机应答机制)
+            // 2. 准备本周期下发的 64 字节报文
             byte[]? frameToSend = null;
 
-            // 周期性查询下位机多故障并发列表 (每 20 个周期 = 500ms 触发一次)
-            if (++faultQueryCounter >= 20)
+            if (_otaModeActive)
             {
-                faultQueryCounter = 0;
-                PostFaultListQuery();
+                // OTA 模式下彻底暂停常规目标帧与故障查询，仅透传升级包
+                _otaTxQueue.TryDequeue(out frameToSend);
             }
-            if (_priorityCommandQueue.TryDequeue(out var priorityFrame))
+            else
             {
-                frameToSend = priorityFrame;
-            }
-            else if (_hasInitializedTargets)
-            {
-                short[] currentTargets = new short[5];
-                short[] currentTargetMids = new short[3];
-                lock (_targetsLock)
+                // 周期性查询下位机多故障并发列表 (每 20 个周期 = 500ms 触发一次)
+                if (++faultQueryCounter >= 20)
                 {
-                    Array.Copy(_latestTargets, currentTargets, 5);
-                    Array.Copy(_latestTargetMids, currentTargetMids, 3);
+                    faultQueryCounter = 0;
+                    PostFaultListQuery();
                 }
-                frameToSend = ProtocolCodec.BuildTargetCtrlFrame(_ctrlMode, currentTargets, currentTargetMids);
+                if (_priorityCommandQueue.TryDequeue(out var priorityFrame))
+                {
+                    frameToSend = priorityFrame;
+                }
+                else if (_hasInitializedTargets)
+                {
+                    short[] currentTargets = new short[5];
+                    short[] currentTargetMids = new short[3];
+                    lock (_targetsLock)
+                    {
+                        Array.Copy(_latestTargets, currentTargets, 5);
+                        Array.Copy(_latestTargetMids, currentTargetMids, 3);
+                    }
+                    frameToSend = ProtocolCodec.BuildTargetCtrlFrame(_ctrlMode, currentTargets, currentTargetMids);
+                }
             }
 
             // 3. 写入 USB 端点 (仅在有有效待发命令或已完成硬件姿态对齐时下发)
@@ -441,8 +656,8 @@ public sealed class HandCommunicationWorker : IDisposable
                 }
             }
 
-            // 4. 读取下位机定长 64 字节回包并根据功能码精准分流分发 (适当放宽超时至35ms，容忍Windows调度抖动，收到时会立即返回)
-            byte[]? readBuffer = _hidService.ReadReport(35);
+            // 4. 读取下位机定长 64 字节回包 (OTA 无待发帧时采用 5ms 敏捷轮询，避免无谓阻塞发送)
+            byte[]? readBuffer = _hidService.ReadReport(_otaModeActive && frameToSend == null ? 5 : 35);
             if (readBuffer != null && readBuffer.Length > 0)
             {
                 totalRx++;
@@ -514,6 +729,17 @@ public sealed class HandCommunicationWorker : IDisposable
                                 FaultListReceived?.Invoke(multiFault);
                             }
                             break;
+
+                        case ProtocolConstants.CmdOtaAck:
+                            if (ProtocolCodec.TryParseOtaAck(span, out var otaAck) && otaAck != null)
+                            {
+                                _otaAckQueue.Enqueue(otaAck);
+                                if (_otaAckSignal.CurrentCount < 60)
+                                {
+                                    _otaAckSignal.Release();
+                                }
+                            }
+                            break;
                     }
                 }
             }
@@ -545,12 +771,15 @@ public sealed class HandCommunicationWorker : IDisposable
                 LogMessage?.Invoke("灵巧手 USB 物理连接断开，正在自动搜索重连...");
             }
 
-            // 6. 定频节拍补偿
-            long elapsedMs = stopwatch.ElapsedMilliseconds;
-            int sleepTime = targetPeriodMs - (int)elapsedMs;
-            if (sleepTime > 0)
+            // 6. 定频节拍补偿 (OTA 模式下绕过 25ms 限频，释放 1kHz USB HID 全速吞吐)
+            if (!_otaModeActive)
             {
-                Thread.Sleep(sleepTime);
+                long elapsedMs = stopwatch.ElapsedMilliseconds;
+                int sleepTime = targetPeriodMs - (int)elapsedMs;
+                if (sleepTime > 0)
+                {
+                    Thread.Sleep(sleepTime);
+                }
             }
         }
 

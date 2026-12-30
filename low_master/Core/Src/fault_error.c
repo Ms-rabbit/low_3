@@ -114,6 +114,7 @@ Fault_Level_t FaultError_GetFaultLevel(uint16_t fault_code)
         /* 三级告警 -> WARN (P1非严重故障，按FRSAF005退回位置控制放行手部行动) */
         case FAULT_PACKET_CRC_ERR:
         case FAULT_MOTOR_TEMP_WARN:
+        case FAULT_DRIVER_CHIP_TEMP_WARN:
         case FAULT_STRAIN_OPEN_SHORT:
             return FAULT_LEVEL_WARN;
 
@@ -131,6 +132,8 @@ Fault_Level_t FaultError_GetFaultLevel(uint16_t fault_code)
         case FAULT_HALL_OPEN_CIRCUIT:
         case FAULT_MOTOR_TEMP_DERATE:
         case FAULT_MOTOR_TEMP_CUTOFF:
+        case FAULT_DRIVER_CHIP_OT_CUTOFF:
+        case FAULT_DRIVER_CHIP_FAULT:
         case FAULT_JOINT_POS_OVERLIMIT:
         case FAULT_MOTOR_STALL_OVERLOAD:
         case FAULT_OTA_ABORT_FAIL:
@@ -153,6 +156,9 @@ uint16_t FaultError_MapFaultToError(uint16_t fault_code)
         case FAULT_MOTOR_TEMP_DERATE:   return ERR_MOTOR_TEMP_OVER;
         case FAULT_MOTOR_TEMP_CUTOFF:   return ERR_MOTOR_TEMP_OVER;
         case FAULT_BUS_VOLTAGE_ABNORMAL:return ERR_ESD_SURGE_DETECT;
+        case FAULT_DRIVER_CHIP_TEMP_WARN: return ERR_MOTOR_TEMP_WARN;
+        case FAULT_DRIVER_CHIP_OT_CUTOFF: return ERR_MOTOR_DRIVER_FAULT;
+        case FAULT_DRIVER_CHIP_FAULT:     return ERR_MOTOR_DRIVER_FAULT;
         case FAULT_JOINT_POS_OVERLIMIT: return ERR_JOINT_OUT_LIMIT;
         case FAULT_MOTOR_STALL_OVERLOAD:return ERR_MOTOR_OVER_CURRENT;
         case FAULT_CALIB_CRC_INVALID:   return ERR_CALIB_DATA_INVALID;
@@ -1170,10 +1176,10 @@ void FaultError_ClearHallFaultOnZeroing(uint8_t joint_ch_id)
 
 uint8_t FaultError_CheckStrainSensors(uint32_t current_tick)
 {
-    static uint8_t s_strain_saturate_cnt_s1[3] = {0};
-    static uint8_t s_strain_saturate_cnt_s2[3] = {0};
-    static uint8_t s_strain_disconnect_cnt_s1[3] = {0};
-    static uint8_t s_strain_disconnect_cnt_s2[3] = {0};
+    static uint8_t  s_strain_saturate_cnt_s1[3] = {0};
+    static uint8_t  s_strain_saturate_cnt_s2[3] = {0};
+    static uint8_t  s_strain_disconnect_cnt_s1[3] = {0};
+    static uint8_t  s_strain_disconnect_cnt_s2[3] = {0};
     uint8_t severe_mask = 0U;
 
     for (uint8_t i = 0; i < 3U; i++) {
@@ -1247,10 +1253,11 @@ uint8_t FaultError_CheckStrainSensors(uint32_t current_tick)
                 s_strain_saturate_cnt_s2[i] = 0U;
             }
 
-            /* 硬件 DAC 补偿轨饱和或零点失衡检查 (带 200ms 防抖时间窗过滤，防止瞬态毛刺与上电瞬间误判) */
+            /* 硬件 DAC 补偿轨饱和、零点失衡或 2048 中轨假平衡检查 (注: s1/s2 为 EKF 滤波后整数，不可直接用零变化判坏，原始ADC零变化由从机 strains.c 检测) */
             uint8_t s1_dac_abnormal = 0U;
             if (g_BendNodes[i].Strain1Dac >= 4090U || (g_BendNodes[i].Strain1Dac <= 10U && g_BendNodes[i].Strain1Dac != 0U) ||
-                (g_BendNodes[i].Strain1ZeroOffset != 0U && (g_BendNodes[i].Strain1ZeroOffset <= 40U || g_BendNodes[i].Strain1ZeroOffset >= 4060U))) {
+                (g_BendNodes[i].Strain1ZeroOffset != 0U && (g_BendNodes[i].Strain1ZeroOffset <= 40U || g_BendNodes[i].Strain1ZeroOffset >= 4060U)) ||
+                (g_BendNodes[i].Strain1ZeroOffset == 2048U && abs_s1 <= 1)) {
                 s1_dac_abnormal = 1U;
             }
             if (s1_dac_abnormal) {
@@ -1264,7 +1271,8 @@ uint8_t FaultError_CheckStrainSensors(uint32_t current_tick)
 
             uint8_t s2_dac_abnormal = 0U;
             if (g_BendNodes[i].Strain2Dac >= 4090U || (g_BendNodes[i].Strain2Dac <= 10U && g_BendNodes[i].Strain2Dac != 0U) ||
-                (g_BendNodes[i].Strain2ZeroOffset != 0U && (g_BendNodes[i].Strain2ZeroOffset <= 40U || g_BendNodes[i].Strain2ZeroOffset >= 4060U))) {
+                (g_BendNodes[i].Strain2ZeroOffset != 0U && (g_BendNodes[i].Strain2ZeroOffset <= 40U || g_BendNodes[i].Strain2ZeroOffset >= 4060U)) ||
+                (g_BendNodes[i].Strain2ZeroOffset == 2048U && abs_s2 <= 1)) {
                 s2_dac_abnormal = 1U;
             }
             if (s2_dac_abnormal) {

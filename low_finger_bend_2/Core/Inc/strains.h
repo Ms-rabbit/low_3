@@ -40,6 +40,9 @@ typedef struct {
     uint8_t  fault_status;        // 当前通道故障状态 (STRAIN_FAULT_xxx 位掩码)
     uint16_t stuck_extreme_cnt;   // 极值卡死计数器 (用于断路/断线防抖)
     uint16_t saturate_cnt;        // 信号饱和计数器 (用于饱和防抖)
+    uint16_t stuck_mid_cnt;       // 2048 中轨死锁计数器 (用于断线假平衡防抖)
+    uint16_t last_raw_adc;        // 上一次采样 ADC 原值 (用于持续无变化死锁检测)
+    uint16_t stuck_flat_cnt;      // 数值持续无变化计数器 (用于传感器卡死/断线防抖)
 
     // --- 滤波器通道号 ---
     uint8_t  ch_id;           // 绑定的传感器通道号 (0~3)

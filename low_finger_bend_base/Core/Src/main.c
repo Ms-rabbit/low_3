@@ -33,6 +33,10 @@
 #include "kth7823.h"
 #include "temperature.h"
 #include "can_app.h"
+#include "ota_shared.h"
+#include "ota_flash.h"
+#include <string.h>
+extern volatile uint8_t g_fault_override_active;
 #include "tmc_contrl.h" // 包含你的控制头文件
 /* USER CODE END Includes */
 
@@ -88,7 +92,9 @@ int main(void)
 {
 
   /* USER CODE BEGIN 1 */
-
+  /* VTOR -> Finger App (0x08004000) */
+  SCB->VTOR = APP_FLASH_ADDR;
+  __enable_irq();
   /* USER CODE END 1 */
 
   /* MCU Configuration--------------------------------------------------------*/
@@ -120,6 +126,7 @@ int main(void)
   MX_TIM1_Init();
   MX_SPI2_Init();
   /* USER CODE BEGIN 2 */
+  static uint8_t s_prev_strain_fault_reported = 0U;
   // ?????????? Tick
   uint32_t tick_1ms  = HAL_GetTick();
 	uint32_t tick_2ms  = HAL_GetTick();
@@ -152,26 +159,46 @@ int main(void)
  // HAL_ADC_Start_DMA(&hadc1, (uint32_t *)adc1_buf, 1); // adc1 has no DMA configured!
   HAL_ADC_Start_DMA(&hadc2, (uint32_t *)adc2_buf,1);
 
-  HAL_Delay(50);
-	Strains_Hardware_Calibrate();
-	HAL_Delay(100); 
-	
+  /* 启动 FDCAN 通信，确保硬件自检与故障具备对外传输链路 */
+  kth7823_read_flash_offset();
+  {
+      Ota_Meta_t ota_meta;
+      if (!Ota_FingerLoadMeta(&ota_meta) || ota_meta.dev_id != CAN_DEVICE_ID || ota_meta.hw_type != HW_TYPE_FINGER_BEND) {
+          if (!Ota_FingerLoadMeta(&ota_meta)) { memset(&ota_meta, 0, sizeof(ota_meta)); }
+          ota_meta.dev_id  = CAN_DEVICE_ID;
+          ota_meta.hw_type = HW_TYPE_FINGER_BEND;
+          (void)Ota_FingerSaveMeta(&ota_meta);
+      }
+  }
+  CAN_App_Init();
+
+  /* 初始化应变片基础结构体与滤波器 */
   Strains_Init(&hstrains1);
   Strains_Init(&hstrains2);
-	/* 收集 100 个点去皮 */
-  Strains_StartTare(&hstrains1, 100);
-  Strains_StartTare(&hstrains2, 100);
-	/* ?????? (??,???? Update ?? 1ms ?????,????? 100ms) */
-	kth7823_init();
-	HAL_Delay(10);
-	g_hall_angle = kth7823_read(); // 上电第一时间完成霍尔角度初次有效读取，供外环对齐开机姿态
-	Temperature_Init();
-	TMC_Control_Init();
+
+  /* 硬件 DAC 动态乒乓补偿校准与断线/失衡自检 */
+  HAL_Delay(30);
+  Strains_Hardware_Calibrate();
+  HAL_Delay(50); 
 	
-	/* 启动 FDCAN 通信 */
-	CAN_App_Init();
+  /* 仅在通道未出现断线或校准失败时，启动去皮 (断线通道严禁去皮，防止掩盖故障) */
+  if (!(hstrains1.fault_status & (STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL))) {
+      Strains_StartTare(&hstrains1, 100);
+  }
+  if (hstrains2_connected && !(hstrains2.fault_status & (STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL))) {
+      Strains_StartTare(&hstrains2, 100);
+  }
+
+  /* 传感器与电机驱动初始化 */
+  kth7823_init();
+  CAN_Send_Version_Report();
+  HAL_Delay(10);
+  g_hall_angle = kth7823_read(); // 上电第一时间完成霍尔角度初次有效读取，供外环对齐开机姿态
+  Temperature_Init();
+  TMC_Control_Init();
+  CAN_Send_Version_Report();
 	
-	HAL_Delay(50);
+  HAL_Delay(50);
 
 	// 上电默认确保处于停机卸力状态 (DRV_EN=0, PWM_OFF, 三态完全泄力，电机保持原有物理姿态不动)
 	TMC_Set_Motor_Cmd(MOTOR_MODE_STOP, 0.0f);
@@ -193,29 +220,104 @@ int main(void)
   /* USER CODE BEGIN WHILE */
   while (1)
   {
-	  TMC_Get_Motor_State(&motor_pos, &motor_vel, &motor_tqe);
+	  if (g_ota_enter_boot_pending) {
+		  g_ota_enter_boot_pending = 0U;
+		  TMC_Set_Motor_Cmd(MOTOR_MODE_STOP, 0.0f);
+		  TMC_Motor_Execute_1ms();
+		  HAL_GPIO_WritePin(DRV_EN_GPIO_Port, DRV_EN_Pin, GPIO_PIN_RESET);
+		  *(volatile uint32_t *)OTA_SRAM_ID_ADDR   = OTA_SRAM_ID_MAGIC | ((uint32_t)HW_TYPE_FINGER_BEND << 8U) | (uint32_t)CAN_DEVICE_ID;
+		  *(volatile uint32_t *)OTA_SRAM_FLAG_ADDR = OTA_SRAM_BOOT_MAGIC;
+		  __DSB();
+		  NVIC_SystemReset();
+	  }
+	  /* 主循环安全处理标零、参数零偏同步与 Flash 固化（严禁在 FDCAN Priority 0 中断内擦写 Flash） */
+	  if (g_zero_calib_pending)
+	  {
+		  g_zero_calib_pending = 0U;
+		  uint8_t calib_ok = kth7823_apply_zero_calib();
+		  TMC_Zeroing_Execute_Now();
+		  if (calib_ok && g_hall_fault_status == HALL_FAULT_NONE) {
+			  CAN_Send_Fault_Code(0x0000U, 0U, 0U);
+			  CAN_Send_Error_Code(0x0000U, 0U, 0U);
+		  }
+		  CAN_Send_Version_Report();
+		  CAN_Send_Sensor_FB();
+		  CAN_Send_Motor_State_FB();
+	  }
+	  if (g_offset_sync_pending)
+	  {
+		  g_offset_sync_pending = 0U;
+		  kth7823_raw_to_angle(g_hall_angle);
+		  TMC_OuterLoop_ResetState(g_hall_angle_deg);
+	  }
+	  if (g_flash_save_pending)
+	  {
+		  g_flash_save_pending = 0U;
+		  (void)kth7823_save_zero_to_flash(g_kth7823_offset);
+		  CAN_Send_Version_Report();
+	  }
+	  if (g_phi_e_calib_pending)
+	  {
+		  g_phi_e_calib_pending = 0U;
+		  TMC_Set_Motor_Cmd(MOTOR_MODE_STOP, 0.0f);
+		  TMC_Motor_Execute_1ms();
+		  (void)TMC_AutoCalib_PhiE_Offset();
+		  if (g_phi_e_calib_done == 1U) {
+			  (void)kth7823_save_phi_e_to_flash(g_calibrated_phi_e_offset, g_calibrated_spienc_invert);
+		  }
+		  CAN_Send_Version_Report();
+	  }
+	  if (g_phi_e_manual_pending)
+	  {
+		  g_phi_e_manual_pending = 0U;
+		  TMC_Set_Motor_Cmd(MOTOR_MODE_STOP, 0.0f);
+		  TMC_Motor_Execute_1ms();
+		  TMC_Apply_PhiE_Offset(g_phi_e_manual_val);
+		  (void)kth7823_save_phi_e_to_flash(g_calibrated_phi_e_offset, g_calibrated_spienc_invert);
+		  CAN_Send_Version_Report();
+	  }
+	  if (g_tmc_reinit_pending)
+	  {
+		  g_tmc_reinit_pending = 0U;
+		  TMC_Control_Init();
+		  TMC_Set_Motor_Cmd(MOTOR_MODE_STOP, 0.0f);
+		  TMC_Motor_Execute_1ms();
+		  CAN_Send_Version_Report();
+	  }
+
 		uint32_t current_tick = HAL_GetTick();
 		if (current_tick - tick_1ms >= 1)
 		{
 			  tick_1ms = current_tick;
 		      Strains_Process(); // 集中处理应变片更新
 			  
-			  /* BR-GL-065 / 3.12: 检测到应变片断路/饱和/异常时，瞬时主动上报对应故障码与错误码 */
-			  if (g_strain_fault_status != STRAIN_FAULT_NONE)
+			  /* BR-GL-065 / 3.12: 检测到应变片断路/饱和/异常时，瞬时主动上报对应故障码与错误码 (以主应变片 S1 为准) */
+			  if ((g_strain_fault_status & (STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL | STRAIN_FAULT_SATURATE)) != 0U)
 			  {
 			      if (g_strain_fault_just_triggered)
 			      {
 			          g_strain_fault_just_triggered = 0U;
-			          if (g_strain_fault_status & (STRAIN_FAULT_OPEN_CIRCUIT | (STRAIN_FAULT_OPEN_CIRCUIT << 4) |
-			                                       STRAIN_FAULT_CALIB_FAIL   | (STRAIN_FAULT_CALIB_FAIL << 4)))
+			          if (g_strain_fault_status & (STRAIN_FAULT_OPEN_CIRCUIT | STRAIN_FAULT_CALIB_FAIL))
 			          {
-			              CAN_Send_Fault_Code(0x0103U, 3U, g_strain_fault_status); /* 0x0103 应变片力传感断路/短路 [FATAL/P0] */
+			              s_prev_strain_fault_reported = 1U;
+			              CAN_Send_Fault_Code(0x0103U, 1U, g_strain_fault_status); /* 0x0103 应变片力传感断路/短路 [FATAL/P0] */
 			              CAN_Send_Error_Code(0x0402U, 2U, g_strain_fault_status); /* 0x0402 ERR_STRAIN_DISCONNECT [FAULT] */
 			          }
-			          else if (g_strain_fault_status & (STRAIN_FAULT_SATURATE | (STRAIN_FAULT_SATURATE << 4)))
+			          else if (g_strain_fault_status & STRAIN_FAULT_SATURATE)
 			          {
+			              s_prev_strain_fault_reported = 1U;
 			              CAN_Send_Error_Code(0x0403U, 1U, g_strain_fault_status); /* 0x0403 ERR_STRAIN_SATURATE [WARN] */
 			          }
+			      }
+			  }
+			  else
+			  {
+			      /* 故障自愈恢复联动：若先前上报过故障，恢复正常后主动发送 0x0000 解除主控锁定 */
+			      if (s_prev_strain_fault_reported)
+			      {
+			          s_prev_strain_fault_reported = 0U;
+			          CAN_Send_Fault_Code(0x0000U, 0U, 0U);
+			          CAN_Send_Error_Code(0x0000U, 0U, 0U);
 			      }
 			  }
 
@@ -229,6 +331,16 @@ int main(void)
 		{
 			  tick_2ms = current_tick;
 		      g_hall_angle = kth7823_read();
+		      /* BR-GL-063: 检测到霍尔断线/无反馈/数据异常时，瞬时主动上报对应故障码 */
+		      if (g_hall_fault_status != HALL_FAULT_NONE)
+		      {
+		          if (g_hall_fault_just_triggered)
+		          {
+		              g_hall_fault_just_triggered = 0U;
+		              CAN_Send_Fault_Code(0x0101U, 3U, g_hall_fault_status); /* 0x0101 单轴霍尔传感器断路 [FATAL/P0] */
+		              CAN_Send_Error_Code(0x0401U, 2U, g_hall_fault_status); /* 0x0401 ERR_HALL_DISCONNECT [FAULT] */
+		          }
+		      }
 				      /* 2ms 周期执行关节末端全闭环控制 (基于 KTH7823 霍尔磁编码实际角度，驱动 TMC6460 速度环) */
 		      TMC_OuterLoop_Process(g_hall_angle_deg, current_tick);
 		}
@@ -244,9 +356,10 @@ int main(void)
 		{
 			  tick_10ms = current_tick;
 			  
-//			  /* 每 10ms 向主机发送一次传感器和电机状态反馈 */
+			  /* 每 10ms 向主机发送一次传感器和电机状态反馈 (CAN_Send_Motor_State_FB 内部安全读取电机状态) */
 			  CAN_Send_Sensor_FB();
 			  CAN_Send_Motor_State_FB();
+
 		}
 		
 		if (current_tick - tick_20ms >= 20)
@@ -258,11 +371,51 @@ int main(void)
 		if (current_tick - tick_50ms >= 50)
 		{
 			  tick_50ms = current_tick;
-			  /* BR-GL-065: 应变片断路严重故障持续期间周期推送故障码报文 (0x0103) */
-			  if (g_strain_fault_status & (STRAIN_FAULT_OPEN_CIRCUIT | (STRAIN_FAULT_OPEN_CIRCUIT << 4) |
-			                               STRAIN_FAULT_CALIB_FAIL   | (STRAIN_FAULT_CALIB_FAIL << 4)))
+			  /* FDCAN Bus-Off 自动恢复：防止上电时序不同步或总线干扰进入 Bus-Off 锁死必须按硬件复位键 */
 			  {
-			      CAN_Send_Fault_Code(0x0103U, 3U, g_strain_fault_status);
+			      FDCAN_ProtocolStatusTypeDef psr;
+			      if (HAL_FDCAN_GetProtocolStatus(&hfdcan1, &psr) == HAL_OK && psr.BusOff) {
+			          CLEAR_BIT(hfdcan1.Instance->CCCR, FDCAN_CCCR_INIT);
+			      }
+			  }
+			  /* 50ms 分时轮询 TMC6460 片内结温、STATUS_FLAGS、CHIP.EVENTS 与静默失控诊断 */
+			  TMC_Poll_Diag_50ms();
+			  {
+			      static uint8_t s_prev_tmc_fault_reported = 0U;
+			      static uint8_t s_tmc_report_div = 0U;
+			      uint8_t diag = g_tmc_diag_flags;
+			      uint8_t ot_cut = (diag & (TMC_DIAG_CHIP_TEMP_SOFT_CUT | TMC_DIAG_CHIP_HW_OVERTEMP)) != 0U;
+			      uint8_t drv_flt = (diag & (TMC_DIAG_UNEXPECTED_DISABLE | TMC_DIAG_SHORT_OR_UV_FAULT | TMC_DIAG_DRIVER_STATE_FAULT)) != 0U;
+			      uint8_t ot_warn = (diag & TMC_DIAG_CHIP_TEMP_WARN) != 0U;
+			      if (ot_cut || drv_flt || ot_warn) {
+			          if (!s_prev_tmc_fault_reported || (++s_tmc_report_div >= 10U)) {
+			              s_tmc_report_div = 0U;
+			              s_prev_tmc_fault_reported = 1U;
+			              if (ot_cut) {
+			                  CAN_Send_Fault_Code(0x0306U, 3U, diag); /* TMC6460 过温关断/软切断 */
+			                  CAN_Send_Error_Code(0x0304U, 3U, diag); /* ERR_MOTOR_DRIVER_FAULT */
+			              } else if (drv_flt) {
+			                  CAN_Send_Fault_Code(0x0307U, 3U, diag); /* TMC6460 异常失能/短路/欠压/无电流静默失控 */
+			                  CAN_Send_Error_Code(0x0304U, 3U, diag); /* ERR_MOTOR_DRIVER_FAULT */
+			              } else {
+			                  CAN_Send_Fault_Code(0x0305U, 1U, diag); /* TMC6460 高温预警 (>=130℃) */
+			              }
+			          }
+			      } else if (s_prev_tmc_fault_reported) {
+			          s_prev_tmc_fault_reported = 0U;
+			          s_tmc_report_div = 0U;
+			      }
+			  }
+			  /* BR-GL-063: 故障持续期间周期推送故障码报文 (0x0101) */
+			  if (g_hall_fault_status != HALL_FAULT_NONE)
+			  {
+			      CAN_Send_Fault_Code(0x0101U, 3U, g_hall_fault_status);
+			  }
+			  /* BR-GL-065: 主应变片 S1 断路严重故障持续期间周期推送故障码报文 (0x0103) */
+			  if (!g_fault_override_active && (g_strain_fault_status & STRAIN_FAULT_OPEN_CIRCUIT))
+			  {
+			      s_prev_strain_fault_reported = 1U;
+			      CAN_Send_Fault_Code(0x0103U, 1U, g_strain_fault_status);
 			  }
 		}
 

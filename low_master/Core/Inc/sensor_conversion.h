@@ -30,17 +30,17 @@ extern "C" {
  * 放大器 3 (OPAMP3) -> ADC1_IN12 (PB1) -> Strain 1 (指尖)
  * 放大器 2 (OPAMP2) -> ADC2_IN3  (PA6) -> Strain 2 (指中)
  * ============================================================ */
-/* 指中 (Strain 1 - 对应放大器 3 / ADC1): 受压时 ADC 变小，偏差为负 */
-#define STRAIN1_MID_BASELINE_ADC        2069.33f    /* 0N 基准 ADC 均值 */
-#define STRAIN1_MID_K_GAIN             -0.073214f   /* 转换增益系数 k (负数，受压ADC减小时产生正向力) */
+/* 指中 (Strain 1 - 对应放大器 3 / ADC1): 实机受压时 ADC 变小，偏差为负 (新标定幅值 0.056435) */
+#define STRAIN1_MID_BASELINE_ADC        2059.23f    /* 0N 基准 ADC 均值 (静置30s实测) */
+#define STRAIN1_MID_K_GAIN             -0.057908f   /* 转换增益系数 k (剔除异常并去零漂后拟合 |k|=0.057908) */
 #define STRAIN1_MID_B_OFFSET            0.0f        /* 零点偏置 b (N) */
-#define STRAIN1_MID_SCALE_N_PER_CT      0.073214f   /* 比例绝对值系数 (|k|) */
+#define STRAIN1_MID_SCALE_N_PER_CT      0.057908f   /* 比例绝对值系数 (|k|) */
 
-/* 指尖 (Strain 2 - 对应放大器 2 / ADC2): 受压时 ADC 变大，偏差为正 */
-#define STRAIN2_TIP_BASELINE_ADC        2072.27f    /* 0N 基准 ADC 均值 */
-#define STRAIN2_TIP_K_GAIN              0.067127f   /* 转换增益系数 k (正数，受压ADC增大时产生正向力) */
+/* 指尖 (Strain 2 - 对应放大器 2 / ADC2): 新标定(starins2_value(1)(1)), 剔除异常并去零漂后拟合 |k|=0.107800 */
+#define STRAIN2_TIP_BASELINE_ADC        1968.33f    /* 0N 基准 ADC 均值 (静置30秒实测) */
+#define STRAIN2_TIP_K_GAIN             -0.107800f   /* 转换增益系数 k (R²=0.9951, RMSE=0.26N) */
 #define STRAIN2_TIP_B_OFFSET            0.0f        /* 零点偏置 b (N) */
-#define STRAIN2_TIP_SCALE_N_PER_CT      0.067127f   /* 比例绝对值系数 (|k|) */
+#define STRAIN2_TIP_SCALE_N_PER_CT      0.107800f   /* 比例绝对值系数 (|k|) */
 
 /* 别名兼容映射 */
 #define STRAIN1_TIP_BASELINE_ADC        STRAIN1_MID_BASELINE_ADC
@@ -53,7 +53,7 @@ extern "C" {
 #define STRAIN2_MID_B_OFFSET            STRAIN2_TIP_B_OFFSET
 #define STRAIN2_MID_SCALE_N_PER_CT      STRAIN2_TIP_SCALE_N_PER_CT
 
-#define STRAIN_SCALE_N_PER_COUNT        0.067127f   /* 默认基准比例系数 (以指尖为基准，1 count ≈ 67.13 mN) */
+#define STRAIN_SCALE_N_PER_COUNT        0.107800f   /* 默认基准比例系数 (剔除异常后指尖 1 count ≈ 107.80 mN) */
 #define STRAIN_FORCE_DEADBAND_N         0.15f       /* 软死区基准门限 (N) */
 
 /* ============================================================
@@ -88,6 +88,18 @@ void SensorConv_UpdateConfig(void);
  * @brief  初始化数据转换与滤波上下文
  */
 void SensorConv_Init(void);
+
+/**
+ * @brief  标零时立即复位弯曲关节 KTH7823 EMA 滤波状态，防止标零前大偏移角残留
+ * @param  bend_idx: 0~2 对应 J1~J3；>=3 时复位全部 3 路
+ */
+void SensorConv_ResetBendFilter(uint8_t bend_idx);
+
+/**
+ * @brief  标零时立即复位侧摆关节霍尔滤波状态
+ * @param  wave_idx: 0~1 对应 J4~J5；>=2 时复位全部 2 路
+ */
+void SensorConv_ResetWaveFilter(uint8_t wave_idx);
 
 /**
  * @brief  TMC6460 电机 32 位原始脉冲转物理实际关节角度 (用于正常电机闭环位置控制)

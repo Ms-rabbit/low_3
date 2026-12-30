@@ -27,6 +27,7 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "can_app.h"
+#include "ota_shared.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -70,7 +71,8 @@ int main(void)
 {
 
   /* USER CODE BEGIN 1 */
-
+  /* 重定位中断向量表至 App 分区起始地址 (0x08008000) */
+  SCB->VTOR = APP_FLASH_ADDR;
   /* USER CODE END 1 */
 
   /* MCU Configuration--------------------------------------------------------*/

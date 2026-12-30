@@ -21,32 +21,57 @@ public static class FingerKinematics
     public const double PlatformContactDeg = 20.0; // 红色平台硬限位碰撞接触角
 
     /// <summary>
-    /// 连杆机构非线性标定模型 (四连杆机构三角几何传动非线性与角加速度校准)
-    /// 解决实物手指在第二阶段中后段弯曲比线性模型更深的问题：
-    /// Mid(rem) = 7.0 + MidA1 * rem + MidA2 * rem^2
-    /// Tip(rem) = 4.0 + TipB1 * rem + TipB2 * rem^2
-    /// 解析导数:
+    /// 连杆机构非线性标定模型 (直接基于 3f-URDF 四连杆闭环几何：驱动曲柄 B0涡轮配合件-1 转角 rem -> 中节/指尖转角)
+    /// 下位机第二阶段按 40:1 驱动曲柄转角 rem (0° ~ 70°)，URDF 四连杆放大比约 1.77x：
+    /// Mid(rem) = clamp(7.0 + MidA1 * rem + MidA2 * rem^2, 7.0, MaxMidDeg)
+    /// Tip(rem) = clamp(4.0 + TipB1 * rem + TipB2 * rem^2, 4.0, MaxTipDeg)
+    /// 解析导数 (未触碰 URDF 90° 限位前):
     /// dMid/dRem = MidA1 + 2 * MidA2 * rem
     /// dTip/dRem = TipB1 + 2 * TipB2 * rem
     /// </summary>
     public static class LinkageCalibration
     {
-        // 默认基于实物手四连杆机构实测与 CAD 提取特性校准：
-        // 满行程 rem = 70° (电机 -110°) 时：Mid 卷曲达 ~88.0° (原线性 73.5°)，Tip 卷曲达 ~74.0° (原线性 53.0°)
-        public static double MidA1 = 0.95;
-        public static double MidA2 = 0.00296; // 二次加速度项
+        // 直接从 3f-URDF (linkage_solver.py GRID_LEFT: Δlr13 -> mid/tip) 拟合得到：
+        // rem = 11.2° (-51.2°) -> Mid = 24.3°, Tip = 16.8°
+        // rem = 38.5° (-78.5°) -> Mid = 73.2°, Tip = 52.8°
+        // rem = 46.6° (-86.6°) -> Mid = 89.5°, Tip = 64.8° (与实物 6 组照片及 URDF 90° 限位一致)
+        public static double MidA1 = 1.4735;
+        public static double MidA2 = 0.00639;
 
-        public static double TipB1 = 0.70;
-        public static double TipB2 = 0.00428; // 二次加速度项
+        public static double TipB1 = 1.0857;
+        public static double TipB2 = 0.00471;
+
+        // URDF L.mid joint / L.tip joint 机械上限 (1.5708 rad = 90.0°)
+        public static double MaxMidDeg = 90.0;
+        public static double MaxTipDeg = 90.0;
 
         public static void EvalStage2Nonlinear(double remDeg, out double midDeg, out double tipDeg, out double dMid_dRem, out double dTip_dRem)
         {
             double rem = Math.Clamp(remDeg, 0.0, 70.0);
-            midDeg = 7.0 + (MidA1 * rem) + (MidA2 * rem * rem);
-            tipDeg = 4.0 + (TipB1 * rem) + (TipB2 * rem * rem);
+            double rawMid = 7.0 + (MidA1 * rem) + (MidA2 * rem * rem);
+            double rawTip = 4.0 + (TipB1 * rem) + (TipB2 * rem * rem);
 
-            dMid_dRem = MidA1 + (2.0 * MidA2 * rem);
-            dTip_dRem = TipB1 + (2.0 * TipB2 * rem);
+            if (rawMid >= MaxMidDeg)
+            {
+                midDeg = MaxMidDeg;
+                dMid_dRem = 0.0;
+            }
+            else
+            {
+                midDeg = rawMid;
+                dMid_dRem = MidA1 + (2.0 * MidA2 * rem);
+            }
+
+            if (rawTip >= MaxTipDeg)
+            {
+                tipDeg = MaxTipDeg;
+                dTip_dRem = 0.0;
+            }
+            else
+            {
+                tipDeg = rawTip;
+                dTip_dRem = TipB1 + (2.0 * TipB2 * rem);
+            }
         }
     }
 

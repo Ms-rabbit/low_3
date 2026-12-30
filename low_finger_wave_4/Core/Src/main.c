@@ -30,6 +30,9 @@
 #include "temperature.h"
 #include "hall.h"
 #include "can_app.h"
+#include "ota_shared.h"
+#include "ota_flash.h"
+#include <string.h>
 #include "motor.h"
 /* USER CODE END Includes */
 
@@ -85,7 +88,9 @@ int main(void)
 {
 
   /* USER CODE BEGIN 1 */
-
+  /* VTOR -> Finger App (0x08004000) */
+  SCB->VTOR = APP_FLASH_ADDR;
+  __enable_irq();
   /* USER CODE END 1 */
 
   /* MCU Configuration--------------------------------------------------------*/
@@ -122,6 +127,15 @@ int main(void)
 	hall_init();
   
   // 启动 FDCAN 通信
+  {
+      Ota_Meta_t ota_meta;
+      if (!Ota_FingerLoadMeta(&ota_meta) || ota_meta.dev_id != CAN_DEVICE_ID || ota_meta.hw_type != HW_TYPE_FINGER_WAVE) {
+          if (!Ota_FingerLoadMeta(&ota_meta)) { memset(&ota_meta, 0, sizeof(ota_meta)); }
+          ota_meta.dev_id  = CAN_DEVICE_ID;
+          ota_meta.hw_type = HW_TYPE_FINGER_WAVE;
+          (void)Ota_FingerSaveMeta(&ota_meta);
+      }
+  }
   CAN_App_Init();
   HAL_Delay(20);
   CAN_Send_Version_Report();
@@ -169,7 +183,15 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-		g_main_loop_cnt++; // 主循环心跳累加
+		g_main_loop_cnt++;
+		if (g_ota_enter_boot_pending) {
+			g_ota_enter_boot_pending = 0U;
+			motor_disable();
+			*(volatile uint32_t *)OTA_SRAM_ID_ADDR   = OTA_SRAM_ID_MAGIC | ((uint32_t)HW_TYPE_FINGER_WAVE << 8U) | (uint32_t)CAN_DEVICE_ID;
+			*(volatile uint32_t *)OTA_SRAM_FLAG_ADDR = OTA_SRAM_BOOT_MAGIC;
+			__DSB();
+			NVIC_SystemReset();
+		} // 主循环心跳累加
 		uint32_t current_tick = HAL_GetTick();
 
       /* ==================== 异步绝对零位标定处理 ==================== */

@@ -48,6 +48,7 @@ typedef struct {
 extern NodeVersionInfo_t g_node_version_table[6];
 extern volatile uint8_t g_version_push_pending_mask;
 extern volatile uint8_t g_strain_calib_push_pending_mask;
+extern volatile uint8_t g_tmc_event_push_pending_mask;
 
 void CAN_SendVersionQuery(uint8_t target_node);
 void CAN_SendStrainTare(uint8_t target_node);
@@ -121,6 +122,12 @@ typedef struct {
     uint16_t Strain2ZeroOffset;
     uint16_t Strain1Dac;
     uint16_t Strain2Dac;
+
+    // --- 新增: TMC6460 片内结温、诊断位掩码、CHIP.EVENTS 快照与静默失控标志 ---
+    uint8_t  TmcChipTemp;
+    uint8_t  TmcDiagFlags;
+    uint32_t TmcChipEvents;
+    uint8_t  TmcSilentStall;
 } BendNode_t;
 
 // 节点数组

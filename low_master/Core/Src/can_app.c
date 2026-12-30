@@ -3,6 +3,8 @@
 #include "main.h"
 
 #include "protocol.h"
+#include "ota_master_gw.h"
+#include "ota_flash.h"
 #define FDCAN_TX_WAIT_TIMEOUT 4000U
 
 extern uint16_t g_hall_zero_offset[5];
@@ -13,6 +15,10 @@ BendNode_t g_BendNodes[MAX_BEND_NODES];
 NodeVersionInfo_t g_node_version_table[6] = {0};
 volatile uint8_t g_version_push_pending_mask = 0;
 volatile uint8_t g_strain_calib_push_pending_mask = 0;
+volatile uint8_t g_tmc_event_push_pending_mask = 0;
+uint16_t g_phi_e_offset[3] = {0, 0, 0};
+uint8_t  g_phi_e_calib_status[3] = {0, 0, 0};
+volatile uint8_t g_phi_e_push_pending_mask = 0;
 
 // 主机端 CAN 滤波器配置和启动
 void CAN_App_Host_Init(void)
@@ -76,6 +82,13 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
             {
                 uint32_t id = RxHeader.Identifier;
                 
+                // 优先分流 Bit 6 UPGRADE == 1 的从节点 Bootloader 应答报文，避免与常规业务码串扰
+                if (GET_UPGRADE(id) != 0)
+                {
+                    Ota_MasterOnCanRx(id, RxData, Ota_FdcanDlcToBytes(RxHeader.DataLength));
+                    continue;
+                }
+
                 // 提取报文的各个位域
                 uint8_t dir = GET_DIR(id);
                 uint8_t msg_type = GET_MSG_TYPE(id);
@@ -100,6 +113,14 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
                         /* 提取从机 Flash 中固化的真实物理零位 */
                         uint16_t real_offset = (uint16_t)RxData[42] | ((uint16_t)RxData[43] << 8);
                         g_hall_zero_offset[node_id - 1] = real_offset;
+
+                        /* 提取弯曲指从机当前电角度零偏 PHI_E_OFFSET 与标定状态 (Byte 44..46) */
+                        if (node_id >= 1 && node_id <= 3) {
+                            uint16_t phi_e = (uint16_t)RxData[44] | ((uint16_t)RxData[45] << 8);
+                            g_phi_e_offset[node_id - 1] = phi_e;
+                            g_phi_e_calib_status[node_id - 1] = RxData[46];
+                            g_phi_e_push_pending_mask |= (uint8_t)(1U << (node_id - 1));
+                        }
 
                         /* 关键修复：主动向上位机推送最新的真实版本与 UID */
                         g_version_push_pending_mask |= (1U << node_id);
@@ -162,28 +183,61 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
                                 g_BendNodes[idx].Stage    = RxData[22];
                                 g_BendNodes[idx].MidAngle = (float)RxData[23] * 0.5f;
                                 
-                                // 提取应变片上电/去皮 100 次采样基准 ADC 值与 DAC 拉低补偿值
+                                // 提取应变片上电/去皮 100 次采样基准 ADC 值与 DAC 拉低补偿值 (节流防开路 DAC 震荡刷屏)
+                                static uint32_t s_last_strain_push_tick[6] = {0};
+                                uint32_t now_st_tick = HAL_GetTick();
                                 uint16_t z1 = (uint16_t)RxData[1] | ((uint16_t)RxData[2] << 8);
                                 uint16_t z2 = (uint16_t)RxData[3] | ((uint16_t)RxData[4] << 8);
                                 uint16_t d1 = (uint16_t)RxData[5] | ((uint16_t)RxData[6] << 8);
                                 uint16_t d2 = (uint16_t)RxData[19] | ((uint16_t)RxData[20] << 8);
                                 if (z1 != 0 || d1 != 0) {
+                                    uint8_t ch1 = (uint8_t)(idx * 2);
                                     if (z1 != g_BendNodes[idx].Strain1ZeroOffset || d1 != g_BendNodes[idx].Strain1Dac) {
                                         g_BendNodes[idx].Strain1ZeroOffset = z1;
                                         g_BendNodes[idx].Strain1Dac        = d1;
-                                        g_strain_calib_push_pending_mask  |= (uint8_t)(1U << (idx * 2));
+                                        if (s_last_strain_push_tick[ch1] == 0U || (now_st_tick - s_last_strain_push_tick[ch1]) >= 5000U) {
+                                            s_last_strain_push_tick[ch1] = (now_st_tick != 0U) ? now_st_tick : 1U;
+                                            g_strain_calib_push_pending_mask |= (uint8_t)(1U << ch1);
+                                        }
                                     }
                                 }
                                 if (z2 != 0 || d2 != 0) {
+                                    uint8_t ch2 = (uint8_t)(idx * 2 + 1);
                                     if (z2 != g_BendNodes[idx].Strain2ZeroOffset || d2 != g_BendNodes[idx].Strain2Dac) {
                                         g_BendNodes[idx].Strain2ZeroOffset = z2;
                                         g_BendNodes[idx].Strain2Dac        = d2;
-                                        g_strain_calib_push_pending_mask  |= (uint8_t)(1U << (idx * 2 + 1));
+                                        if (s_last_strain_push_tick[ch2] == 0U || (now_st_tick - s_last_strain_push_tick[ch2]) >= 5000U) {
+                                            s_last_strain_push_tick[ch2] = (now_st_tick != 0U) ? now_st_tick : 1U;
+                                            g_strain_calib_push_pending_mask |= (uint8_t)(1U << ch2);
+                                        }
                                     }
                                 }
 
                                 // 提取故障码
                                 g_BendNodes[idx].MotorFault = RxData[21];
+
+                                // 解析 32 字节 CAN-FD 扩展载荷中的 TMC6460 芯片结温、诊断位与 CHIP.EVENTS 快照
+                                if (RxHeader.DataLength >= FDCAN_DLC_BYTES_32) {
+                                    uint8_t prev_diag = g_BendNodes[idx].TmcDiagFlags;
+                                    uint32_t prev_ev  = g_BendNodes[idx].TmcChipEvents;
+                                    uint8_t new_temp  = RxData[24];
+                                    uint8_t new_diag  = RxData[25];
+                                    uint32_t new_ev   = 0U;
+                                    memcpy(&new_ev, &RxData[26], 4);
+                                    g_BendNodes[idx].TmcChipTemp    = new_temp;
+                                    g_BendNodes[idx].TmcDiagFlags   = new_diag;
+                                    g_BendNodes[idx].TmcChipEvents  = new_ev;
+                                    g_BendNodes[idx].TmcSilentStall = RxData[30];
+                                    /* 仅在真实故障诊断位上升沿，或 CHIP.EVENTS 真实故障位掩码 (0x20003470) 自身发生变化时才推送快照，
+                                     * 避免正常 STATUS_FLAGS 状态位 (如 Bit15) 翻转叠加残留历史事件导致刷屏 */
+                                    const uint32_t fault_ev_mask = 0x20003470U;
+                                    uint32_t new_fault_ev  = new_ev  & fault_ev_mask;
+                                    uint32_t prev_fault_ev = prev_ev & fault_ev_mask;
+                                    if (((new_diag & ~prev_diag) & 0x7CU) != 0U ||
+                                        (new_fault_ev != prev_fault_ev && new_fault_ev != 0U)) {
+                                        g_tmc_event_push_pending_mask |= (uint8_t)(1U << idx);
+                                    }
+                                }
                                 
                                 // 更新电机状态包的看门狗滴答
                                 g_BendNodes[idx].LastMotorUpdateTick = HAL_GetTick();

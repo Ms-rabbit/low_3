@@ -21,8 +21,9 @@
 #define MSG_TYPE_MOTOR_CTRL    1  // 控制电机转速
 #define MSG_TYPE_SENSOR_FB     2  // 反馈传感器状态
 #define MSG_TYPE_ZEROING       3  // 独立置零指令
-#define MSG_TYPE_FAULT_CODE    4  // 故障码上报 (0x0101 霍尔断路, 0x0103 应变片断路等)
-#define MSG_TYPE_ERROR_CODE    5  // 全局错误码上报 (0x0401 霍尔断线, 0x0402 应变片断线等)
+#define MSG_TYPE_FAULT_CODE    4  // 故障码上报 (0x0101 霍尔断路等, 对应 3.14)
+#define MSG_TYPE_ERROR_CODE    5  // 全局错误码上报 (0x0401 霍尔断线等, 对应 3.12)
+#define MSG_TYPE_VERSION_PARAM 6  // 版本信息查询与参数配置同步
 
 /* 组装 CAN ID 宏 */
 #define MAKE_CAN_ID(dir, msg_type, upgrade, query, dev_id) \
@@ -33,10 +34,20 @@
      ((dev_id) << CAN_ID_DEV_ID_SHIFT))
 
 /* API 接口 */
+extern volatile uint8_t g_fault_override_active;
+extern volatile uint8_t g_ota_enter_boot_pending;
+extern volatile uint8_t g_zero_calib_pending;
+extern volatile uint8_t g_flash_save_pending;
+extern volatile uint8_t g_offset_sync_pending;
+extern volatile uint8_t g_phi_e_calib_pending;
+extern volatile uint8_t g_phi_e_manual_pending;
+extern volatile uint16_t g_phi_e_manual_val;
+
 void CAN_App_Init(void);
 void CAN_Send_Sensor_FB(void);
 void CAN_Send_Motor_State_FB(void);
 void CAN_Send_Fault_Code(uint16_t fault_code, uint8_t fault_level, uint8_t sub_reason);
 void CAN_Send_Error_Code(uint16_t error_code, uint8_t fault_level, uint8_t sub_reason);
+void CAN_Send_Version_Report(void);
 
 #endif /* _CAN_APP_H_ */

@@ -69,11 +69,11 @@ void motor_set_dir(uint8_t dir)
 {
     if (dir)
     {
-        HAL_GPIO_WritePin(MOTOR_DIR_GPIO_Port, MOTOR_DIR_Pin, GPIO_PIN_RESET);
+        HAL_GPIO_WritePin(MOTOR_DIR_GPIO_Port, MOTOR_DIR_Pin, GPIO_PIN_SET);
     }
     else
     {
-        HAL_GPIO_WritePin(MOTOR_DIR_GPIO_Port, MOTOR_DIR_Pin, GPIO_PIN_SET);
+        HAL_GPIO_WritePin(MOTOR_DIR_GPIO_Port, MOTOR_DIR_Pin, GPIO_PIN_RESET);
     }
 }
 
@@ -352,7 +352,7 @@ void motor_can_ctrl_handler(void)
     // 0. 无论任何模式，优先计算当前相对角度(度)，归一化至 [-180.0°, 180.0°]
     float m_angle = (float)hall_angle / 65536.0f * 360.0f;
     float offset_angle = (float)hall_offset / 65536.0f * 360.0f;
-    motor_current_angle = offset_angle - m_angle;
+    motor_current_angle = m_angle - offset_angle;
     if (motor_current_angle > 180.0f) {
         motor_current_angle -= 360.0f;
     } else if (motor_current_angle < -180.0f) {

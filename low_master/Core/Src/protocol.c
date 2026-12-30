@@ -5,6 +5,8 @@
 #include "flash_storage.h"
 #include "sensor_conversion.h"
 #include "can_app.h"
+#include "ota_master_gw.h"
+#include "ota_flash.h"
 /* ============================================================
  * 方向 A 双缓冲：USB中断写，主循环读
  * 保护内容：target_val[5]、ctrl_mode、sys_ctrl（非原子的多字节写）
@@ -43,6 +45,7 @@ volatile uint8_t g_target_out_of_range_err = 0;
 volatile uint8_t g_estop_active = 0;
 volatile uint8_t g_estop_mode = STOP_MODE_SMOOTH;
 volatile uint8_t g_fault_override_mask = 0; /* 故障码屏蔽与单指调试模式掩码 */
+volatile uint8_t g_motor_internal_mode_mask = 0; /* 电机内编辅助标零/调试模式掩码 (Bit0~2: J1~J3) */
 extern volatile uint8_t g_joint_enable[5];
 
 /* 全局力控参数与微力感知配置 (FR-FC-006 / FR-FC-007) */
@@ -148,6 +151,7 @@ void Protocol_Init(void)
     g_estop_active       = 0;
     g_estop_mode         = STOP_MODE_SMOOTH;
     g_fault_override_mask = 0;
+    g_motor_internal_mode_mask = 0;
 
     FaultError_Init();
 }
@@ -246,8 +250,9 @@ void Protocol_SendStatusFeedback(void)
 
     // 附加上行双阶段数据 (满 64 字节 HID 帧: 4B Header + 57B Ack_Status_Payload_t + 1B stage_mask + 2B CRC = 64B)
     header->length = sizeof(Ack_Status_Payload_t) + 1; // 57 + 1 = 58 字节
-    uint8_t stage_mask = (fb->stage[0] & 1) | ((fb->stage[1] & 1) << 1) | ((fb->stage[2] & 1) << 2);
-    // 载荷末尾 Byte 57 存放 stage_mask (Bit 0..2 对应 J1..J3 控制阶段: 0=基节闭环, 1=指中蜷缩)
+    // Byte 57: Bit 0..2 = J1..J3 控制阶段(0=基节闭环, 1=指中蜷缩); Bit 3..5 = J1..J3 位置控制电流锁存; Bit 6 = 扩展有效标志
+    uint8_t stage_mask = (fb->stage[0] & 1U) | ((fb->stage[1] & 1U) << 1) | ((fb->stage[2] & 1U) << 2)
+                       | (((fb->current_latch_mask & 0x07U) << 3) | 0x40U);
     tx_buf[sizeof(Protocol_Header_t) + sizeof(Ack_Status_Payload_t)] = stage_mask;
 
     tx_len = sizeof(Protocol_Header_t) + header->length;
@@ -307,7 +312,12 @@ void Protocol_SendRawDebugFeedback(void)
 
     Ack_RawDebug_Payload_t *payload = (Ack_RawDebug_Payload_t *)&tx_buf[sizeof(Protocol_Header_t)];
     payload->data_type = DATA_TYPE_RAW_DEBUG; /* 0x02 */
-    payload->reserved  = 0x00;
+    /* reserved 扩展状态位: Bit0..2=J1~J3位置控制电流锁存, Bit3..5=J1~J3固件实际使能态, Bit6=1(有效), Bit7=任意力控锁存 */
+    uint8_t force_latch_any = ((fb->current_latch_mask & 0x38U) != 0U) ? 0x80U : 0x00U;
+    payload->reserved  = (uint8_t)((fb->current_latch_mask & 0x07U)
+                       | ((fb->joint_enable_mask & 0x07U) << 3)
+                       | 0x40U
+                       | force_latch_any);
 
     for (int i = 0; i < 5; i++) {
         payload->raw_hall[i] = fb->mag_raw[i];
@@ -322,6 +332,10 @@ void Protocol_SendRawDebugFeedback(void)
     }
     for (int i = 0; i < 5; i++) {
         payload->raw_temp[i] = fb->raw_temp[i];
+    }
+    for (int i = 0; i < 3; i++) {
+        payload->chip_temp[i] = fb->chip_temp[i];
+        payload->tmc_diag[i]  = fb->tmc_diag[i];
     }
 
     uint16_t tx_len = sizeof(Protocol_Header_t) + header->length;
@@ -339,6 +353,26 @@ void Protocol_SendTelemetry(void)
 {
     static uint8_t s_alt_frame = 0;
 
+    /* OTA 升级会话期间静默常规遥测，确保 USB EP1 IN 端点完全让渡给 CMD_OTA_ACK */
+    if (Ota_MasterIsBusy()) {
+        return;
+    }
+
+    /* 若有 TMC6460 芯片事件/故障快照待推送，优先通过 ParamAck (0xE1~0xE3) 上报 32 位 CHIP.EVENTS 寄存器 */
+    if (g_tmc_event_push_pending_mask != 0) {
+        for (uint8_t idx = 0; idx < 3U; idx++) {
+            if (g_tmc_event_push_pending_mask & (1U << idx)) {
+                g_tmc_event_push_pending_mask &= (uint8_t)~(1U << idx);
+                Ack_Param_Payload_t ack;
+                ack.param_id  = (uint8_t)(0xE1U + idx);
+                ack.status    = g_BendNodes[idx].TmcDiagFlags;
+                ack.param_val = (int32_t)g_BendNodes[idx].TmcChipEvents;
+                Protocol_SendParamAck(&ack);
+                return;
+            }
+        }
+    }
+
     /* 若下位机刚完成上电或去皮 100 次采样标定，优先向宿主推送最新标定基准与 DAC 补偿值 */
     if (g_strain_calib_push_pending_mask != 0) {
         for (uint8_t ch = 0; ch < 6; ch++) {
@@ -353,6 +387,21 @@ void Protocol_SendTelemetry(void)
                 ack.param_id  = (uint8_t)(PARAM_ID_STRAIN_CALIB_J1_S1 + ch);
                 ack.status    = 0;
                 ack.param_val = (int32_t)(((uint32_t)d << 16) | (uint32_t)z);
+                Protocol_SendParamAck(&ack);
+                return;
+            }
+        }
+    }
+
+    /* 若弯曲指从机刚完成电角度零偏 (PHI_E_OFFSET) 上电读取或自动标定，优先主动回传上位机 */
+    if (g_phi_e_push_pending_mask != 0) {
+        for (uint8_t idx = 0; idx < 3U; idx++) {
+            if (g_phi_e_push_pending_mask & (1U << idx)) {
+                g_phi_e_push_pending_mask &= (uint8_t)~(1U << idx);
+                Ack_Param_Payload_t ack;
+                ack.param_id  = (uint8_t)(PARAM_ID_PHI_E_OFFSET_J1 + idx);
+                ack.status    = 0;
+                ack.param_val = (int32_t)g_phi_e_offset[idx];
                 Protocol_SendParamAck(&ack);
                 return;
             }
@@ -383,6 +432,11 @@ void Protocol_SendParamAck(const Ack_Param_Payload_t *ack)
     Protocol_SendCustomFrame(CMD_PARAM_ACK, ack, sizeof(Ack_Param_Payload_t));
 }
 
+void Protocol_SendOtaAck(const void *ack_payload)
+{
+    Protocol_SendCustomFrame(CMD_OTA_ACK, ack_payload, (uint8_t)sizeof(Ota_AckPayload_t));
+}
+
 void Protocol_SendVersionInfo(uint8_t target_node)
 {
     Ack_Version_Payload_t ver;
@@ -393,6 +447,12 @@ void Protocol_SendVersionInfo(uint8_t target_node)
     {
         ver.hw_ver[0] = 1; ver.hw_ver[1] = 0; ver.hw_ver[2] = 0;
         ver.fw_ver[0] = 2; ver.fw_ver[1] = 2; ver.fw_ver[2] = 0;
+        Ota_Meta_t meta;
+        if (Ota_MasterLoadMeta(&meta) && meta.app_version != 0U) {
+            ver.fw_ver[0] = (uint8_t)((meta.app_version >> 16U) & 0xFFU);
+            ver.fw_ver[1] = (uint8_t)((meta.app_version >> 8U)  & 0xFFU);
+            ver.fw_ver[2] = (uint8_t)(meta.app_version          & 0xFFU);
+        }
         ver.dev_type  = 1;
         strncpy(ver.build_date, __DATE__, sizeof(ver.build_date) - 1);
         ver.build_date[sizeof(ver.build_date) - 1] = '\0';
@@ -467,7 +527,15 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
                     for (int i = 0; i < 5; i++) {
                         if (joint_mask & (1 << i)) {
                             if (sys_ctrl != SYS_CTRL_ENABLE || g_joint_enable[i] == 0) {
-                                g_cmd_buf[write_idx].target_val[i] = g_fb_buf[g_fb_read_idx].cur_p[i];
+                                if (i < 3 && (g_motor_internal_mode_mask & (1U << i))) {
+                                    float motor_deg = SensorConv_BendMotorPosToDeg(g_BendNodes[i].MotorPos);
+                                    int32_t m_001 = (int32_t)(motor_deg * 100.0f);
+                                    if (m_001 > 30000) m_001 = 30000;
+                                    if (m_001 < -30000) m_001 = -30000;
+                                    g_cmd_buf[write_idx].target_val[i] = (int16_t)m_001;
+                                } else {
+                                    g_cmd_buf[write_idx].target_val[i] = g_fb_buf[g_fb_read_idx].cur_p[i];
+                                }
                             }
                         }
                     }
@@ -507,37 +575,82 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
 
                 uint8_t out_of_limit = 0;
                 uint8_t limit_joint_id = 0;
-                /* J1~J3 弯曲关节限位检查 (支持动态配置与最宽 [-40.00°, +90.00°]) */
+                uint8_t joint_ok[5] = {1, 1, 1, 1, 1};
+                /* 逐关节独立限位检查：仅校验已使能关节，彻底避免未标零的失能手指(如 116.8°)整包拒收并卡死电机内编调试模式 */
                 for (int i = 0; i < 3; i++) {
+                    if (!g_joint_enable[i]) {
+                        continue;
+                    }
+                    if (g_motor_internal_mode_mask & (1U << i)) {
+                        if (targets[i] < -30000 || targets[i] > 30000) {
+                            joint_ok[i] = 0;
+                            if (!out_of_limit) {
+                                out_of_limit = 1;
+                                limit_joint_id = (uint8_t)(i + 1);
+                            }
+                        }
+                        continue;
+                    }
                     int16_t min_lim = (g_joint_min_limit_0_01deg[i] < JOINT_BEND_MIN_LIMIT_0_01DEG) ? g_joint_min_limit_0_01deg[i] : JOINT_BEND_MIN_LIMIT_0_01DEG;
                     int16_t max_lim = (g_joint_max_limit_0_01deg[i] > JOINT_BEND_MAX_LIMIT_0_01DEG) ? g_joint_max_limit_0_01deg[i] : JOINT_BEND_MAX_LIMIT_0_01DEG;
                     if (targets[i] < min_lim || targets[i] > max_lim) {
-                        out_of_limit = 1;
-                        limit_joint_id = (uint8_t)(i + 1);
-                        break;
-                    }
-                }
-                /* J4~J5 侧摆关节限位检查 */
-                if (!out_of_limit) {
-                    for (int i = 3; i < 5; i++) {
-                        int16_t min_lim = (g_joint_min_limit_0_01deg[i] < JOINT_WAVE_MIN_LIMIT_0_01DEG) ? g_joint_min_limit_0_01deg[i] : JOINT_WAVE_MIN_LIMIT_0_01DEG;
-                        int16_t max_lim = (g_joint_max_limit_0_01deg[i] > JOINT_WAVE_MAX_LIMIT_0_01DEG) ? g_joint_max_limit_0_01deg[i] : JOINT_WAVE_MAX_LIMIT_0_01DEG;
-                        if (targets[i] < min_lim || targets[i] > max_lim) {
+                        joint_ok[i] = 0;
+                        if (!out_of_limit) {
                             out_of_limit = 1;
                             limit_joint_id = (uint8_t)(i + 1);
-                            break;
+                        }
+                    }
+                }
+                for (int i = 3; i < 5; i++) {
+                    if (!g_joint_enable[i]) {
+                        continue;
+                    }
+                    int16_t min_lim = (g_joint_min_limit_0_01deg[i] < JOINT_WAVE_MIN_LIMIT_0_01DEG) ? g_joint_min_limit_0_01deg[i] : JOINT_WAVE_MIN_LIMIT_0_01DEG;
+                    int16_t max_lim = (g_joint_max_limit_0_01deg[i] > JOINT_WAVE_MAX_LIMIT_0_01DEG) ? g_joint_max_limit_0_01deg[i] : JOINT_WAVE_MAX_LIMIT_0_01DEG;
+                    if (targets[i] < min_lim || targets[i] > max_lim) {
+                        joint_ok[i] = 0;
+                        if (!out_of_limit) {
+                            out_of_limit = 1;
+                            limit_joint_id = (uint8_t)(i + 1);
                         }
                     }
                 }
 
+                /* 写入"非读取侧"命令缓冲区：合法的已使能关节始终放行更新，不因单个超限关节连坐卡死其他手指 */
+                uint8_t write_idx = 1u - g_cmd_read_idx;
+                g_cmd_buf[write_idx] = g_cmd_buf[g_cmd_read_idx];
+                g_cmd_buf[write_idx].ctrl_mode = p->ctrl_mode;
+                for (int i = 0; i < 5; i++) {
+                    if (g_joint_enable[i]) {
+                        if (joint_ok[i]) {
+                            g_cmd_buf[write_idx].target_val[i] = targets[i];
+                        }
+                    } else if (i < 3 && (g_motor_internal_mode_mask & (1U << i))) {
+                        float m_deg = SensorConv_BendMotorPosToDeg(g_BendNodes[i].MotorPos);
+                        int32_t m_001 = (int32_t)(m_deg * 100.0f);
+                        if (m_001 > 30000) m_001 = 30000;
+                        if (m_001 < -30000) m_001 = -30000;
+                        g_cmd_buf[write_idx].target_val[i] = (int16_t)m_001;
+                    } else {
+                        g_cmd_buf[write_idx].target_val[i] = g_fb_buf[g_fb_read_idx].cur_p[i];
+                    }
+                }
+                for (int i = 0; i < 3; i++) {
+                    if (p_dual != NULL) {
+                        if (i == 0) g_cmd_buf[write_idx].target_mid[0] = p_dual->target_mid0;
+                        else if (i == 1) g_cmd_buf[write_idx].target_mid[1] = p_dual->target_mid1;
+                        else if (i == 2) g_cmd_buf[write_idx].target_mid[2] = p_dual->target_mid2;
+                    } else {
+                        g_cmd_buf[write_idx].target_mid[i] = 0;
+                    }
+                }
+                g_cmd_read_idx = write_idx;
+
                 if (out_of_limit) {
-                    /* 当目标角度超出限位范围，拒绝执行运动指令，防止机构超程损伤
-                     * 触发 0x0102 ERR_JOINT_OUT_LIMIT [FAULT] 与 0x0401 FAULT_JOINT_POS_OVERLIMIT [P0] */
                     g_target_out_of_range_err = 1;
                     FaultError_ReportError(ERR_JOINT_OUT_LIMIT, limit_joint_id, 1U);
                     FaultError_ReportFault(FAULT_JOINT_POS_OVERLIMIT, limit_joint_id, 1U);
 
-                    /* 在反馈中写入超限错误码与故障码并立即回包，保持当前电机运动目标不变 */
                     uint8_t fb_idx = 1u - g_fb_read_idx;
                     g_fb_buf[fb_idx] = g_fb_buf[g_fb_read_idx];
                     g_fb_buf[fb_idx].usb_err_code  |= USB_ERR_TARGET_OUT_OF_RANGE;
@@ -554,30 +667,6 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
                 /* 目标角度退回安全区间：清除超限标志与超限故障码 (遵循 BR-GL-073) */
                 g_target_out_of_range_err = 0;
                 FaultError_AutoClearIfRecovered(ERR_JOINT_OUT_LIMIT, FAULT_JOINT_POS_OVERLIMIT, 0U);
-
-                /* 写入"非读取侧"命令缓冲区 */
-                uint8_t write_idx = 1u - g_cmd_read_idx;
-                g_cmd_buf[write_idx] = g_cmd_buf[g_cmd_read_idx];  /* 保持其他字段 */
-                g_cmd_buf[write_idx].ctrl_mode   = p->ctrl_mode;
-                for (int i = 0; i < 5; i++) {
-                    /* 仅当该关节已处于使能态时才更新其目标位置；失能泄力态下始终对齐当前实际物理角度 */
-                    if (g_joint_enable[i]) {
-                        g_cmd_buf[write_idx].target_val[i] = targets[i];
-                    } else {
-                        g_cmd_buf[write_idx].target_val[i] = g_fb_buf[g_fb_read_idx].cur_p[i];
-                    }
-                }
-                for (int i = 0; i < 3; i++) {
-                    if (p_dual != NULL) {
-                        if (i == 0) g_cmd_buf[write_idx].target_mid[0] = p_dual->target_mid0;
-                        else if (i == 1) g_cmd_buf[write_idx].target_mid[1] = p_dual->target_mid1;
-                        else if (i == 2) g_cmd_buf[write_idx].target_mid[2] = p_dual->target_mid2;
-                    } else {
-                        g_cmd_buf[write_idx].target_mid[i] = 0;
-                    }
-                }
-                /* 原子发布 */
-                g_cmd_read_idx = write_idx;
 
                 Protocol_SendTelemetry();
             } else {
@@ -711,6 +800,30 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
                         g_fault_override_mask = (uint8_t)(p->param_val & 0xFF);
                         CAN_BroadcastParamSync(PARAM_ID_FAULT_OVERRIDE_MASK, (int32_t)g_fault_override_mask);
                         break;
+                    case PARAM_ID_MOTOR_INTERNAL_MODE_MASK: {
+                        uint8_t old_mask = g_motor_internal_mode_mask;
+                        uint8_t new_mask = (uint8_t)(p->param_val & 0x07U);
+                        g_motor_internal_mode_mask = new_mask;
+                        /* 切换模式瞬间同步命令缓冲区目标至当前实际位置，避免切模式跳动 */
+                        uint8_t w_idx = 1u - g_cmd_read_idx;
+                        g_cmd_buf[w_idx] = g_cmd_buf[g_cmd_read_idx];
+                        for (int mi = 0; mi < 3; mi++) {
+                            if ((new_mask & (1U << mi)) != (old_mask & (1U << mi))) {
+                                if (new_mask & (1U << mi)) {
+                                    float m_deg = SensorConv_BendMotorPosToDeg(g_BendNodes[mi].MotorPos);
+                                    int32_t m_001 = (int32_t)(m_deg * 100.0f);
+                                    if (m_001 > 30000) m_001 = 30000;
+                                    if (m_001 < -30000) m_001 = -30000;
+                                    g_cmd_buf[w_idx].target_val[mi] = (int16_t)m_001;
+                                } else {
+                                    g_cmd_buf[w_idx].target_val[mi] = g_fb_buf[g_fb_read_idx].cur_p[mi];
+                                }
+                            }
+                        }
+                        g_cmd_read_idx = w_idx;
+                        CAN_BroadcastParamSync(PARAM_ID_MOTOR_INTERNAL_MODE_MASK, (int32_t)g_motor_internal_mode_mask);
+                        break;
+                    }
                     case PARAM_ID_BEND_LIMIT_MIN:
                         g_joint_min_limit_0_01deg[0] = g_joint_min_limit_0_01deg[1] = g_joint_min_limit_0_01deg[2] = (int16_t)p->param_val;
                         break;
@@ -785,6 +898,27 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
                         }
                         break;
                     }
+                    case PARAM_ID_PHI_E_OFFSET_J1:
+                    case PARAM_ID_PHI_E_OFFSET_J2:
+                    case PARAM_ID_PHI_E_OFFSET_J3: {
+                        uint8_t b_idx = p->param_id - PARAM_ID_PHI_E_OFFSET_J1;
+                        if (b_idx < 3) {
+                            g_phi_e_offset[b_idx] = (uint16_t)(p->param_val & 0xFFFF);
+                            CAN_BroadcastParamSync(p->param_id, p->param_val);
+                        }
+                        break;
+                    }
+                    case PARAM_ID_PHI_E_AUTO_CALIB: {
+                        uint8_t target_node = (uint8_t)(p->param_val & 0xFF);
+                        for (uint8_t bi = 0; bi < 3U; bi++) {
+                            if (target_node == 0U || target_node == (uint8_t)(bi + 1U)) {
+                                g_joint_enable[bi] = 0U;
+                                CAN_Send_BendMotor_Stop((uint8_t)(bi + 1U));
+                            }
+                        }
+                        CAN_BroadcastParamSync(PARAM_ID_PHI_E_AUTO_CALIB, p->param_val);
+                        break;
+                    }
                     case PARAM_ID_FILTER_ALPHA_WAVE:
                         g_filter_alpha_wave = (uint8_t)p->param_val;
                         SensorConv_UpdateConfig();
@@ -846,6 +980,9 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
                         break;
                     case PARAM_ID_FAULT_OVERRIDE_MASK:
                         ack.param_val = g_fault_override_mask;
+                        break;
+                    case PARAM_ID_MOTOR_INTERNAL_MODE_MASK:
+                        ack.param_val = g_motor_internal_mode_mask;
                         break;
                     case PARAM_ID_BEND_LIMIT_MIN:
                         ack.param_val = g_joint_min_limit_0_01deg[0];
@@ -921,6 +1058,18 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
                         }
                         break;
                     }
+                    case PARAM_ID_PHI_E_OFFSET_J1:
+                    case PARAM_ID_PHI_E_OFFSET_J2:
+                    case PARAM_ID_PHI_E_OFFSET_J3: {
+                        uint8_t b_idx = p->param_id - PARAM_ID_PHI_E_OFFSET_J1;
+                        if (b_idx < 3) {
+                            if (!g_node_version_table[b_idx + 1].valid) {
+                                CAN_SendVersionQuery(b_idx + 1);
+                            }
+                            ack.param_val = (int32_t)g_phi_e_offset[b_idx];
+                        }
+                        break;
+                    }
                     case PARAM_ID_FILTER_ALPHA_WAVE:
                         ack.param_val = g_filter_alpha_wave;
                         break;
@@ -950,6 +1099,14 @@ static void Process_Command(uint8_t cmd, const uint8_t *payload, uint8_t length)
             Protocol_SendVersionInfo(target_node);
             break;
         }
+
+        case CMD_OTA_START:
+        case CMD_OTA_DATA:
+        case CMD_OTA_VERIFY:
+        case CMD_OTA_REBOOT:
+            /* 异步推入 FreeRTOS 任务执行擦写或 CAN FD 转发，绝不阻塞 USB 中断 */
+            Ota_MasterEnqueueUsbCmd(cmd, payload, length);
+            break;
 
         default:
             /* 未知指令格式 -> 0x0604 ERR_FRAME_PARSE_ERR */
@@ -986,9 +1143,16 @@ void Protocol_ParseByte(uint8_t data)
             break;
 
         case STATE_WAIT_LENGTH:
-            rx_expected_length = data;
-            rx_buffer[2] = data;
-            rx_state = STATE_WAIT_COMMAND;
+            if (data > 58U) {
+                /* 64B HID 帧最大有效载荷为 58 字节 (4B 帧头 + 58B 载荷 + 2B CRC = 64B) */
+                FaultError_ReportError(ERR_FRAME_PARSE_ERR, 0U, 1U);
+                FaultError_ReportFault(FAULT_PACKET_CRC_ERR, 0U, 1U);
+                rx_state = STATE_WAIT_HEADER_1;
+            } else {
+                rx_expected_length = data;
+                rx_buffer[2] = data;
+                rx_state = STATE_WAIT_COMMAND;
+            }
             break;
 
         case STATE_WAIT_COMMAND:

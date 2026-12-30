@@ -20,6 +20,7 @@ public sealed class ActualSensorSample
     public double[] TargetAnglesDeg { get; set; } = new double[5];
     public double[] ActualAnglesDeg { get; set; } = new double[5];
     public double[] ErrorsDeg { get; set; } = new double[5];
+    public short[] CurrentsMa { get; set; } = new short[5];
 }
 
 /// <summary>
@@ -35,6 +36,7 @@ public sealed class RawSensorSample
     public ushort[] RawTemps { get; set; } = new ushort[5];
     public double[] TargetAnglesDeg { get; set; } = new double[5];
     public int[] MotorPosRaw { get; set; } = new int[3];
+    public short[] MotorTqeRaw { get; set; } = new short[3];
     public double[] RawErrors { get; set; } = new double[5];
 }
 
@@ -87,7 +89,7 @@ public sealed class SensorDataRecordingManager
         }
     }
 
-    public void AddActualSample(double timeSec, short[] s1, short[] s2, double[] magAngles, double[] temps, double boardTemp, double[] targetAngles, double[] actualAngles)
+    public void AddActualSample(double timeSec, short[] s1, short[] s2, double[] magAngles, double[] temps, double boardTemp, double[] targetAngles, double[] actualAngles, short[]? currentsMa = null)
     {
         var sample = new ActualSensorSample
         {
@@ -102,6 +104,10 @@ public sealed class SensorDataRecordingManager
         Array.Copy(temps, sample.TemperaturesDegC, Math.Min(temps.Length, 5));
         Array.Copy(targetAngles, sample.TargetAnglesDeg, Math.Min(targetAngles.Length, 5));
         Array.Copy(actualAngles, sample.ActualAnglesDeg, Math.Min(actualAngles.Length, 5));
+        if (currentsMa != null)
+        {
+            Array.Copy(currentsMa, sample.CurrentsMa, Math.Min(currentsMa.Length, 5));
+        }
         for (int i = 0; i < 5; i++)
         {
             sample.ErrorsDeg[i] = sample.TargetAnglesDeg[i] - sample.ActualAnglesDeg[i];
@@ -119,7 +125,7 @@ public sealed class SensorDataRecordingManager
         }
     }
 
-    public void AddRawSample(double timeSec, short[] rawS1, short[] rawS2, ushort[] rawMagCounts, ushort[] rawTemps, double[] targetAngles, int[] motorPos, double[] actualAngles)
+    public void AddRawSample(double timeSec, short[] rawS1, short[] rawS2, ushort[] rawMagCounts, ushort[] rawTemps, double[] targetAngles, int[] motorPos, double[] actualAngles, short[]? motorTqeRaw = null)
     {
         var sample = new RawSensorSample
         {
@@ -133,6 +139,10 @@ public sealed class SensorDataRecordingManager
         Array.Copy(rawTemps, sample.RawTemps, Math.Min(rawTemps.Length, 5));
         Array.Copy(targetAngles, sample.TargetAnglesDeg, Math.Min(targetAngles.Length, 5));
         Array.Copy(motorPos, sample.MotorPosRaw, Math.Min(motorPos.Length, 3));
+        if (motorTqeRaw != null)
+        {
+            Array.Copy(motorTqeRaw, sample.MotorTqeRaw, Math.Min(motorTqeRaw.Length, 3));
+        }
 
         for (int i = 0; i < 5; i++)
         {
@@ -190,6 +200,11 @@ public sealed class SensorDataRecordingManager
             string errPath = Path.Combine(targetDir, $"跟踪误差_{modeStr}_{timeStr}.csv");
             WriteRawErrorCsv(errPath, list);
             savedPaths.Add(errPath);
+
+            // 5. 原始力矩电流 Iq (科研原始)
+            string curPath = Path.Combine(targetDir, $"相电流_{modeStr}_{timeStr}.csv");
+            WriteRawCurrentCsv(curPath, list);
+            savedPaths.Add(curPath);
         }
         else
         {
@@ -219,6 +234,11 @@ public sealed class SensorDataRecordingManager
             string errPath = Path.Combine(targetDir, $"跟踪误差_{modeStr}_{timeStr}.csv");
             WriteActualErrorCsv(errPath, list);
             savedPaths.Add(errPath);
+
+            // 5. 电机相电流 (实际物理)
+            string curPath = Path.Combine(targetDir, $"相电流_{modeStr}_{timeStr}.csv");
+            WriteActualCurrentCsv(curPath, list);
+            savedPaths.Add(curPath);
         }
 
         return savedPaths;
@@ -259,6 +279,10 @@ public sealed class SensorDataRecordingManager
                     outPath = Path.Combine(targetDir, $"温度_{modeStr}_{timeStr}.csv");
                     WriteRawTempCsv(outPath, list);
                     break;
+                case "current":
+                    outPath = Path.Combine(targetDir, $"相电流_{modeStr}_{timeStr}.csv");
+                    WriteRawCurrentCsv(outPath, list);
+                    break;
                 default:
                     outPath = Path.Combine(targetDir, $"跟踪误差_{modeStr}_{timeStr}.csv");
                     WriteRawErrorCsv(outPath, list);
@@ -289,6 +313,10 @@ public sealed class SensorDataRecordingManager
                 case "temperature":
                     outPath = Path.Combine(targetDir, $"温度_{modeStr}_{timeStr}.csv");
                     WriteActualTempCsv(outPath, list);
+                    break;
+                case "current":
+                    outPath = Path.Combine(targetDir, $"相电流_{modeStr}_{timeStr}.csv");
+                    WriteActualCurrentCsv(outPath, list);
                     break;
                 default:
                     outPath = Path.Combine(targetDir, $"跟踪误差_{modeStr}_{timeStr}.csv");
@@ -379,6 +407,26 @@ public sealed class SensorDataRecordingManager
         foreach (var s in list)
         {
             sw.WriteLine($"{s.TimeSec:F3},{s.Timestamp:yyyy-MM-dd HH:mm:ss.fff},{s.TargetAnglesDeg[0]:F2},{s.RawErrors[0]:F2},{s.TargetAnglesDeg[1]:F2},{s.RawErrors[1]:F2},{s.TargetAnglesDeg[2]:F2},{s.RawErrors[2]:F2},{s.TargetAnglesDeg[3]:F2},{s.RawErrors[3]:F2},{s.TargetAnglesDeg[4]:F2},{s.RawErrors[4]:F2},{s.MotorPosRaw[0]},{s.MotorPosRaw[1]},{s.MotorPosRaw[2]}");
+        }
+    }
+
+    private static void WriteActualCurrentCsv(string path, List<ActualSensorSample> list)
+    {
+        using var sw = new StreamWriter(path, false, Utf8Bom);
+        sw.WriteLine("时间(秒),绝对时间戳,J1相电流(mA),J2相电流(mA),J3相电流(mA),J4侧摆估算电流(mA),J5侧摆估算电流(mA)");
+        foreach (var s in list)
+        {
+            sw.WriteLine($"{s.TimeSec:F3},{s.Timestamp:yyyy-MM-dd HH:mm:ss.fff},{s.CurrentsMa[0]},{s.CurrentsMa[1]},{s.CurrentsMa[2]},{s.CurrentsMa[3]},{s.CurrentsMa[4]}");
+        }
+    }
+
+    private static void WriteRawCurrentCsv(string path, List<RawSensorSample> list)
+    {
+        using var sw = new StreamWriter(path, false, Utf8Bom);
+        sw.WriteLine("时间(秒),绝对时间戳,J1原始力矩Iq,J2原始力矩Iq,J3原始力矩Iq");
+        foreach (var s in list)
+        {
+            sw.WriteLine($"{s.TimeSec:F3},{s.Timestamp:yyyy-MM-dd HH:mm:ss.fff},{s.MotorTqeRaw[0]},{s.MotorTqeRaw[1]},{s.MotorTqeRaw[2]}");
         }
     }
 }
